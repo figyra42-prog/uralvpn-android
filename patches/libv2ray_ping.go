@@ -41,30 +41,42 @@ func MeasureOutboundDelayEx(ConfigureFileContent string, mode string, addr strin
 	}
 	defer release()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
-	defer cancel()
+	// Every stage gets its own timeout budget so a slow TCP dial cannot consume the
+	// time reserved for the TLS and HTTP fallbacks.
+	stageCtx := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
+	}
 
 	switch mode {
 	case "auto":
 		if addr != "" {
 			// A zero delay means the transport acknowledged the dial locally without a
 			// real round trip; fall through to the TLS handshake to get a real value.
-			if delay, dialErr := measureDialDelay(ctx, inst, "tcp", addr, sni); delay > 0 {
+			tcpCtx, tcpCancel := stageCtx()
+			delay, dialErr := measureDialDelay(tcpCtx, inst, "tcp", addr, sni)
+			tcpCancel()
+			if delay > 0 {
 				return delay, nil
-			} else if ctx.Err() != nil {
-				return -1, dialErr
 			}
-			if delay, dialErr := measureDialDelay(ctx, inst, "tls", addr, sni); delay > 0 {
+			tlsCtx, tlsCancel := stageCtx()
+			delay, dialErr = measureDialDelay(tlsCtx, inst, "tls", addr, sni)
+			tlsCancel()
+			if delay > 0 {
 				return delay, nil
-			} else if ctx.Err() != nil {
-				return -1, dialErr
 			}
+			_ = dialErr
 		}
-		return measureInstDelay(ctx, inst, url)
+		httpCtx, httpCancel := stageCtx()
+		defer httpCancel()
+		return measureInstDelay(httpCtx, inst, url)
 	case "tcp", "tls":
-		return measureDialDelay(ctx, inst, mode, addr, sni)
+		dialCtx, dialCancel := stageCtx()
+		defer dialCancel()
+		return measureDialDelay(dialCtx, inst, mode, addr, sni)
 	default:
-		return measureInstDelay(ctx, inst, url)
+		defaultCtx, defaultCancel := stageCtx()
+		defer defaultCancel()
+		return measureInstDelay(defaultCtx, inst, url)
 	}
 }
 
