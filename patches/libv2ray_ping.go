@@ -32,14 +32,17 @@ func MeasureOutboundDelayEx(ConfigureFileContent string, mode string, addr strin
 	if timeoutMs <= 0 {
 		timeoutMs = 5000
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
-	defer cancel()
 
+	// Acquire (or reuse) the core before starting the probe timer: building a fresh core
+	// takes seconds on a phone, and that time must not eat the probe budget.
 	inst, release, err := acquireCore(ConfigureFileContent)
 	if err != nil {
 		return -1, err
 	}
 	defer release()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
 
 	switch mode {
 	case "auto":
