@@ -47,12 +47,14 @@ func MeasureOutboundDelayEx(ConfigureFileContent string, mode string, addr strin
 	switch mode {
 	case "auto":
 		if addr != "" {
-			if delay, dialErr := measureDialDelay(ctx, inst, "tcp", addr, sni); delay >= 0 {
+			// A zero delay means the transport acknowledged the dial locally without a
+			// real round trip; fall through to the TLS handshake to get a real value.
+			if delay, dialErr := measureDialDelay(ctx, inst, "tcp", addr, sni); delay > 0 {
 				return delay, nil
 			} else if ctx.Err() != nil {
 				return -1, dialErr
 			}
-			if delay, dialErr := measureDialDelay(ctx, inst, "tls", addr, sni); delay >= 0 {
+			if delay, dialErr := measureDialDelay(ctx, inst, "tls", addr, sni); delay > 0 {
 				return delay, nil
 			} else if ctx.Err() != nil {
 				return -1, dialErr
