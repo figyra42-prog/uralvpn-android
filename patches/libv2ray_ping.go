@@ -151,6 +151,13 @@ func coreKey(configJSON string) string {
 }
 
 // acquireCore returns a running core for the config, reusing a recently built instance.
+// buildSem limits concurrent core builds: on a phone building more than a couple of
+// xray instances at once can stall, leaving ping rows spinning forever.
+var buildSem = make(chan struct{}, 2)
+
+// buildDeadline bounds a single core build so a stuck build cannot hang the caller.
+const buildDeadline = 12 * time.Second
+
 func acquireCore(configJSON string) (*core.Instance, func(), error) {
 	startCoreJanitor()
 	key := coreKey(configJSON)
@@ -164,7 +171,7 @@ func acquireCore(configJSON string) (*core.Instance, func(), error) {
 	}
 	coreCacheMu.Unlock()
 
-	inst, err := buildCore(configJSON)
+	inst, err := buildCoreBounded(configJSON)
 	if err != nil {
 		return nil, func() {}, err
 	}
@@ -188,6 +195,27 @@ func releaseCore(entry *coreCacheEntry) {
 	entry.refs--
 	entry.last = time.Now()
 	coreCacheMu.Unlock()
+}
+
+func buildCoreBounded(configJSON string) (*core.Instance, error) {
+	buildSem <- struct{}{}
+	defer func() { <-buildSem }()
+
+	type buildResult struct {
+		inst *core.Instance
+		err  error
+	}
+	done := make(chan buildResult, 1)
+	go func() {
+		inst, err := buildCore(configJSON)
+		done <- buildResult{inst: inst, err: err}
+	}()
+	select {
+	case res := <-done:
+		return res.inst, res.err
+	case <-time.After(buildDeadline):
+		return nil, fmt.Errorf("core build timed out")
+	}
 }
 
 func buildCore(configJSON string) (*core.Instance, error) {
