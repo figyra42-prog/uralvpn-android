@@ -45,6 +45,14 @@ class HTTPClient : Closeable {
             return java.io.File(Application.application.filesDir, "ural-status-$name.txt")
         }
 
+        // The Xray JSON is the only source of the CDN servers. A failed fetch (in a filtered
+        // network the 95 KB body is reset mid-transfer) must not wipe the CDN servers the last
+        // successful update added, so that copy is kept and reused.
+        fun xrayCacheFile(url: String): java.io.File {
+            val name = descriptionsFile(url).name.removePrefix("ural-desc-").removeSuffix(".json")
+            return java.io.File(Application.application.filesDir, "ural-xray-$name.json")
+        }
+
         // Why the CDN servers are missing (empty when everything is fine); shown on the home screen.
         private fun saveStatus(url: String, text: String) {
             runCatching { statusFile(url).writeText(text) }
@@ -149,9 +157,19 @@ class HTTPClient : Closeable {
         if (!isSubscriptionHost(url) || !isSingBoxProfile(content)) {
             return content
         }
+        val xrayCache = xrayCacheFile(url)
         val merged = runCatching {
-            val xray = fetchSubscription(url, XRAY_USER_AGENT)
-            runCatching { saveDescriptions(url, Libbox.uralvpnDescriptions(xray)) }
+            val xray = try {
+                fetchSubscription(url, XRAY_USER_AGENT).also {
+                    runCatching { xrayCache.writeText(it) }
+                    runCatching { saveDescriptions(url, Libbox.uralvpnDescriptions(it)) }
+                }
+            } catch (error: Throwable) {
+                val cached = runCatching { xrayCache.readText() }.getOrNull()
+                if (cached.isNullOrBlank()) throw error
+                Log.w(TAG, "CDN subscription is not reachable, the saved copy is used", error)
+                cached
+            }
             Libbox.uralvpnMergeSubscription(content, xray)
         }
         merged.onFailure {
