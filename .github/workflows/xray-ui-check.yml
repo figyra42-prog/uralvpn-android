@@ -1,6 +1,8 @@
 name: UralVPN UI check
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/notification-icon-compact-topbar]
 permissions:
   contents: write
 jobs:
