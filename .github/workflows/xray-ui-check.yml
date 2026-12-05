@@ -114,7 +114,9 @@ jobs:
           assert any('universal' in p.name for p in apks), 'Missing universal APK'
           for apk in apks:
               signature = subprocess.check_output([str(tools / 'apksigner'), 'verify', '--print-certs', str(apk)], text=True)
-              assert 'Signer #1 certificate SHA-256 digest: 092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' in signature, f'Wrong signing certificate: {apk}'
+              digests = re.findall(r'^Signer[^\r\n]*certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$', signature, re.MULTILINE)
+              print(f'{apk.name}: signer certificate SHA-256 digests: {digests}', flush=True)
+              assert {digest.lower() for digest in digests} == {'092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33'}, f'Wrong signing certificate: {apk}'
               badging = subprocess.check_output([str(tools / 'aapt2'), 'dump', 'badging', str(apk)], text=True)
               package = next(line for line in badging.splitlines() if line.startswith('package:'))
               assert "name='app.uralvpn.next'" in package, f'Wrong package: {apk}'
