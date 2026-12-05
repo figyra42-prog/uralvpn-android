@@ -95,7 +95,7 @@ jobs:
             echo "ALIAS_NAME=$KS_ALIAS"
             echo "ALIAS_PASS=$KS_KEY_PASS"
           } >> local.properties
-          ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=132 -PappVersionName=1.1.44-test132
+          ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=133 -PappVersionName=1.1.45
       - name: Verify signature, package and upgrade version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,9 +120,9 @@ jobs:
               badging = subprocess.check_output([str(tools / 'aapt2'), 'dump', 'badging', str(apk)], text=True)
               package = next(line for line in badging.splitlines() if line.startswith('package:'))
               assert "name='app.uralvpn.next'" in package, f'Wrong package: {apk}'
-              assert "versionName='1.1.44-test132'" in package, f'Wrong version name: {apk}'
+              assert "versionName='1.1.45'" in package, f'Wrong version name: {apk}'
               code = int(re.search(r"versionCode='(\d+)'", package).group(1))
-              assert code == 4001132, f'Unexpected version code {code}: {apk}'
+              assert code == 4001133, f'Unexpected version code {code}: {apk}'
               assert code > public_code, f'Downgrade blocked: test={code}, public={public_code}'
               print(f'PASS {apk.name}: production signature, app.uralvpn.next, versionCode {code} > public {public_code}')
           PY
@@ -134,4 +134,5 @@ jobs:
           D=$(dirname "$(find "$GITHUB_WORKSPACE/xray/V2rayNG/app/build/outputs/apk" -type f -name '*arm64-v8a*.apk' | head -1)")
           cp "$D"/*arm64-v8a*.apk UralVPN-arm64-v8a.apk
           cp "$D"/*universal*.apk UralVPN-universal.apk
-          gh release create "ui-icon-topbar-test-${{ github.run_id }}" UralVPN-arm64-v8a.apk UralVPN-universal.apk --repo "$GH_REPO" --draft --prerelease --target "${{ github.sha }}" --title "UralVPN 1.1.44-test132 — иконка уведомления и панель 48 dp" --notes "Только тест. Исходники приложения 48e8999673bee5121827e781f1f6a149291a99ec. Замена V на горы во всех состояниях уведомления; верхняя панель 48 dp. На реальных телефонах ещё не проверено."
+          printf '{"version_code":4001133}\n' > SFA-version-metadata.json
+          gh release create "v1.1.45" UralVPN-arm64-v8a.apk UralVPN-universal.apk SFA-version-metadata.json --repo "$GH_REPO" --draft --prerelease --target "${{ github.sha }}" --title "UralVPN 1.1.45" --notes "UralVPN 1.1.45 на Xray (пакет app.uralvpn.next). Горы вместо V во всех состояниях уведомления и плотностях экрана. Верхняя панель главного экрана уменьшена до 48 dp, области нажатия сохранены. Внутренний номер 4001133: обновление поверх 1.1.44 и теста 132 без удаления данных. Исходники: 48e8999673bee5121827e781f1f6a149291a99ec."
