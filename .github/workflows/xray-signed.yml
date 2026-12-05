@@ -214,5 +214,3 @@ jobs:
             xray/V2rayNG/app/build/outputs/androidTest-results/
             xray/V2rayNG/app/build/reports/lint-results-playstoreDebug.html
             xray/V2rayNG/app/build/reports/lint-results-playstoreDebug.xml
-
-
