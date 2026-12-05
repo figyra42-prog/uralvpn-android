@@ -6,7 +6,7 @@ on:
       build_number:
         description: 'Build number (versionCode = 4000000 + 1000 + build_number)'
         required: true
-        default: '142'
+        default: '143'
         type: string
       version_name:
         description: 'Version name. Empty = test suffix 1.1.38-test<build>.'
@@ -21,9 +21,9 @@ permissions:
   contents: write
 
 env:
-  BUILD_NUMBER: ${{ github.event.inputs.build_number || '142' }}
-  VERSION_NAME: ${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '142') }}
-  RELEASE_TAG: v${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '142') }}
+  BUILD_NUMBER: ${{ github.event.inputs.build_number || '143' }}
+  VERSION_NAME: ${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '143') }}
+  RELEASE_TAG: v${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '143') }}
 
 jobs:
   build:
@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: 8f34c0d83007ba185832d2155b518f2a0edab31f
+          ref: bda018e37fb0b05fd7d77c4788ca1f8ce2bb0e33
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
@@ -68,6 +68,7 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: xray/AndroidLibXrayLite/go.mod
+          cache-dependency-path: xray/AndroidLibXrayLite/go.sum
 
       - name: Build libv2ray (patched)
         run: |
