@@ -1,4 +1,4 @@
-name: UralVPN floating subscription card test
+name: UralVPN 1.2.0 public release
 
 on:
   workflow_dispatch:
@@ -6,24 +6,24 @@ on:
       build_number:
         description: 'Build number (versionCode = 4000000 + 1000 + build_number)'
         required: true
-        default: '144'
+        default: '145'
         type: string
       version_name:
         description: 'Version name. Empty = test suffix 1.1.38-test<build>.'
         required: false
-        default: ''
+        default: '1.2.0'
         type: string
   push:
     branches:
-      - test/floating-subscription-card
+      - release/1.2.0
 
 permissions:
   contents: write
 
 env:
-  BUILD_NUMBER: ${{ github.event.inputs.build_number || '144' }}
-  VERSION_NAME: ${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '144') }}
-  RELEASE_TAG: v${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '144') }}
+  BUILD_NUMBER: ${{ github.event.inputs.build_number || '145' }}
+  VERSION_NAME: ${{ github.event.inputs.version_name || format('1.2.0', github.event.inputs.build_number || '145') }}
+  RELEASE_TAG: v${{ github.event.inputs.version_name || format('1.2.0', github.event.inputs.build_number || '145') }}
 
 jobs:
   build:
@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: 23c0335a3760e1774433c2bca094d84e4e4cd94c
+          ref: 4fe0b08e21ad03145f471df338bec04133ab9c22
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
@@ -136,11 +136,11 @@ jobs:
             echo "ALIAS_PASS=$KS_KEY_PASS"
           } >> local.properties
           chmod 755 gradlew
-          ./gradlew assemblePlaystoreDebug -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
+          ./gradlew assemblePlaystoreRelease -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
 
       - name: Verify production signature and version
         run: |
-          APK=$(find "$GITHUB_WORKSPACE/xray/V2rayNG/app/build/outputs/apk" -type f -name '*arm64-v8a*.apk' | head -1)
+          APK=$(find "$GITHUB_WORKSPACE/xray/V2rayNG/app/build/outputs/apk/playstore/release" -type f -name '*arm64-v8a*.apk' | head -1)
           test -n "$APK"
           BTOOLS="$ANDROID_HOME/build-tools/37.0.0"
           EXPECTED_CODE=$((4000000 + 1000 + BUILD_NUMBER))
@@ -149,12 +149,16 @@ jobs:
           "$BTOOLS/aapt2" dump badging "$APK" | grep -q "package: name='app.uralvpn.next'"
           "$BTOOLS/aapt2" dump badging "$APK" | grep -q "versionCode='$EXPECTED_CODE'"
           "$BTOOLS/aapt2" dump badging "$APK" | grep -q "versionName='$VERSION_NAME'"
+          if "$BTOOLS/aapt2" dump badging "$APK" | grep -q application-debuggable; then
+            echo "Release APK must not be debuggable" >&2
+            exit 1
+          fi
 
-      - name: Upload test APK artifact
+      - name: Upload release APK artifact
         uses: actions/upload-artifact@v5
         with:
-          name: UralVPN-floating-subscription-card
-          path: xray/V2rayNG/app/build/outputs/apk/**/*.apk
+          name: UralVPN-1.2.0-release
+          path: xray/V2rayNG/app/build/outputs/apk/playstore/release/*.apk
 
       - name: Draft release with APK
         env:
@@ -169,13 +173,11 @@ jobs:
           ASSETS="UralVPN-arm64-v8a.apk UralVPN-universal.apk SFA-version-metadata.json"
           DRAFT_ID=$(gh api "repos/$GH_REPO/releases?per_page=100" \
             --jq '.[] | select(.tag_name == "'"$RELEASE_TAG"'" and .draft) | .id' | head -1)
-          if [ -n "$DRAFT_ID" ]; then
-            gh api -X DELETE "repos/$GH_REPO/releases/$DRAFT_ID"
-          fi
+          test -z "$DRAFT_ID"
           gh release create "$RELEASE_TAG" $ASSETS \
             --repo "$GH_REPO" --draft --prerelease --target "${{ github.sha }}" \
-            --title "UralVPN $VERSION_NAME Xray" \
-            --notes "UralVPN $VERSION_NAME на Xray, сборка $BUILD_NUMBER. Пакет app.uralvpn.next. Тест 5: подсказки при удержании значков, адаптация длинных названий и крупного шрифта, проверка на эмуляторе Android. Большая кнопка подключения не изменена. Не публиковать автоматически."
+            --title "UralVPN $VERSION_NAME" \
+            --notes "UralVPN $VERSION_NAME на Xray. Обновлённая карточка подписки, мягкие тени локаций, подсказки при удержании значков и адаптация крупного шрифта. Устанавливается поверх предыдущей версии: подписки и настройки сохраняются. Большая кнопка подключения сохранена."
 
       - name: Lint Playstore debug
         continue-on-error: true
@@ -213,3 +215,13 @@ jobs:
             xray/V2rayNG/app/build/reports/lint-results-playstoreDebug.html
             xray/V2rayNG/app/build/reports/lint-results-playstoreDebug.xml
 
+
+      - name: Publish verified 1.2.0 release
+        if: github.ref == 'refs/heads/release/1.2.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$VERSION_NAME" = "1.2.0"
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
+          gh release view "$RELEASE_TAG" --json url,isDraft,isPrerelease,assets
