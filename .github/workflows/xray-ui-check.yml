@@ -1,0 +1,113 @@
+name: UralVPN UI check
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: build
+      - uses: actions/checkout@v7
+        with:
+          repository: figyra42-prog/uralvpn-xray-proto
+          ref: 48e8999673bee5121827e781f1f6a149291a99ec
+          token: ${{ secrets.XRAY_REPO_PAT }}
+          path: xray
+          submodules: recursive
+          fetch-depth: 0
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          sed -i 's/^    compileSdk = 37$/    compileSdk = 37\n    ndkVersion = "30.0.16248370"/' "$GITHUB_WORKSPACE/xray/V2rayNG/app/build.gradle.kts"
+      - name: Build libhevtun
+        working-directory: xray
+        run: bash compile-hevtun.sh
+      - name: Copy libhevtun
+        run: cp -r "$GITHUB_WORKSPACE/xray/libs" "$GITHUB_WORKSPACE/xray/V2rayNG/app"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: xray/AndroidLibXrayLite/go.mod
+      - name: Build production libv2ray
+        run: |
+          set -e
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_ping.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/libv2ray_ping.go"
+          cd "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
+          mkdir -p assets data
+          bash gen_assets.sh download
+          cp data/*.dat assets/
+          gomobile init
+          go mod tidy
+          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          mkdir -p "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs"
+          cp libv2ray.aar "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs/libv2ray.aar"
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Unit tests and Kotlin compilation
+        working-directory: xray/V2rayNG
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
+      - name: Download flag assets
+        run: |
+          FLAGS=$(mktemp -d)
+          git -C "$FLAGS" init -q
+          git -C "$FLAGS" remote add origin https://github.com/googlefonts/noto-emoji
+          git -C "$FLAGS" fetch -q --depth 1 --filter=blob:none origin 99701e07d3d1fe1bdbcdb14964547f0fd592966f
+          git -C "$FLAGS" checkout -q FETCH_HEAD -- third_party/region-flags/png
+          DST="$GITHUB_WORKSPACE/xray/V2rayNG/app/src/main/res/drawable-nodpi"
+          mkdir -p "$DST"
+          for file in "$FLAGS"/third_party/region-flags/png/*.png; do
+            name=$(basename "$file" .png)
+            case "$name" in
+              [A-Z][A-Z]) cp "$file" "$DST/flag_$(echo "$name" | tr 'A-Z' 'a-z').png" ;;
+            esac
+          done
+      - name: Build signed test APK
+        working-directory: xray/V2rayNG
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          test -n "$KS_B64"
+          echo "$KS_B64" | base64 -d > app/release.keystore
+          {
+            echo "KEYSTORE_PASS=$KS_PASS"
+            echo "ALIAS_NAME=$KS_ALIAS"
+            echo "ALIAS_PASS=$KS_KEY_PASS"
+          } >> local.properties
+          ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=91 -PappVersionName=1.1.44-test91
+      - name: Verify production signature
+        run: |
+          APK=$(find "$GITHUB_WORKSPACE/xray/V2rayNG/app/build/outputs/apk" -type f -name '*arm64-v8a*.apk' | head -1)
+          BTOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          "$BTOOLS/apksigner" verify --print-certs "$APK" > /tmp/signature.txt
+          grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' /tmp/signature.txt
+          "$BTOOLS/aapt2" dump badging "$APK" | grep -q "package: name='app.uralvpn.next'"
+          "$BTOOLS/aapt2" dump badging "$APK" | grep -q "versionName='1.1.44-test91'"
+      - name: Draft test APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          D=$(dirname "$(find "$GITHUB_WORKSPACE/xray/V2rayNG/app/build/outputs/apk" -type f -name '*arm64-v8a*.apk' | head -1)")
+          cp "$D"/*arm64-v8a*.apk UralVPN-arm64-v8a.apk
+          cp "$D"/*universal*.apk UralVPN-universal.apk
+          gh release create "ui-icon-topbar-test-${{ github.run_id }}" UralVPN-arm64-v8a.apk UralVPN-universal.apk --repo "$GH_REPO" --draft --prerelease --target "${{ github.sha }}" --title "UralVPN 1.1.44-test91 — иконка уведомления и панель 48 dp" --notes "Только тест. Исходники приложения 48e8999673bee5121827e781f1f6a149291a99ec. Замена V на горы во всех состояниях уведомления; верхняя панель 48 dp. На реальных телефонах ещё не проверено."
