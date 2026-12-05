@@ -9,6 +9,45 @@ root = sys.argv[1]
 home = root + "/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/UralHomeScreen.kt"
 h = open(home).read()
 
+# Light theme: remove the white highlight and keep a subtle lime tint.
+# Read the actual app palette so a manual theme override is respected.
+imp = "import androidx.compose.ui.graphics.compositeOver\n"
+assert h.count(imp) == 1, "card graphics import not found"
+h = h.replace(imp, imp + "import androidx.compose.ui.graphics.luminance\n", 1)
+old = """    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 6.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 18.dp,
+        border = BorderStroke(1.dp, raisedRim()),
+    ) {
+        Column(Modifier.background(raisedBrush(MaterialTheme.colorScheme.surfaceContainerHighest)).padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 10.dp)) {
+"""
+new = """    val colors = MaterialTheme.colorScheme
+    val lightTheme = colors.background.luminance() > 0.5f
+    val cardBackground = if (lightTheme) {
+        lerp(colors.surfaceContainerHighest, colors.primaryContainer, 0.25f)
+    } else {
+        colors.surfaceContainerHighest
+    }
+    val cardBrush: Brush = if (lightTheme) {
+        Brush.verticalGradient(listOf(cardBackground, lerp(cardBackground, colors.primary, 0.06f)))
+    } else {
+        raisedBrush(cardBackground)
+    }
+    val cardRim: Brush = if (lightTheme) SolidColor(colors.outline.copy(alpha = 0.65f)) else raisedRim()
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 6.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = cardBackground,
+        shadowElevation = 18.dp,
+        border = BorderStroke(1.dp, cardRim),
+    ) {
+        Column(Modifier.background(cardBrush).padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 10.dp)) {
+"""
+assert h.count(old) == 1, "subscription card surface not found"
+h = h.replace(old, new, 1)
+
 sig = "    info: SubInfo,\n    fallbackTitle: String,\n    collapsed: Boolean,\n"
 assert h.count(sig) == 1, "card signature not found"
 h = h.replace(sig, "    info: SubInfo,\n    fallbackTitle: String,\n    lastUpdated: Long,\n    collapsed: Boolean,\n", 1)
@@ -63,4 +102,4 @@ private fun uralUpdatedAt(millis: Long): String {
 }
 '''
 open(home, "w").write(h)
-print("last update time in the card")
+print("last update time in the card; theme-aware card styling")
