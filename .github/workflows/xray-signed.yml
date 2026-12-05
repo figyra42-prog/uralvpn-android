@@ -6,7 +6,7 @@ on:
       build_number:
         description: 'Build number (versionCode = 4000000 + 1000 + build_number)'
         required: true
-        default: '139'
+        default: '140'
         type: string
       version_name:
         description: 'Version name. Empty = test suffix 1.1.38-test<build>.'
@@ -21,9 +21,9 @@ permissions:
   contents: write
 
 env:
-  BUILD_NUMBER: ${{ github.event.inputs.build_number || '139' }}
-  VERSION_NAME: ${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '139') }}
-  RELEASE_TAG: v${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '139') }}
+  BUILD_NUMBER: ${{ github.event.inputs.build_number || '140' }}
+  VERSION_NAME: ${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '140') }}
+  RELEASE_TAG: v${{ github.event.inputs.version_name || format('1.1.47-float-test{0}', github.event.inputs.build_number || '140') }}
 
 jobs:
   build:
@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: cef85b899e58c2e0720eca38a3f7a56a3db5c1d7
+          ref: a1f808732994caee0e331214087193bdf2edf6f4
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
@@ -174,4 +174,4 @@ jobs:
           gh release create "$RELEASE_TAG" $ASSETS \
             --repo "$GH_REPO" --draft --prerelease --target "${{ github.sha }}" \
             --title "UralVPN $VERSION_NAME Xray" \
-            --notes "UralVPN $VERSION_NAME на Xray, сборка $BUILD_NUMBER. Пакет app.uralvpn.next. Тест 3 (статус одной строкой): усилен свет под карточкой, компактный статус, читаемые подписи, короткие данные и дата, убран пункт Переводчики из О приложении. Большая кнопка подключения не изменена. Не публиковать автоматически."
+            --notes "UralVPN $VERSION_NAME на Xray, сборка $BUILD_NUMBER. Пакет app.uralvpn.next. Тест 4 (ослаблены тени локаций): усилен свет под карточкой, компактный статус, читаемые подписи, короткие данные и дата, убран пункт Переводчики из О приложении. Большая кнопка подключения не изменена. Не публиковать автоматически."
