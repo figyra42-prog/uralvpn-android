@@ -184,7 +184,7 @@ jobs:
               --base "$BASE" --target "$TARGET" --out "$OUT" || true
             [ -s "$OUT" ] || rm -f "$OUT"
             rm -rf "$DIR"
-          done
+          done < /tmp/ota-tags.txt
           ls -l ota-deltas
 
       - name: Upload release APK artifact
