@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: 4fe0b08e21ad03145f471df338bec04133ab9c22
+          ref: 208fb333b7fd5a55e33003f1e53781f18838f25b
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
