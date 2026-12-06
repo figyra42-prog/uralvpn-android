@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: 3ba420beada3175b194a68b7c076dbe7fba1a83e
+          ref: 05ea01f74f2893ddf4a57153d0c9bc49aa67ebda
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
@@ -154,6 +154,38 @@ jobs:
             exit 1
           fi
 
+      - name: Build delta patches for previous public releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          TARGET=$(find "$GITHUB_WORKSPACE/xray/V2rayNG/app/build/outputs/apk/playstore/release" -type f -name '*arm64-v8a*.apk' | head -1)
+          test -n "$TARGET"
+          BTOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          EXPECTED_CODE=$((4000000 + 1000 + BUILD_NUMBER))
+          mkdir -p ota-deltas
+          rm -rf ota-bases && mkdir -p ota-bases
+          gh api "repos/$GH_REPO/releases?per_page=30" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > /tmp/ota-tags.txt || true
+          head -3 /tmp/ota-tags.txt | while read -r tag; do
+            [ -n "$tag" ] || continue
+            [ "$tag" = "$RELEASE_TAG" ] && continue
+            DIR="ota-bases/$tag"
+            mkdir -p "$DIR"
+            gh release download "$tag" --repo "$GH_REPO" --pattern 'UralVPN-arm64-v8a.apk' --dir "$DIR" --clobber || { rm -rf "$DIR"; continue; }
+            BASE="$DIR/UralVPN-arm64-v8a.apk"
+            BASE_CODE=$("$BTOOLS/aapt2" dump badging "$BASE" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+            [ -n "$BASE_CODE" ] || { rm -rf "$DIR"; continue; }
+            [ "$BASE_CODE" -lt "$EXPECTED_CODE" ] || { rm -rf "$DIR"; continue; }
+            OUT="ota-deltas/UralVPN-arm64-v8a-delta-from-$BASE_CODE.apkdelta"
+            python3 "$GITHUB_WORKSPACE/xray/scripts/build_apk_delta.py" \
+              --base "$BASE" --target "$TARGET" --out "$OUT" || true
+            [ -s "$OUT" ] || rm -f "$OUT"
+            rm -rf "$DIR"
+          done
+          ls -l ota-deltas
+
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v5
         with:
@@ -171,6 +203,9 @@ jobs:
           EXPECTED_CODE=$((4000000 + 1000 + BUILD_NUMBER))
           printf '{"version_code":%d}\n' "$EXPECTED_CODE" > SFA-version-metadata.json
           ASSETS="UralVPN-arm64-v8a.apk UralVPN-universal.apk SFA-version-metadata.json"
+          for f in ota-deltas/*.apkdelta; do
+            [ -e "$f" ] && ASSETS="$ASSETS $f"
+          done
           DRAFT_ID=$(gh api "repos/$GH_REPO/releases?per_page=100" \
             --jq '.[] | select(.tag_name == "'"$RELEASE_TAG"'" and .draft) | .id' | head -1)
           test -z "$DRAFT_ID"
