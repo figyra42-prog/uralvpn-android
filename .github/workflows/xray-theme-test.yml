@@ -28,6 +28,8 @@ jobs:
         run: |
           git apply --check "$GITHUB_WORKSPACE/build/patches/xray-129-olive.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-129-olive.patch"
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-129-cream-button.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-129-cream-button.patch"
           sed -i 's/applicationId = "app.uralvpn.next"/applicationId = "app.uralvpn.next.preview2"/' V2rayNG/app/build.gradle.kts
           sed -i 's/>UralVPN<\//>UralVPN Test 2<\//' V2rayNG/app/src/main/res/values/strings.xml
           grep -q 'applicationId = "app.uralvpn.next.preview2"' V2rayNG/app/build.gradle.kts
@@ -110,7 +112,7 @@ jobs:
 
       - name: Assemble test APK
         working-directory: xray/V2rayNG
-        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=161 -PappVersionName=1.2.9-theme-test2
+        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=162 -PappVersionName=1.2.9-theme-test2b
 
       - name: Verify test package
         run: |

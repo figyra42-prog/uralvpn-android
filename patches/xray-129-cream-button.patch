@@ -1,0 +1,37 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
+index 1b919a3f..5ade7b2d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
+@@ -45,13 +45,13 @@ fun ConnectButton(
+     val innerBrush = if (isRunning) {
+         Brush.radialGradient(
+             colorStops = arrayOf(
+-                0.00f to Color(0xFFB2CC77),
+-                0.25f to Color(0xFFA6C068),
+-                0.50f to Color(0xFF92AC4F),
+-                0.70f to Color(0xFF728F31),
+-                0.85f to Color(0xFF54731B),
+-                0.95f to Color(0xFF3C590B),
+-                1.00f to Color(0xFF2F4806)
++                0.00f to Color(0xFFF9F1E0),
++                0.25f to Color(0xFFF4EAD6),
++                0.50f to Color(0xFFEDE1C9),
++                0.70f to Color(0xFFE4D6BB),
++                0.85f to Color(0xFFDACBAB),
++                0.95f to Color(0xFFD0C09C),
++                1.00f to Color(0xFFC6B58F)
+             )
+         )
+     } else {
+@@ -67,9 +67,9 @@ fun ConnectButton(
+             )
+         )
+     }
+-    val glow = if (isRunning) Color(0xFFC6FF3D).copy(alpha = 0.40f)
++    val glow = if (isRunning) Color(0xFFE8D9BC).copy(alpha = 0.40f)
+     else Color.Black.copy(alpha = 0.60f)
+-    val textColor = if (isRunning) Color(0xFF1C2A00) else Color(0xFFE2E0EA)
++    val textColor = if (isRunning) Color(0xFF252624) else Color(0xFFE2E0EA)
+     val ringBase = MaterialTheme.colorScheme.surfaceContainerHighest
+     val ringDark = lerp(ringBase, Color.Black, 0.45f)
+     val ringMid = lerp(ringBase, Color.Black, 0.15f)
