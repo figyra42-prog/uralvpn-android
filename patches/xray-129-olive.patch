@@ -1,0 +1,196 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
+index f7848277..fa1533fc 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
+@@ -24,14 +24,14 @@ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+ 
+ private val LightColor = lightColorScheme(
+-    primary = Color(0xFF4E6B00), // Dark lime (brand --acc, readable on light)
+-    onPrimary = Color(0xFFFFFFFF), // White
+-    primaryContainer = Color(0xFFE6FF9E), // Pale lime
+-    onPrimaryContainer = Color(0xFF1A2600), // Dark olive
+-    secondary = Color(0xFF4E6B00), // Brand lime, readable on light
+-    onSecondary = Color(0xFFFFFFFF), // White
+-    secondaryContainer = Color(0xFFE6FF9E), // Pale lime
+-    onSecondaryContainer = Color(0xFF1A2600), // Dark olive
++    primary = Color(0xFF4F5D32),
++    onPrimary = Color(0xFFFFFFFF),
++    primaryContainer = Color(0xFFE4E9CA),
++    onPrimaryContainer = Color(0xFF212A11),
++    secondary = Color(0xFF695535),
++    onSecondary = Color(0xFFFFFFFF),
++    secondaryContainer = Color(0xFFEDE2C9),
++    onSecondaryContainer = Color(0xFF2A1D07),
+     tertiary = Color(0xFF0059C8), // Blue
+     onTertiary = Color(0xFFFFFFFF), // White
+     tertiaryContainer = Color(0xFFD5E3FF), // Light blue
+@@ -40,35 +40,35 @@ private val LightColor = lightColorScheme(
+     errorContainer = Color(0xFFFFDAD6), // Light Red
+     onError = Color(0xFFFFFFFF), // White
+     onErrorContainer = Color(0xFF410002), // Dark Red
+-    background = Color(0xFFFAFAF8), // Off-white
+-    onBackground = Color(0xFF1B1A1F), // Near Black
+-    surface = Color(0xFFFAFAF8), // Off-white
+-    onSurface = Color(0xFF1B1A1F), // Near Black
+-    surfaceVariant = Color(0xFFE7E5EA), // Light Gray
+-    onSurfaceVariant = Color(0xFF49454F), // Dark Gray
+-    outline = Color(0xFF7A757F), // Medium Gray
+-    outlineVariant = Color(0xFFCAC4D0), // Light Gray
+-    inverseSurface = Color(0xFF313033), // Dark Gray
+-    inverseOnSurface = Color(0xFFF4EFF4), // Very Light Gray
+-    inversePrimary = Color(0xFFC6FF3D), // Lime
++    background = Color(0xFFF4EAD6),
++    onBackground = Color(0xFF252624),
++    surface = Color(0xFFF4EAD6),
++    onSurface = Color(0xFF252624),
++    surfaceVariant = Color(0xFFE9E5D6),
++    onSurfaceVariant = Color(0xFF4B493F),
++    outline = Color(0xFF747164),
++    outlineVariant = Color(0xFFC1B59C),
++    inverseSurface = Color(0xFF30322B),
++    inverseOnSurface = Color(0xFFF4EAD6),
++    inversePrimary = Color(0xFFBCC781),
+     scrim = Color(0xFF000000), // Black
+-    surfaceTint = Color(0xFF4E6B00), // Dark lime
+-    surfaceContainerLowest = Color(0xFFFFFFFF), // White
+-    surfaceContainerLow = Color(0xFFF7F7F7), // Very Light Gray
+-    surfaceContainer = Color(0xFFF1F1F1), // Light Gray
+-    surfaceContainerHigh = Color(0xFFEBEBEB), // Light Gray
+-    surfaceContainerHighest = Color(0xFFE5E5E5), // Light Gray
++    surfaceTint = Color(0xFF4F5D32),
++    surfaceContainerLowest = Color(0xFFFFFBF2),
++    surfaceContainerLow = Color(0xFFFBF5E9),
++    surfaceContainer = Color(0xFFF5EDDD),
++    surfaceContainerHigh = Color(0xFFEEE4D0),
++    surfaceContainerHighest = Color(0xFFE5D9C2),
+ )
+ 
+ private val DarkColor = darkColorScheme(
+-    primary = Color(0xFFC6FF3D), // Lime (site --acc)
+-    onPrimary = Color(0xFF07101A), // Dark ink (site --acc-ink)
+-    primaryContainer = Color(0xFF2A3310), // Dim lime
+-    onPrimaryContainer = Color(0xFFE6FF9E), // Pale lime
+-    secondary = Color(0xFFC6FF3D), // Brand lime
+-    onSecondary = Color(0xFF07101A), // Dark ink
+-    secondaryContainer = Color(0xFF2A3310), // Dim lime
+-    onSecondaryContainer = Color(0xFFE6FF9E), // Pale lime
++    primary = Color(0xFFBCC781),
++    onPrimary = Color(0xFF252624),
++    primaryContainer = Color(0xFF3D4829),
++    onPrimaryContainer = Color(0xFFE4E9CA),
++    secondary = Color(0xFFDBC49D),
++    onSecondary = Color(0xFF392E1C),
++    secondaryContainer = Color(0xFF51432D),
++    onSecondaryContainer = Color(0xFFF5E0BA),
+     tertiary = Color(0xFF5EA0FF), // Blue
+     onTertiary = Color(0xFF001B3D), // Dark navy
+     tertiaryContainer = Color(0xFF00317A), // Navy
+@@ -77,31 +77,31 @@ private val DarkColor = darkColorScheme(
+     errorContainer = Color(0xFF93000A), // Dark Red
+     onError = Color(0xFF690005), // Deep Red
+     onErrorContainer = Color(0xFFFFDAD6), // Light Red
+-    background = Color(0xFF07060B), // Near black (site bg)
+-    onBackground = Color(0xFFF2F2F7), // Light gray (site text)
+-    surface = Color(0xFF131217), // Dark surface
+-    onSurface = Color(0xFFF2F2F7), // Light gray
+-    surfaceVariant = Color(0xFF26252A), // Dark gray
+-    onSurfaceVariant = Color(0xFF98989D), // Medium gray
+-    outline = Color(0xFF69696E), // Gray
+-    outlineVariant = Color(0xFF26252A), // Dark gray
+-    inverseSurface = Color(0xFFF2F2F7), // Light gray
+-    inverseOnSurface = Color(0xFF07060B), // Near black
+-    inversePrimary = Color(0xFFC6FF3D), // Lime
++    background = Color(0xFF252624),
++    onBackground = Color(0xFFF4EAD6),
++    surface = Color(0xFF252624),
++    onSurface = Color(0xFFF4EAD6),
++    surfaceVariant = Color(0xFF45483D),
++    onSurfaceVariant = Color(0xFFD8DCCB),
++    outline = Color(0xFF929681),
++    outlineVariant = Color(0xFF52564B),
++    inverseSurface = Color(0xFFF4EAD6),
++    inverseOnSurface = Color(0xFF252624),
++    inversePrimary = Color(0xFF4F5D32),
+     scrim = Color(0xFF000000), // Black
+-    surfaceTint = Color(0xFFC6FF3D), // Lime
+-    surfaceContainerLowest = Color(0xFF07060B), // Near black
+-    surfaceContainerLow = Color(0xFF0F0E13), // Near black
+-    surfaceContainer = Color(0xFF131217), // Dark surface
+-    surfaceContainerHigh = Color(0xFF1B1A1F), // Dark gray
+-    surfaceContainerHighest = Color(0xFF26252A), // Dark gray
++    surfaceTint = Color(0xFFBCC781),
++    surfaceContainerLowest = Color(0xFF1C1D1B),
++    surfaceContainerLow = Color(0xFF282A25),
++    surfaceContainer = Color(0xFF2D3028),
++    surfaceContainerHigh = Color(0xFF34382E),
++    surfaceContainerHighest = Color(0xFF3D4137),
+ )
+ 
+ // Semantic Colors
+ val colorPing = Color(0xFF009966) // Green
+ val colorPingRed = Color(0xFFFF0099) // Pink Red
+ val colorConfigType = Color(0xFFC6FF3D) // Brand lime
+-val colorFabActive = Color(0xFFC6FF3D) // Lime (brand --acc)
++val colorFabActive = Color(0xFFBCC781)
+ val colorFabInactiveLight = Color(0xFF9C9C9C) // Gray
+ val colorFabInactiveDark = Color(0xFF646464) // Dark Gray
+ val dividerColorLight = Color(0xFFE0E0E0) // Light Gray
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
+index 1b919a3f..8f50031e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
+@@ -42,34 +42,10 @@ fun ConnectButton(
+     onClick: () -> Unit,
+     modifier: Modifier = Modifier,
+ ) {
+-    val innerBrush = if (isRunning) {
+-        Brush.radialGradient(
+-            colorStops = arrayOf(
+-                0.00f to Color(0xFFB2CC77),
+-                0.25f to Color(0xFFA6C068),
+-                0.50f to Color(0xFF92AC4F),
+-                0.70f to Color(0xFF728F31),
+-                0.85f to Color(0xFF54731B),
+-                0.95f to Color(0xFF3C590B),
+-                1.00f to Color(0xFF2F4806)
+-            )
+-        )
+-    } else {
+-        Brush.radialGradient(
+-            colorStops = arrayOf(
+-                0.00f to Color(0xFF75737F),
+-                0.25f to Color(0xFF6A6874),
+-                0.50f to Color(0xFF5A5864),
+-                0.70f to Color(0xFF44434D),
+-                0.85f to Color(0xFF2D2C35),
+-                0.95f to Color(0xFF18171E),
+-                1.00f to Color(0xFF06060B)
+-            )
+-        )
+-    }
+-    val glow = if (isRunning) Color(0xFFC6FF3D).copy(alpha = 0.40f)
+-    else Color.Black.copy(alpha = 0.60f)
+-    val textColor = if (isRunning) Color(0xFF1C2A00) else Color(0xFFE2E0EA)
++    val colors = MaterialTheme.colorScheme
++    val buttonColor = if (isRunning) colors.primary else colors.surfaceContainerHigh
++    val glow = if (isRunning) colors.primary.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.24f)
++    val textColor = if (isRunning) colors.onPrimary else colors.onSurface
+     val ringBase = MaterialTheme.colorScheme.surfaceContainerHighest
+     val ringDark = lerp(ringBase, Color.Black, 0.45f)
+     val ringMid = lerp(ringBase, Color.Black, 0.15f)
+@@ -128,12 +104,12 @@ fun ConnectButton(
+                     spotColor = glow
+                 )
+                 .clip(CircleShape)
+-                .background(innerBrush)
++                .background(buttonColor)
+                 .then(
+                     if (isRunning) {
+                         Modifier
+                     } else {
+-                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
++                        Modifier.border(1.5.dp, colors.outline, CircleShape)
+                     }
+                 )
+                 .semantics { contentDescription = description }

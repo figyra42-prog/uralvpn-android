@@ -1,0 +1,125 @@
+name: UralVPN Xray theme test
+on:
+  push:
+    branches: [test/xray-129-olive]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v7
+        with:
+          path: build
+
+      - name: Checkout Xray source
+        uses: actions/checkout@v7
+        with:
+          repository: figyra42-prog/uralvpn-xray-proto
+          ref: 2953c569a0deb59af5f3ef8b6fc89045606a98e5
+          token: ${{ secrets.XRAY_REPO_PAT }}
+          path: xray
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply Xray theme and isolate the test installation
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-129-olive.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-129-olive.patch"
+          sed -i 's/applicationId = "app.uralvpn.next"/applicationId = "app.uralvpn.next.preview"/' V2rayNG/app/build.gradle.kts
+          sed -i 's/>UralVPN<\//>UralVPN Test<\//' V2rayNG/app/src/main/res/values/strings.xml
+          grep -q 'applicationId = "app.uralvpn.next.preview"' V2rayNG/app/build.gradle.kts
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          sed -i 's/^    compileSdk = 37$/    compileSdk = 37\n    ndkVersion = "30.0.16248370"/' "$GITHUB_WORKSPACE/xray/V2rayNG/app/build.gradle.kts"
+
+      - name: Build libhevtun
+        working-directory: xray
+        run: bash compile-hevtun.sh
+
+      - name: Copy libhevtun
+        run: cp -r "$GITHUB_WORKSPACE/xray/libs" "$GITHUB_WORKSPACE/xray/V2rayNG/app"
+
+      - name: Setup Go for AndroidLibXrayLite
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: xray/AndroidLibXrayLite/go.mod
+          cache-dependency-path: xray/AndroidLibXrayLite/go.sum
+
+      - name: Build libv2ray (patched)
+        run: |
+          set -e
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_ping.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/libv2ray_ping.go"
+          cd "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
+          mkdir -p assets data
+          bash gen_assets.sh download
+          cp data/*.dat assets/
+          gomobile init
+          go mod tidy
+          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          mkdir -p "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs"
+          cp libv2ray.aar "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs/libv2ray.aar"
+
+      - name: Setup Java
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Run unit tests
+        working-directory: xray/V2rayNG
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
+
+      - name: Download flag assets
+        run: |
+          FLAGS=$(mktemp -d)
+          git -C "$FLAGS" init -q
+          git -C "$FLAGS" remote add origin https://github.com/googlefonts/noto-emoji
+          git -C "$FLAGS" fetch -q --depth 1 --filter=blob:none origin 99701e07d3d1fe1bdbcdb14964547f0fd592966f
+          git -C "$FLAGS" checkout -q FETCH_HEAD -- third_party/region-flags/png
+          DST="$GITHUB_WORKSPACE/xray/V2rayNG/app/src/main/res/drawable-nodpi"
+          mkdir -p "$DST"
+          for file in "$FLAGS"/third_party/region-flags/png/*.png; do
+            name=$(basename "$file" .png)
+            case "$name" in
+              [A-Z][A-Z]) cp "$file" "$DST/flag_$(echo "$name" | tr 'A-Z' 'a-z').png" ;;
+            esac
+          done
+          test "$(find "$DST" -name 'flag_*.png' | wc -l)" -gt 200
+
+      - name: Assemble test APK
+        working-directory: xray/V2rayNG
+        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=160 -PappVersionName=1.2.9-theme-test
+
+      - name: Verify test package
+        run: |
+          APK=$(find xray/V2rayNG/app/build/outputs/apk/playstore/debug -name '*arm64-v8a*.apk' -print -quit)
+          test -n "$APK"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$APK" | grep -q "package: name='app.uralvpn.next.preview'"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: UralVPN-Xray-1.2.9-theme-test
+          path: xray/V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+          if-no-files-found: error
