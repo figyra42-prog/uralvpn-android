@@ -179,7 +179,7 @@ jobs:
             BASE_CODE=$("$BTOOLS/aapt2" dump badging "$BASE" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
             [ -n "$BASE_CODE" ] || { rm -rf "$DIR"; continue; }
             [ "$BASE_CODE" -lt "$EXPECTED_CODE" ] || { rm -rf "$DIR"; continue; }
-            OUT="ota-deltas/UralVPN-arm64-v8a-delta-from-$BASE_CODE.apkdelta"
+            OUT="ota-deltas/UralVPN-arm64-v8a_z-delta-from-$BASE_CODE.apkdelta"
             python3 "$GITHUB_WORKSPACE/xray/scripts/build_apk_delta.py" \
               --base "$BASE" --target "$TARGET" --out "$OUT" || true
             [ -s "$OUT" ] || rm -f "$OUT"
