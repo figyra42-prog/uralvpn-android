@@ -1,5 +1,5 @@
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
-index f7848277..fa1533fc 100644
+index f7848277..146d1427 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
 @@ -24,14 +24,14 @@ import kotlinx.coroutines.flow.StateFlow
@@ -101,11 +101,11 @@ index f7848277..fa1533fc 100644
 -    inverseSurface = Color(0xFFF2F2F7), // Light gray
 -    inverseOnSurface = Color(0xFF07060B), // Near black
 -    inversePrimary = Color(0xFFC6FF3D), // Lime
-+    background = Color(0xFF252624),
++    background = Color(0xFF07060B),
 +    onBackground = Color(0xFFF4EAD6),
-+    surface = Color(0xFF252624),
++    surface = Color(0xFF131217),
 +    onSurface = Color(0xFFF4EAD6),
-+    surfaceVariant = Color(0xFF45483D),
++    surfaceVariant = Color(0xFF26252A),
 +    onSurfaceVariant = Color(0xFFD8DCCB),
 +    outline = Color(0xFF929681),
 +    outlineVariant = Color(0xFF52564B),
@@ -120,11 +120,11 @@ index f7848277..fa1533fc 100644
 -    surfaceContainerHigh = Color(0xFF1B1A1F), // Dark gray
 -    surfaceContainerHighest = Color(0xFF26252A), // Dark gray
 +    surfaceTint = Color(0xFFBCC781),
-+    surfaceContainerLowest = Color(0xFF1C1D1B),
-+    surfaceContainerLow = Color(0xFF282A25),
-+    surfaceContainer = Color(0xFF2D3028),
-+    surfaceContainerHigh = Color(0xFF34382E),
-+    surfaceContainerHighest = Color(0xFF3D4137),
++    surfaceContainerLowest = Color(0xFF07060B),
++    surfaceContainerLow = Color(0xFF0F0E13),
++    surfaceContainer = Color(0xFF131217),
++    surfaceContainerHigh = Color(0xFF1B1A1F),
++    surfaceContainerHighest = Color(0xFF26252A),
  )
  
  // Semantic Colors
@@ -136,61 +136,3 @@ index f7848277..fa1533fc 100644
  val colorFabInactiveLight = Color(0xFF9C9C9C) // Gray
  val colorFabInactiveDark = Color(0xFF646464) // Dark Gray
  val dividerColorLight = Color(0xFFE0E0E0) // Light Gray
-diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
-index 1b919a3f..8f50031e 100644
---- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
-+++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
-@@ -42,34 +42,10 @@ fun ConnectButton(
-     onClick: () -> Unit,
-     modifier: Modifier = Modifier,
- ) {
--    val innerBrush = if (isRunning) {
--        Brush.radialGradient(
--            colorStops = arrayOf(
--                0.00f to Color(0xFFB2CC77),
--                0.25f to Color(0xFFA6C068),
--                0.50f to Color(0xFF92AC4F),
--                0.70f to Color(0xFF728F31),
--                0.85f to Color(0xFF54731B),
--                0.95f to Color(0xFF3C590B),
--                1.00f to Color(0xFF2F4806)
--            )
--        )
--    } else {
--        Brush.radialGradient(
--            colorStops = arrayOf(
--                0.00f to Color(0xFF75737F),
--                0.25f to Color(0xFF6A6874),
--                0.50f to Color(0xFF5A5864),
--                0.70f to Color(0xFF44434D),
--                0.85f to Color(0xFF2D2C35),
--                0.95f to Color(0xFF18171E),
--                1.00f to Color(0xFF06060B)
--            )
--        )
--    }
--    val glow = if (isRunning) Color(0xFFC6FF3D).copy(alpha = 0.40f)
--    else Color.Black.copy(alpha = 0.60f)
--    val textColor = if (isRunning) Color(0xFF1C2A00) else Color(0xFFE2E0EA)
-+    val colors = MaterialTheme.colorScheme
-+    val buttonColor = if (isRunning) colors.primary else colors.surfaceContainerHigh
-+    val glow = if (isRunning) colors.primary.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.24f)
-+    val textColor = if (isRunning) colors.onPrimary else colors.onSurface
-     val ringBase = MaterialTheme.colorScheme.surfaceContainerHighest
-     val ringDark = lerp(ringBase, Color.Black, 0.45f)
-     val ringMid = lerp(ringBase, Color.Black, 0.15f)
-@@ -128,12 +104,12 @@ fun ConnectButton(
-                     spotColor = glow
-                 )
-                 .clip(CircleShape)
--                .background(innerBrush)
-+                .background(buttonColor)
-                 .then(
-                     if (isRunning) {
-                         Modifier
-                     } else {
--                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-+                        Modifier.border(1.5.dp, colors.outline, CircleShape)
-                     }
-                 )
-                 .semantics { contentDescription = description }
