@@ -102,7 +102,6 @@ import io.nekohasekai.sfa.database.Profile
 import androidx.compose.runtime.mutableStateMapOf
 import io.nekohasekai.sfa.compose.screen.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.compose.theme.LocalStatusColors
-import io.nekohasekai.sfa.compose.theme.UralLime
 import io.nekohasekai.sfa.compose.topbar.LocalScaffoldPadding
 import io.nekohasekai.sfa.compose.topbar.OverrideTopBar
 import io.nekohasekai.sfa.constant.Status
@@ -497,35 +496,9 @@ fun UralHomeScreen(
 
 @Composable
 private fun UralConnectButton(isOn: Boolean, startTime: Long?, onClick: () -> Unit) {
-    // Как в версии 1.1.0: двойной контур, лаймовое свечение при подключении.
-    // Выпуклость: центр светлее, к внешнему краю темнеет. Много промежуточных оттенков,
-    // чтобы переход был плавным и без видимых ступенек. Центр градиента — по умолчанию (середина круга).
-    val brush = if (isOn) {
-        Brush.radialGradient(
-            colorStops = arrayOf(
-                0.00f to Color(0xFFB2CC77),
-                0.25f to Color(0xFFA6C068),
-                0.50f to Color(0xFF92AC4F),
-                0.70f to Color(0xFF728F31),
-                0.85f to Color(0xFF54731B),
-                0.95f to Color(0xFF3C590B),
-                1.00f to Color(0xFF2F4806),
-            ),
-        )
-    } else {
-        Brush.radialGradient(
-            colorStops = arrayOf(
-                0.00f to Color(0xFF75737F),
-                0.25f to Color(0xFF6A6874),
-                0.50f to Color(0xFF5A5864),
-                0.70f to Color(0xFF44434D),
-                0.85f to Color(0xFF2D2C35),
-                0.95f to Color(0xFF18171E),
-                1.00f to Color(0xFF06060B),
-            ),
-        )
-    }
-    val glow = if (isOn) UralLime.copy(alpha = 0.40f) else Color.Black.copy(alpha = 0.60f)
+    val colors = MaterialTheme.colorScheme
+    val buttonColor = if (isOn) colors.primary else colors.surfaceContainerHigh
+    val glow = if (isOn) colors.primary.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.24f)
     // Время подключения: настоящий момент запуска сервиса, тикает раз в секунду.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(startTime, isOn) {
@@ -542,8 +515,7 @@ private fun UralConnectButton(isOn: Boolean, startTime: Long?, onClick: () -> Un
         val sec = elapsedSeconds % 60
         if (h > 0) String.format("%d:%02d:%02d", h, m, sec) else String.format("%02d:%02d", m, sec)
     }
-    // Тёмный текст внутри кнопки в обоих состояниях: лаймовая поверхность светлая в любой теме.
-    val textColor = if (isOn) Color(0xFF1C2A00) else Color(0xFFE2E0EA)
+    val textColor = if (isOn) colors.onPrimary else colors.onSurface
     // Внешнее кольцо: у внутреннего края темнее, к наружному — светлее.
     val ringBase = MaterialTheme.colorScheme.surfaceContainerHighest
     val ringDark = lerp(ringBase, Color.Black, 0.45f)
@@ -572,8 +544,8 @@ private fun UralConnectButton(isOn: Boolean, startTime: Long?, onClick: () -> Un
                 .size(172.dp)
                 .shadow(if (isOn) 22.dp else 16.dp, CircleShape, ambientColor = glow, spotColor = glow)
                 .clip(CircleShape)
-                .background(brush)
-                .then(if (isOn) Modifier else Modifier.border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                .background(buttonColor)
+                .then(if (isOn) Modifier else Modifier.border(1.5.dp, colors.outline, CircleShape))
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
