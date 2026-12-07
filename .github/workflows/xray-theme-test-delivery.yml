@@ -1,0 +1,44 @@
+name: Deliver UralVPN Xray theme test
+on:
+  push:
+    branches: [test/xray-129-delivery]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: '47906291865'
+      TARGET_SHA: df48d503425e0d57df58252d3ffce8bb8b523fb0
+      TAG: test-xray-129-olive
+    steps:
+      - name: Fetch verified test APK and emulator screenshots
+        run: |
+          set -euo pipefail
+          mkdir -p apk screenshots
+          gh run watch "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" --exit-status --interval 20 || true
+          gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n UralVPN-Xray-1.2.9-theme-test -D apk
+          gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n UralVPN-Xray-theme-screenshots -D screenshots || true
+          cp apk/*arm64-v8a*.apk UralVPN-Test-1.2.9-arm64.apk
+          cp apk/*universal*.apk UralVPN-Test-1.2.9-universal.apk
+          sha256sum UralVPN-Test-1.2.9-*.apk > SHA256SUMS.txt
+
+      - name: Attach files to a private draft
+        run: |
+          set -euo pipefail
+          assets=(UralVPN-Test-1.2.9-arm64.apk UralVPN-Test-1.2.9-universal.apk SHA256SUMS.txt)
+          for mode in light dark; do
+            if [ -f "screenshots/$mode.png" ]; then assets+=("screenshots/$mode.png"); fi
+          done
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+            gh release upload "$TAG" "${assets[@]}" -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$TARGET_SHA" \
+              --title 'UralVPN 1.2.9 Xray — тест оформления' \
+              --notes 'UralVPN Test с отдельным пакетом app.uralvpn.next.preview. Устанавливается рядом с рабочим приложением. Черновик для проверки оформления.'
+          fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,isDraft,assets --jq '{url,isDraft,assets:[.assets[].name]}'
