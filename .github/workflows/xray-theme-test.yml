@@ -152,10 +152,10 @@ jobs:
 
       - name: Render the test app in light and dark themes
         uses: reactivecircus/android-emulator-runner@v2
-        timeout-minutes: 12
+        timeout-minutes: 15
         with:
           api-level: 35
-          target: default
+          target: google_apis
           arch: x86_64
           profile: pixel_2
           disable-animations: true
