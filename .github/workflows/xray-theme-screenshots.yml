@@ -1,0 +1,70 @@
+name: Capture UralVPN Xray theme screens
+on:
+  push:
+    branches: [test/xray-129-screenshots]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: test-xray-129-olive
+    steps:
+      - name: Fetch verified test APK
+        run: gh run download 47906291865 -R "$GITHUB_REPOSITORY" -n UralVPN-Xray-1.2.9-theme-test -D apk
+
+      - name: Create capture script
+        run: |
+          cat > capture.sh <<'SCRIPT'
+          set -euo pipefail
+          app=app.uralvpn.next.preview
+          apk=$(find apk -name '*x86_64*.apk' -print -quit)
+          adb install -g "$apk"
+          adb shell settings put global device_provisioned 1
+          adb shell settings put secure user_setup_complete 1
+          adb shell settings put global show_first_crash_dialog 0
+          for mode in light dark; do
+            adb shell am force-stop "$app"
+            if [[ "$mode" == light ]]; then
+              adb shell cmd uimode night no
+            else
+              adb shell cmd uimode night yes
+            fi
+            adb shell am start -W -n "$app/com.v2ray.ang.ui.main.MainActivity"
+            for attempt in 1 2 3 4 5; do
+              adb shell uiautomator dump /sdcard/ural-window.xml >/dev/null || true
+              if adb shell cat /sdcard/ural-window.xml | grep -q 'text="UralVPN Test"'; then break; fi
+              sleep 2
+            done
+            adb shell cat /sdcard/ural-window.xml > "view-$mode.xml"
+            grep -q 'text="UralVPN Test"' "view-$mode.xml"
+            if grep -q "isn't responding" "view-$mode.xml"; then exit 1; fi
+            adb exec-out screencap -p > "$mode.png"
+          done
+          SCRIPT
+
+      - name: Enable emulator KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Render app without Google setup overlays
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 11
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: bash capture.sh
+
+      - name: Replace screenshots on the private draft
+        run: |
+          test "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG" light.png dark.png -R "$GITHUB_REPOSITORY" --clobber
