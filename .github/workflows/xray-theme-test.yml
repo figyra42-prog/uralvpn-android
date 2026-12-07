@@ -112,7 +112,7 @@ jobs:
 
       - name: Assemble test APK
         working-directory: xray/V2rayNG
-        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=162 -PappVersionName=1.2.9-theme-test2b
+        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=163 -PappVersionName=1.2.9-theme-test2c
 
       - name: Verify test package
         run: |
