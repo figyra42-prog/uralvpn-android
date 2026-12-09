@@ -1,5 +1,42 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/fmt/WireguardFmt.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/fmt/WireguardFmt.kt
+index bd4da236..52047a08 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/fmt/WireguardFmt.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/fmt/WireguardFmt.kt
+@@ -10,6 +10,24 @@ import com.v2ray.ang.util.Utils
+ import java.net.URI
+ 
+ object WireguardFmt : FmtBase() {
++    private val amneziaField = Regex("""(?:jc|jmin|jmax|s[1-4]|h[1-4]|i[1-5])""", RegexOption.IGNORE_CASE)
++
++    internal fun isAmneziaConf(text: String): Boolean {
++        var inWireguardSection = false
++        for (line in text.trimStart('﻿').lineSequence()) {
++            val value = line.trim()
++            if (value.startsWith("[")) {
++                inWireguardSection = value.equals("[Interface]", ignoreCase = true) ||
++                    value.equals("[Peer]", ignoreCase = true)
++            } else if (inWireguardSection && '=' in value &&
++                amneziaField.matches(value.substringBefore('=').trim())
++            ) {
++                return true
++            }
++        }
++        return false
++    }
++
+     /**
+      * Parses a URI string into a ProfileItem object.
+      *
+@@ -46,6 +64,7 @@ object WireguardFmt : FmtBase() {
+      * @return the parsed ProfileItem object, or null if parsing fails
+      */
+     fun parseWireguardConfFile(str: String): ProfileItem {
++        require(!isAmneziaConf(str)) { "AmneziaWG configuration is unsupported" }
+         val config = ProfileItem.create(EConfigType.WIREGUARD)
+ 
+         val interfaceParams: MutableMap<String, String> = mutableMapOf()
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
-index a38b11ed..0f948286 100644
+index a38b11ed..10ddb3bf 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
 @@ -7,6 +7,7 @@ import com.v2ray.ang.AppConfig
@@ -10,22 +47,28 @@ index a38b11ed..0f948286 100644
  import com.v2ray.ang.dto.SubscriptionUpdateResult
  import com.v2ray.ang.dto.UrlContentRequest
  import com.v2ray.ang.dto.entities.ProfileItem
-@@ -190,7 +191,7 @@ object AngConfigManager {
+@@ -190,7 +191,10 @@ object AngConfigManager {
          subid: String,
          append: Boolean,
          subscriptionName: String? = null
 -    ): Pair<Int, Int> {
 +    ): BatchConfigImportResult {
++        if (server != null && WireguardFmt.isAmneziaConf(server)) {
++            return BatchConfigImportResult(unsupportedAmnezia = true)
++        }
          return try {
              var count = parseBatchConfig(Utils.decode(server), subid, append)
              if (count <= 0) {
-@@ -200,48 +201,23 @@ object AngConfigManager {
+@@ -200,48 +204,23 @@ object AngConfigManager {
                  count = parseCustomConfigServer(server, subid, append)
              }
  
 -            var countSub = parseBatchSubscription(server, subscriptionName)
 -            if (countSub <= 0) {
 -                countSub = parseBatchSubscription(Utils.decode(server), subscriptionName)
+-            }
+-            if (countSub > 0) {
+-                updateConfigViaSubAll()
 +            val urls = subscriptionUrls(server).ifEmpty { subscriptionUrls(Utils.decode(server)) }
 +            val ids = mutableListOf<String>()
 +            var update: SubscriptionUpdateResult? = null
@@ -34,9 +77,6 @@ index a38b11ed..0f948286 100644
 +                if (id != null) ids.add(id)
 +                update = (update ?: SubscriptionUpdateResult()) + result
              }
--            if (countSub > 0) {
--                updateConfigViaSubAll()
--            }
 -
 -            count to countSub
 +            BatchConfigImportResult(count, ids, update)
@@ -79,7 +119,7 @@ index a38b11ed..0f948286 100644
  
      /**
       * Parses a batch of configurations.
-@@ -494,7 +470,6 @@ object AngConfigManager {
+@@ -494,7 +473,6 @@ object AngConfigManager {
                      return SubscriptionUpdateResult(failureCount = 1)
                  }
              }
@@ -87,7 +127,7 @@ index a38b11ed..0f948286 100644
              val userAgent = it.subscription.userAgent
              val requestHeaders = it.subscription.requestHeaders
              val proxyUsername = SettingsManager.getSocksUsername()
-@@ -558,7 +533,9 @@ object AngConfigManager {
+@@ -558,7 +536,9 @@ object AngConfigManager {
                  // Replaced on every successful update so the box disappears if the panel stops sending the headers.
                  it.subscription.usageInfo = usageInfo
                  applySubscriptionTitle(it, usageInfo)
@@ -98,7 +138,7 @@ index a38b11ed..0f948286 100644
                  LogUtil.i(AppConfig.TAG, "Subscription updated: ${it.subscription.remarks}, $count configs")
                  return SubscriptionUpdateResult(
                      configCount = count,
-@@ -668,15 +645,14 @@ object AngConfigManager {
+@@ -668,15 +648,14 @@ object AngConfigManager {
       *
       * @param url The URL.
       * @param subscriptionName Optional display name for the subscription.
@@ -120,7 +160,7 @@ index a38b11ed..0f948286 100644
          val uri = URI(Utils.fixIllegalUrl(url))
          val subItem = SubscriptionItem()
          val baseName = subscriptionDisplayName(
-@@ -689,8 +665,16 @@ object AngConfigManager {
+@@ -689,8 +668,16 @@ object AngConfigManager {
              subscriptions.map { it.subscription.remarks },
          )
          subItem.url = url
@@ -233,10 +273,10 @@ index 98cb17aa..b764b443 100644
      override fun updateConfigViaSubAll(): SubscriptionUpdateResult =
          AngConfigManager.updateConfigViaSubAll()
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
-index 88297830..8f3a916c 100644
+index 88297830..efd709f1 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
-@@ -641,32 +641,33 @@ class MainViewModel(
+@@ -641,32 +641,37 @@ class MainViewModel(
          launchLoading {
              withContext(ioDispatcher) {
                  try {
@@ -248,6 +288,15 @@ index 88297830..8f3a916c 100644
 -                        count > 0 -> {
 -                            toast(dataSource.getString(R.string.title_import_config_count, count))
 -                            refreshGroups(pingAfter = true)
+-                        }
+-
+-                        countSub > 0 -> {
+-                            dataSource.updateConfigViaSubAll()
+-                            refreshGroups(pingAfter = true)
++                    if (imported.unsupportedAmnezia) {
++                        toastError(R.string.import_amnezia_unsupported)
++                        return@withContext
++                    }
 +                    val existing = if (imported.subscriptionUpdate == null && imported.profileCount == 0) {
 +                        SubscriptionAddPolicy.findExisting(configText, dataSource.getSubscriptions())
 +                    } else {
@@ -261,11 +310,6 @@ index 88297830..8f3a916c 100644
 +                        } else {
 +                            showSubscriptionUpdateResult(result)
                          }
--
--                        countSub > 0 -> {
--                            dataSource.updateConfigViaSubAll()
--                            refreshGroups(pingAfter = true)
--                        }
 -
 -                        else -> {
 -                            val existing = SubscriptionAddPolicy.findExisting(
@@ -292,6 +336,38 @@ index 88297830..8f3a916c 100644
                      }
                  } catch (cancelled: CancellationException) {
                      throw cancelled
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 5ff61cb1..c484bfe0 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -431,6 +431,27 @@ fun SettingsScreen(
+                     value = vpnMtu,
+                     onValueChanged = { vpnMtu = it }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_dynamic_socks_port),
++                    summary = stringResource(R.string.summary_pref_dynamic_socks_port),
++                    checked = dynamicSocksPort,
++                    onCheckedChange = { dynamicSocksPort = it }
++                )
++                val httpPortOffset = if (Utils.isXray()) 0 else 1
++                val localProxyPort = (socksPort.toIntOrNull() ?: AppConfig.PORT_SOCKS.toInt()) + httpPortOffset
++                SettingsEditItem(
++                    title = "${stringResource(R.string.title_pref_socks_port)} (HTTP)",
++                    value = localProxyPort.toString(),
++                    enabled = !dynamicSocksPort,
++                    onValueChanged = { input ->
++                        val port = input.trim().toIntOrNull()
++                        if (port != null && port in (1024 + httpPortOffset)..65535) {
++                            socksPort = (port - httpPortOffset).toString()
++                        } else {
++                            viewModel.toastError(R.string.toast_failure)
++                        }
++                    }
++                )
+                 SettingsListItem(
+                     title = stringResource(R.string.title_pref_dns_preset),
+                     entries = dnsPresetEntries,
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/shortcut/ScScannerActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/shortcut/ScScannerActivity.kt
 index 6f3f378b..7a953ba6 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/shortcut/ScScannerActivity.kt
@@ -309,135 +385,175 @@ index 6f3f378b..7a953ba6 100644
                  } else {
                      toastError(R.string.toast_failure)
 diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
-index 6862c023..43202e1c 100644
+index 6862c023..719f9854 100644
 --- a/V2rayNG/app/src/main/res/values-ar/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
-@@ -420,6 +420,7 @@
+@@ -420,6 +420,8 @@
  
      <string name="import_subscription_success">تم استيراد الاشتراك بنجاح</string>
      <string name="import_subscription_failure">فشل استيراد الاشتراك</string>
 +    <string name="import_subscription_check_link">تعذّر تحميل الاشتراك. تحقّق من الرابط وحاول مرة أخرى.</string>
++    <string name="import_amnezia_unsupported">إعدادات AmneziaWG غير مدعومة.</string>
      <string name="title_fragment_settings">إعدادات تجزئة الحزم (Fragment)</string>
      <string name="title_pref_fragment_packets">الحزم المراد تجزئتها</string>
      <string name="title_pref_fragment_length">طول الجزء (الحد الأدنى - الحد الأقصى)</string>
 diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
-index 17a02d88..e0851016 100644
+index 17a02d88..97ac86ab 100644
 --- a/V2rayNG/app/src/main/res/values-az/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-az/strings.xml
-@@ -416,6 +416,7 @@
+@@ -416,6 +416,8 @@
  
      <string name="import_subscription_success">Abunəlik uğurla idxal edildi</string>
      <string name="import_subscription_failure">Abunəlik idxalı uğursuz oldu</string>
 +    <string name="import_subscription_check_link">Abunəliyi yükləmək mümkün olmadı. Linki yoxlayın və yenidən cəhd edin.</string>
++    <string name="import_amnezia_unsupported">AmneziaWG konfiqurasiyaları dəstəklənmir.</string>
      <string name="title_fragment_settings">Fraqment Tənzimləmələri</string>
      <string name="title_pref_fragment_packets">Fraqment Paketləri</string>
      <string name="title_pref_fragment_length">Fraqment Uzunluğu (min-maks)</string>
 diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
-index 95337d0a..db1d89e0 100644
+index 95337d0a..f09c4801 100644
 --- a/V2rayNG/app/src/main/res/values-bn/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
-@@ -416,6 +416,7 @@
+@@ -416,6 +416,8 @@
  
      <string name="import_subscription_success">সাবস্ক্রিপশন সফলভাবে আমদানি করা হয়েছে</string>
      <string name="import_subscription_failure">সাবস্ক্রিপশন আমদানি ব্যর্থ</string>
 +    <string name="import_subscription_check_link">সাবস্ক্রিপশন লোড করা যায়নি। লিঙ্কটি যাচাই করে আবার চেষ্টা করুন।</string>
++    <string name="import_amnezia_unsupported">AmneziaWG কনফিগারেশন সমর্থিত নয়।</string>
      <string name="title_fragment_settings">প্যাকেট বিভাজন সেটিংস (Fragment)</string>
      <string name="title_pref_fragment_packets">ফ্র্যাগমেন্ট প্যাকেটস</string>
      <string name="title_pref_fragment_length">ফ্র্যাগমেন্ট দৈর্ঘ্য (ন্যূনতম-সর্বাধিক)</string>
 diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
-index a15260bc..22feb356 100644
+index a15260bc..31a7292c 100644
 --- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
-@@ -416,6 +416,7 @@
+@@ -416,6 +416,8 @@
  
      <string name="import_subscription_success">اشتراک وا مووفقیت و من ٱوورده وابی</string>
      <string name="import_subscription_failure">و من ٱووردن اشتراک مووفق نبی</string>
 +    <string name="import_subscription_check_link">و من ٱووردن اشتراک مووفق نبی</string>
++    <string name="import_amnezia_unsupported">پیکربندی AmneziaWG پشتیبانی نیبو.</string>
      <string name="title_fragment_settings">سامووا فرگمنت (Fragment)</string>
      <string name="title_pref_fragment_packets">کتنا فرگمنت</string>
      <string name="title_pref_fragment_length">تۊل کتنا فرگمنت (هدقل-هدکسر)</string>
 diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
-index 32d0a699..c7e0d373 100644
+index 32d0a699..69e76d22 100644
 --- a/V2rayNG/app/src/main/res/values-fa/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
-@@ -416,6 +416,7 @@
+@@ -416,6 +416,8 @@
  
      <string name="import_subscription_success">اشتراک با موفقیت وارد شد</string>
      <string name="import_subscription_failure">وارد کردن اشتراک ناموفق بود</string>
 +    <string name="import_subscription_check_link">بارگیری اشتراک ممکن نبود. پیوند را بررسی کنید و دوباره تلاش کنید.</string>
++    <string name="import_amnezia_unsupported">از پیکربندی‌های AmneziaWG پشتیبانی نمی‌شود.</string>
      <string name="title_fragment_settings">تنظیمات قطعه‌بندی بسته‌ها (Fragment)</string>
      <string name="title_pref_fragment_packets">بسته‌های مورد قطعه‌بندی (Fragment)</string>
      <string name="title_pref_fragment_length">طول قطعه (حداقل-حداکثر)</string>
 diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
-index b33600d1..83931014 100644
+index b33600d1..d25bb111 100644
 --- a/V2rayNG/app/src/main/res/values-ru/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
-@@ -422,6 +422,7 @@
+@@ -422,6 +422,8 @@
  
      <string name="import_subscription_success">Подписка импортирована</string>
      <string name="import_subscription_failure">Невозможно импортировать подписку</string>
 +    <string name="import_subscription_check_link">Не удалось загрузить подписку. Проверьте ссылку и попробуйте снова.</string>
++    <string name="import_amnezia_unsupported">Конфигурации AmneziaWG не поддерживаются.</string>
      <string name="title_fragment_settings">Настройки фрагментирования</string>
      <string name="title_pref_fragment_packets">Фрагментирование пакетов</string>
      <string name="title_pref_fragment_length">Длина фрагмента (от — до)</string>
 diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
-index be003b41..5c159ea1 100644
+index be003b41..680a2301 100644
 --- a/V2rayNG/app/src/main/res/values-vi/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
-@@ -414,6 +414,7 @@
+@@ -414,6 +414,8 @@
  
      <string name="import_subscription_success">Nhập gói đăng ký thành công!</string>
      <string name="import_subscription_failure">Nhập gói đăng ký không thành công!</string>
 +    <string name="import_subscription_check_link">Không thể tải gói đăng ký. Hãy kiểm tra liên kết và thử lại.</string>
++    <string name="import_amnezia_unsupported">Không hỗ trợ cấu hình AmneziaWG.</string>
      <string name="title_fragment_settings">Cài đặt phân mảnh (Fragment)</string>
      <string name="title_pref_fragment_packets">Gói tin cần phân mảnh</string>
      <string name="title_pref_fragment_length">Độ dài phân mảnh (tối thiểu-tối đa)</string>
 diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
-index 5d71ec48..9ee45ecb 100644
+index 5d71ec48..babd7ddc 100644
 --- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
-@@ -414,6 +414,7 @@
+@@ -414,6 +414,8 @@
  
      <string name="import_subscription_success">订阅导入成功</string>
      <string name="import_subscription_failure">导入订阅失败</string>
 +    <string name="import_subscription_check_link">无法加载订阅。请检查链接后重试。</string>
++    <string name="import_amnezia_unsupported">不支持 AmneziaWG 配置。</string>
      <string name="title_fragment_settings">分片（Fragment）设置</string>
      <string name="title_pref_fragment_packets">分片方式</string>
      <string name="title_pref_fragment_length">分片包长（最小 - 最大）</string>
 diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
-index bc85d766..1da5c45a 100644
+index bc85d766..6d4c976f 100644
 --- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
-@@ -414,6 +414,7 @@
+@@ -414,6 +414,8 @@
  
      <string name="import_subscription_success">匯入訂閱成功</string>
      <string name="import_subscription_failure">匯入訂閱失敗</string>
 +    <string name="import_subscription_check_link">無法載入訂閱。請檢查連結後再試一次。</string>
++    <string name="import_amnezia_unsupported">不支援 AmneziaWG 設定。</string>
      <string name="title_fragment_settings">Fragment 設定</string>
      <string name="title_pref_fragment_packets">要分割的封包</string>
      <string name="title_pref_fragment_length">分段長度（最小值-最大值）</string>
 diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
-index 4dd28a1c..0632b5d9 100644
+index 4dd28a1c..f1904803 100644
 --- a/V2rayNG/app/src/main/res/values/strings.xml
 +++ b/V2rayNG/app/src/main/res/values/strings.xml
-@@ -418,6 +418,7 @@
+@@ -418,6 +418,8 @@
  
      <string name="import_subscription_success">Subscription imported successfully</string>
      <string name="import_subscription_failure">Import subscription failed</string>
 +    <string name="import_subscription_check_link">Could not load the subscription. Check the link and try again.</string>
++    <string name="import_amnezia_unsupported">AmneziaWG configurations are not supported.</string>
      <string name="title_fragment_settings">Fragment Settings</string>
      <string name="title_pref_fragment_packets">Fragment Packets</string>
      <string name="title_pref_fragment_length">Fragment Length (min-max)</string>
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/BatchConfigImportResult.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/BatchConfigImportResult.kt
 new file mode 100644
-index 00000000..ff12204a
+index 00000000..c4a6a0fd
 --- /dev/null
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/BatchConfigImportResult.kt
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,8 @@
 +package com.v2ray.ang.dto
 +
 +data class BatchConfigImportResult(
 +    val profileCount: Int = 0,
 +    val subscriptionIds: List<String> = emptyList(),
 +    val subscriptionUpdate: SubscriptionUpdateResult? = null,
++    val unsupportedAmnezia: Boolean = false,
 +)
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/fmt/WireguardConfTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/fmt/WireguardConfTest.kt
+new file mode 100644
+index 00000000..585f4d0f
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/fmt/WireguardConfTest.kt
+@@ -0,0 +1,23 @@
++package com.v2ray.ang.fmt
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertThrows
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class WireguardConfTest {
++    @Test
++    fun rejectsAmneziaFieldsBeforeParsingTheProfile() {
++        val awg = "\uFEFF[interface]\n jMiN = 50\n[Peer]\nEndpoint = example.invalid:51820"
++        assertTrue(WireguardFmt.isAmneziaConf(awg))
++        assertThrows(IllegalArgumentException::class.java) {
++            WireguardFmt.parseWireguardConfFile(awg)
++        }
++    }
++
++    @Test
++    fun leavesPlainWireGuardAndUnrelatedTextAlone() {
++        assertFalse(WireguardFmt.isAmneziaConf("[Interface]\n# Jc = 5\n[Peer]\nEndpoint = example.invalid:51820"))
++        assertFalse(WireguardFmt.isAmneziaConf("Jc = 5\n[Other]\nH1 = 123"))
++    }
++}
