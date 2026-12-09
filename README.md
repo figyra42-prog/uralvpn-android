@@ -1,10 +1,16 @@
-# SFA
+# UralVPN для Android
 
-Experimental Android client for sing-box, the universal proxy platform.
+UralVPN — VPN-клиент для Android на базе Xray. В этом репозитории публикуются APK и заметки к релизам.
 
-## Documentation
+## Скачать
 
-https://sing-box.sagernet.org/installation/clients/sfa/
+Откройте [последний стабильный релиз](https://github.com/figyra42-prog/uralvpn-android/releases/latest) и скачайте `UralVPN-universal.apk` из раздела **Assets**.
+
+Автоматические архивы **Source code** на странице релиза не содержат исходный код опубликованной сборки UralVPN на Xray.
+
+## Исходный проект SFA
+
+Репозиторий унаследован от SFA (sing-box for Android). [Документация SFA](https://sing-box.sagernet.org/installation/clients/sfa/) относится к исходному проекту, а не к текущему UralVPN.
 
 ## License
 
