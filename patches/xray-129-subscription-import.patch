@@ -1,0 +1,179 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+index a38b11ed..a16f51e8 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+@@ -189,7 +189,8 @@ object AngConfigManager {
+         server: String?,
+         subid: String,
+         append: Boolean,
+-        subscriptionName: String? = null
++        subscriptionName: String? = null,
++        refreshSubscriptions: Boolean = true
+     ): Pair<Int, Int> {
+         return try {
+             var count = parseBatchConfig(Utils.decode(server), subid, append)
+@@ -204,7 +205,7 @@ object AngConfigManager {
+             if (countSub <= 0) {
+                 countSub = parseBatchSubscription(Utils.decode(server), subscriptionName)
+             }
+-            if (countSub > 0) {
++            if (refreshSubscriptions && countSub > 0) {
+                 updateConfigViaSubAll()
+             }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
+index 4032434d..81c11d43 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
+@@ -70,19 +70,24 @@ class UrlSchemeActivity : BaseComponentActivity() {
+                     url,
+                     "",
+                     false,
+-                    subscriptionName
++                    subscriptionName,
++                    refreshSubscriptions = target !is UralDeepLink.Target.Subscription,
+                 )
+-                val imported = count + countSub > 0
+-                val alreadyPresent = target is UralDeepLink.Target.Subscription &&
+-                        countSub == 0 &&
+-                        MmkvManager.decodeSubscriptions().any { it.subscription.url == url }
+-                if (target is UralDeepLink.Target.Subscription && (imported || alreadyPresent)) {
+-                    // Fetch the locations before opening the main screen so a new
+-                    // subscription is usable immediately, not after a manual refresh.
+-                    AngConfigManager.updateConfigViaSubAll()
+-                    SubscriptionUpdater.sync(applicationContext)
++                if (target !is UralDeepLink.Target.Subscription) {
++                    count + countSub > 0
++                } else {
++                    val subscription = MmkvManager.decodeSubscriptions().firstOrNull { it.subscription.url == url }
++                    if (subscription == null) {
++                        false
++                    } else {
++                        val result = AngConfigManager.updateConfigViaSub(subscription)
++                        SubscriptionUpdater.sync(applicationContext)
++                        if (result.configCount > 0) {
++                            MmkvManager.encodeSettings(AppConfig.CACHE_SUBSCRIPTION_ID, subscription.guid)
++                        }
++                        result.configCount > 0
++                    }
+                 }
+-                imported || alreadyPresent
+             }
+ 
+             if (success) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
+index 98cb17aa..3e0bd1af 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
+@@ -258,7 +258,9 @@ class MainRepository(
+         server: String?,
+         subscriptionId: String,
+         updateUI: Boolean
+-    ): Pair<Int, Int> = AngConfigManager.importBatchConfig(server, subscriptionId, updateUI)
++    ): Pair<Int, Int> = AngConfigManager.importBatchConfig(
++        server, subscriptionId, updateUI, refreshSubscriptions = false
++    )
+ 
+     override fun updateConfigViaSubAll(): SubscriptionUpdateResult =
+         AngConfigManager.updateConfigViaSubAll()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 88297830..168873e5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -644,29 +644,31 @@ class MainViewModel(
+                     val (count, countSub) = dataSource.importBatchConfig(
+                         configText, uiState.value.selectedGroupId, true
+                     )
+-                    when {
+-                        count > 0 -> {
+-                            toast(dataSource.getString(R.string.title_import_config_count, count))
+-                            refreshGroups(pingAfter = true)
+-                        }
+-
+-                        countSub > 0 -> {
+-                            dataSource.updateConfigViaSubAll()
+-                            refreshGroups(pingAfter = true)
++                    val subscriptions = dataSource.getSubscriptions()
++                    val subscription = SubscriptionAddPolicy.findSingle(configText, subscriptions)
++                        ?: if (count == 0 && countSub == 0) {
++                            SubscriptionAddPolicy.findExisting(configText, subscriptions)
++                        } else {
++                            null
+                         }
+-
+-                        else -> {
+-                            val existing = SubscriptionAddPolicy.findExisting(
+-                                configText,
+-                                dataSource.getSubscriptions(),
+-                            )
+-                            if (existing != null) {
+-                                showSubscriptionUpdateResult(dataSource.updateConfigViaSub(existing))
+-                                refreshGroups(pingAfter = true)
+-                            } else {
+-                                toastError(R.string.toast_failure)
+-                            }
++                    val result = when {
++                        subscription != null -> dataSource.updateConfigViaSub(subscription)
++                        countSub > 0 -> dataSource.updateConfigViaSubAll()
++                        else -> null
++                    }
++                    if (result != null) {
++                        showSubscriptionUpdateResult(result)
++                        if (subscription != null && result.configCount > 0) {
++                            dataSource.setSelectedSubscriptionId(subscription.guid)
++                            _uiState.update { it.copy(selectedGroupId = subscription.guid) }
+                         }
++                    } else if (count > 0) {
++                        toast(dataSource.getString(R.string.title_import_config_count, count))
++                    } else {
++                        toastError(R.string.toast_failure)
++                    }
++                    if (result != null || count > 0) {
++                        refreshGroups(pingAfter = count > 0 || (result?.configCount ?: 0) > 0)
+                     }
+                 } catch (cancelled: CancellationException) {
+                     throw cancelled
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionAddPolicy.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionAddPolicy.kt
+index d73f5ddd..1b3bfdfd 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionAddPolicy.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionAddPolicy.kt
+@@ -7,6 +7,12 @@ import com.v2ray.ang.dto.entities.SubscriptionCache
+  * refreshes the existing subscription instead of reporting an import failure.
+  */
+ internal object SubscriptionAddPolicy {
++    fun findSingle(input: String, subscriptions: List<SubscriptionCache>): SubscriptionCache? {
++        val url = input.trim()
++        if (url.lineSequence().count() != 1) return null
++        return findExisting(url, subscriptions)
++    }
++
+     fun findExisting(input: String, subscriptions: List<SubscriptionCache>): SubscriptionCache? {
+         val urls = input.lineSequence()
+             .map { it.trim() }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionAddPolicyTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionAddPolicyTest.kt
+index 3ae88435..7d5184f3 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionAddPolicyTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionAddPolicyTest.kt
+@@ -39,4 +39,22 @@ class SubscriptionAddPolicyTest {
+     fun blankInputFindsNothing() {
+         assertNull(SubscriptionAddPolicy.findExisting("  \n ", listOf(subscription)))
+     }
++    @Test
++    fun findsASingleSubscriptionDespiteSurroundingWhitespace() {
++        assertEquals(
++            subscription,
++            SubscriptionAddPolicy.findSingle("  https://example.com/sub \n", listOf(subscription)),
++        )
++    }
++
++    @Test
++    fun doesNotSelectOneSubscriptionFromABatch() {
++        assertNull(SubscriptionAddPolicy.findSingle("https://example.com/sub\nhttps://example.com/other", listOf(subscription)))
++    }
++
++    @Test
++    fun doesNotSelectAnUnknownOrBlankSubscription() {
++        assertNull(SubscriptionAddPolicy.findSingle("https://example.com/other", listOf(subscription)))
++        assertNull(SubscriptionAddPolicy.findSingle(" ", listOf(subscription)))
++    }
+ }
