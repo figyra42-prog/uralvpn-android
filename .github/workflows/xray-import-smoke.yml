@@ -20,7 +20,7 @@ jobs:
       - name: Create the smoke test
         run: |
           cat > smoke.sh <<'SCRIPT'
-          set -euo pipefail
+          set -euxo pipefail
           app=app.uralvpn.next.importtest2
           apk=$(find apk -name '*x86_64*.apk' -print -quit)
           test -n "$apk"
@@ -31,13 +31,13 @@ jobs:
           adb shell am start -W -a android.intent.action.VIEW -d "$url" -p "$app" | tee launch.txt
           grep -q 'UrlSchemeActivity' launch.txt
           for attempt in $(seq 1 30); do
-            adb shell dumpsys activity activities > activity.txt
-            if grep -E 'mResumedActivity|topResumedActivity' activity.txt | grep -q "$app/com.v2ray.ang.ui.main.MainActivity"; then
+            adb shell dumpsys activity top > activity.txt
+            if grep -Fq "$app/com.v2ray.ang.ui.main.MainActivity"; then
               break
             fi
             sleep 2
           done
-          grep -E 'mResumedActivity|topResumedActivity' activity.txt | grep -q "$app/com.v2ray.ang.ui.main.MainActivity"
+          grep -Fq "$app/com.v2ray.ang.ui.main.MainActivity"
           adb shell run-as "$app" find . -name SUB > subscription-files.txt
           test -s subscription-files.txt
           while IFS= read -r file; do
@@ -63,5 +63,5 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          emulator-options: -no-window -gpu off -memory 2048 -cores 2 -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: bash smoke.sh
