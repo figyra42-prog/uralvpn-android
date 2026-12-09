@@ -5,7 +5,7 @@ on:
 permissions:
   contents: write
 env:
-  BUILD_NUMBER: '166'
+  BUILD_NUMBER: '167'
   VERSION_NAME: '1.2.11'
   RELEASE_TAG: v1.2.11
 jobs:
@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: 3ab9f8ef071a5416ee6f318cb86a92547f1ca15c
+          ref: 3226ce85968a4d9f5b3fa23ddb2c35c32128e774
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
