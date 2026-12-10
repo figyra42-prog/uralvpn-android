@@ -93,9 +93,6 @@ index 00000000..131e92f8
 +        return false;
 +    }
 +}
-diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt
-deleted file mode 100644
-index e69de29b..00000000
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
 index 00000000..c5379215
