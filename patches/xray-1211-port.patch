@@ -191,15 +191,15 @@ index 597267a7..35888791 100644
      <string name="title_server">Config</string>
 diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
 new file mode 100644
-index 00000000..cb6a9b92
+index 00000000..0e9f718d
 --- /dev/null
 +++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
 @@ -0,0 +1,24 @@
 +package com.v2ray.ang.ui.main
 +
-+import org.junit.Assert.assertEquals
-+import org.junit.Assert.assertNull
-+import org.junit.Test
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
 +
 +class StartFailureMessageTest {
 +    @Test
