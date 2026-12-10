@@ -166,6 +166,14 @@ jobs:
             esac
           done
 
+      - name: Save one APK in an unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" delivery/*.apk -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "UralVPN $VERSION_NAME" --notes 'Тестовый универсальный APK с редактором цепочек прокси.'
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -179,13 +187,6 @@ jobs:
           api-level: 35
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
           script: bash "$GITHUB_WORKSPACE/build/scripts/check-chain-upgrade.sh"
 
-      - name: Save one APK in an unpublished draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$RELEASE_TAG" delivery/*.apk -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
-            --title "UralVPN $VERSION_NAME" --notes 'Тестовый универсальный APK с редактором цепочек прокси.'
-          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
