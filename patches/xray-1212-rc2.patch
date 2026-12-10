@@ -1,0 +1,392 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 40044b07..f47864f5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -199,6 +199,7 @@ object AppConfig {
+     const val MSG_STATE_STOP = 4
+     const val MSG_STATE_STOP_SUCCESS = 41
+     const val MSG_STATE_RESTART = 5
++    const val MSG_VALIDATE_PROFILE = 51
+     const val MSG_MEASURE_DELAY = 6
+     const val MSG_MEASURE_DELAY_RESULT = 61
+     const val MSG_MEASURE_DELAY_CANCEL = 62
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+index 663d0629..cac74033 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+@@ -43,6 +43,10 @@ object CoreNativeManager {
+         }
+     }
+ 
++    fun validateConfig(config: String) {
++        Libv2ray.validateProfileConfig(config)
++    }
++
+     fun reconcileBrowserDialer(dialerAddr: String) {
+         try {
+             Libv2ray.reconcileBrowserDialer(dialerAddr)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 3e527d3a..e80fa976 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -561,6 +561,32 @@ object CoreServiceManager {
+                     serviceControl.stopService()
+                 }
+ 
++                AppConfig.MSG_VALIDATE_PROFILE -> {
++                    if (!isOrderedBroadcast) return
++                    val guid = intent.getStringExtra("content").orEmpty()
++                    val service = getService() ?: return
++                    val pendingResult = goAsync()
++                    pendingResult.resultData = "invalid"
++                    connectionTestScope.launch {
++                        if (isStopping || isReloading || !isRunning()) return@launch
++                        val result = CoreConfigManager.getV2rayConfig(service, guid)
++                        if (!result.status) return@launch
++                        try {
++                            CoreNativeManager.validateConfig(result.content)
++                            ensureActive()
++                            if (!isStopping && !isReloading && isRunning()) {
++                                pendingResult.resultData = "valid"
++                            }
++                        } catch (e: CancellationException) {
++                            throw e
++                        } catch (e: Exception) {
++                            if (isUnencryptedVlessError(e.message)) {
++                                pendingResult.resultData = "vless"
++                            }
++                        }
++                    }.invokeOnCompletion { pendingResult.finish() }
++                }
++
+                 AppConfig.MSG_STATE_RESTART -> {
+                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Restart service")
+                     // The UI and daemon run in separate processes, so acknowledge the active
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
+index 1ca5477a..a237cc6f 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
+@@ -56,6 +56,10 @@ object LauncherManager {
+         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_STOP, "")
+     }
+ 
++    fun validateProfileBeforeSwitch(context: Context, guid: String, onResult: (String?) -> Unit) {
++        MessageHelper.requestProfileValidation(context, guid, onResult)
++    }
++
+     /** Restarts the active daemon without starting a stopped service. */
+     fun restartService(context: Context) {
+         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_RESTART, "")
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt
+new file mode 100644
+index 00000000..2cf0500a
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt
+@@ -0,0 +1,12 @@
++package com.v2ray.ang.core
++
++import com.v2ray.ang.R
++
++internal fun isUnencryptedVlessError(message: String?): Boolean =
++    message?.contains("vless without TLS or other encryption is prohibited", ignoreCase = true) == true
++
++internal fun profileValidationMessage(result: String?): Int? = when (result) {
++    null, "valid" -> null
++    "vless" -> R.string.toast_vless_encryption_required
++    else -> R.string.toast_config_file_invalid
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/helper/MessageHelper.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/helper/MessageHelper.kt
+index b5475391..5f6fdd4c 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/helper/MessageHelper.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/helper/MessageHelper.kt
+@@ -60,6 +60,28 @@ object MessageHelper {
+         }
+     }
+ 
++    internal fun requestProfileValidation(ctx: Context, guid: String, onResult: (String?) -> Unit) {
++        val resultReceiver = object : BroadcastReceiver() {
++            override fun onReceive(context: Context?, intent: Intent?) {
++                onResult(resultData)
++            }
++        }
++        try {
++            ctx.sendOrderedBroadcast(
++                messageIntent(AppConfig.BROADCAST_ACTION_SERVICE, AppConfig.MSG_VALIDATE_PROFILE, guid),
++                null,
++                resultReceiver,
++                null,
++                Activity.RESULT_CANCELED,
++                null,
++                null,
++            )
++        } catch (e: Exception) {
++            LogUtil.e(AppConfig.TAG, "Failed to request profile validation", e)
++            onResult("invalid")
++        }
++    }
++
+     /**
+      * Sends a message to the UI.
+      *
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 063ade7c..12e9b557 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -15,6 +15,7 @@ import com.v2ray.ang.AngApplication
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+ import com.v2ray.ang.core.LauncherManager
++import com.v2ray.ang.core.profileValidationMessage
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.enums.EConfigType
+ import com.v2ray.ang.enums.PermissionType
+@@ -289,10 +290,22 @@ class MainActivity : HelperBaseComponentActivity() {
+         profileEditorLauncher.launch(intent)
+     }
+ 
++    private var profileSelectionRequest = 0L
++
+     private fun setSelectServer(guid: String) {
+-        val selected = mainViewModel.uiState.value.selectedGuid
+-        if (guid != selected && mainViewModel.updateSelectedGuid(guid)) {
+-            LauncherManager.restartService(this)
++        val request = ++profileSelectionRequest
++        if (guid == mainViewModel.uiState.value.selectedGuid) return
++
++        LauncherManager.validateProfileBeforeSwitch(this, guid) { result ->
++            if (request != profileSelectionRequest || isFinishing || isDestroyed) {
++                return@validateProfileBeforeSwitch
++            }
++            val error = profileValidationMessage(result)
++            if (error != null) {
++                toastError(error)
++            } else if (mainViewModel.updateSelectedGuid(guid) && result == "valid") {
++                LauncherManager.restartService(this)
++            }
+         }
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 985c3559..e611ffd2 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -8,6 +8,7 @@ import com.v2ray.ang.AngApplication
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.BuildConfig
+ import com.v2ray.ang.R
++import com.v2ray.ang.core.isUnencryptedVlessError
+ import com.v2ray.ang.dto.ConnectionTestResult
+ import com.v2ray.ang.dto.GroupMapItem
+ import com.v2ray.ang.dto.LocateTarget
+@@ -215,10 +216,14 @@ class MainViewModel(
+             is MainServiceEvent.StateStartFailure -> {
+                 autoPingJob?.cancel()
+                 autoPingJob = null
+-                if (!event.message.isNullOrBlank()) {
+-                    toastError(event.message)
+-                } else {
+-                    toastError(R.string.toast_services_failure)
++                val busyPort = findBusyTcpPort(event.message)
++                when {
++                    busyPort != null -> toastError(
++                        getApplication<Application>().getString(R.string.toast_local_proxy_port_busy, busyPort)
++                    )
++                    isUnencryptedVlessError(event.message) -> toastError(R.string.toast_vless_encryption_required)
++                    !event.message.isNullOrBlank() -> toastError(event.message)
++                    else -> toastError(R.string.toast_services_failure)
+                 }
+                 updateRunningState(false)
+             }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 5ff61cb1..c484bfe0 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -431,6 +431,27 @@ fun SettingsScreen(
+                     value = vpnMtu,
+                     onValueChanged = { vpnMtu = it }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_dynamic_socks_port),
++                    summary = stringResource(R.string.summary_pref_dynamic_socks_port),
++                    checked = dynamicSocksPort,
++                    onCheckedChange = { dynamicSocksPort = it }
++                )
++                val httpPortOffset = if (Utils.isXray()) 0 else 1
++                val localProxyPort = (socksPort.toIntOrNull() ?: AppConfig.PORT_SOCKS.toInt()) + httpPortOffset
++                SettingsEditItem(
++                    title = "${stringResource(R.string.title_pref_socks_port)} (HTTP)",
++                    value = localProxyPort.toString(),
++                    enabled = !dynamicSocksPort,
++                    onValueChanged = { input ->
++                        val port = input.trim().toIntOrNull()
++                        if (port != null && port in (1024 + httpPortOffset)..65535) {
++                            socksPort = (port - httpPortOffset).toString()
++                        } else {
++                            viewModel.toastError(R.string.toast_failure)
++                        }
++                    }
++                )
+                 SettingsListItem(
+                     title = stringResource(R.string.title_pref_dns_preset),
+                     entries = dnsPresetEntries,
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 987a8f86..302aa925 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">إيقاف الخدمات</string>
+     <string name="toast_services_success">نجاح بدء الخدمات</string>
+     <string name="toast_services_failure">فشل بدء الخدمات</string>
++    <string name="toast_local_proxy_port_busy">المنفذ %1$d قيد الاستخدام. اختر منفذًا آخر للوكيل المحلي في إعدادات VPN ثم أعد الاتصال.</string>
++    <string name="toast_vless_encryption_required">رفض Xray ملف VLESS لعدم وجود تشفير. اطلب ملفًا آمنًا من المزوّد.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">ملف التكوين</string>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 1138e48e..998ff6ed 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">Xidmət dayandırılır</string>
+     <string name="toast_services_success">Xidmət uğurla başladıldı</string>
+     <string name="toast_services_failure">Xidməti başlatmaq olmadı</string>
++    <string name="toast_local_proxy_port_busy">%1$d portu istifadədədir. VPN ayarlarında yerli proksi üçün başqa port seçib yenidən qoşulun.</string>
++    <string name="toast_vless_encryption_required">Xray şifrələnməyən VLESS profilini rədd etdi. Təchizatçıdan təhlükəsiz profil istəyin.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Konfiqurasiya</string>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 52d89ed4..95a4b636 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">সার্ভিস বন্ধ করুন</string>
+     <string name="toast_services_success">সার্ভিস সফলভাবে শুরু হয়েছে</string>
+     <string name="toast_services_failure">সার্ভিস শুরু হতে ব্যর্থ হয়েছে</string>
++    <string name="toast_local_proxy_port_busy">%1$d পোর্টটি ব্যবহৃত হচ্ছে। VPN সেটিংসে অন্য একটি লোকাল প্রক্সি পোর্ট বেছে নিয়ে আবার সংযোগ করুন।</string>
++    <string name="toast_vless_encryption_required">এনক্রিপশন না থাকায় Xray এই VLESS প্রোফাইল প্রত্যাখ্যান করেছে। প্রদানকারীর কাছে নিরাপদ প্রোফাইল চান।</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">কনফিগারেশন ফাইল</string>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 7eb439d1..6df81756 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">واڌاشتن سرویس</string>
+     <string name="toast_services_success">ره وستن سرویس وا مووفقیت ٱنجوم وابی</string>
+     <string name="toast_services_failure">ره وستن سرویس وا مووفقیت ٱنجوم نوابی</string>
++    <string name="toast_local_proxy_port_busy">درگاه %1$d اشغاله. تو تنظیمات VPN یه درگاه دیگه سی پراکسی محلی انتخاب کنین و دوباره وصل بوین.</string>
++    <string name="toast_vless_encryption_required">Xray پروفایل VLESS بی رمزنگاری ره رد کرد. ز ارائه‌دهنده پروفایل امن بگیرین.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">فایل کانفیگ</string>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 3ba973bd..fe8e6273 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">توقف سرویس</string>
+     <string name="toast_services_success">سرویس با موفقیت شروع شد</string>
+     <string name="toast_services_failure">شروع سرویس با شکست مواجه شد</string>
++    <string name="toast_local_proxy_port_busy">درگاه %1$d در حال استفاده است. در تنظیمات VPN درگاه دیگری برای پراکسی محلی انتخاب کنید و دوباره وصل شوید.</string>
++    <string name="toast_vless_encryption_required">Xray نمایه VLESS بدون رمزنگاری را رد کرد. از ارائه‌دهنده نمایهٔ امن بگیرید.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">فایل کانفیگ</string>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 699e4e21..d70ad448 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">Остановка служб</string>
+     <string name="toast_services_success">Службы успешно запущены</string>
+     <string name="toast_services_failure">Сбой при запуске служб</string>
++    <string name="toast_local_proxy_port_busy">Порт %1$d занят. Выберите другой порт локального прокси в настройках VPN и подключитесь снова.</string>
++    <string name="toast_vless_encryption_required">Xray отклонил VLESS-профиль без шифрования. Запросите защищённый профиль у поставщика.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Профиль</string>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 39b1eb71..33ec4bd7 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">Đã dừng UralVPN!</string>
+     <string name="toast_services_success">Đã khởi động UralVPN!</string>
+     <string name="toast_services_failure">Không thể khởi động UralVPN, kiểm tra lại cấu hình!</string>
++    <string name="toast_local_proxy_port_busy">Cổng %1$d đang được sử dụng. Hãy chọn cổng proxy cục bộ khác trong cài đặt VPN rồi kết nối lại.</string>
++    <string name="toast_vless_encryption_required">Xray đã từ chối hồ sơ VLESS vì thiếu mã hóa. Hãy yêu cầu nhà cung cấp cấp hồ sơ bảo mật.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">UralVPN</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 65f72e66..958980cf 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">关闭服务</string>
+     <string name="toast_services_success">启动服务成功</string>
+     <string name="toast_services_failure">启动服务失败</string>
++    <string name="toast_local_proxy_port_busy">端口 %1$d 已被占用。请在 VPN 设置中更换本地代理端口后重新连接。</string>
++    <string name="toast_vless_encryption_required">Xray 拒绝了未加密的 VLESS 配置。请向提供商索取安全配置。</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">配置项</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index fe383646..162a4598 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">停止服務</string>
+     <string name="toast_services_success">啟動服務成功</string>
+     <string name="toast_services_failure">啟動服務失敗</string>
++    <string name="toast_local_proxy_port_busy">連接埠 %1$d 已被佔用。請在 VPN 設定中更換本機代理連接埠後重新連線。</string>
++    <string name="toast_vless_encryption_required">Xray 拒絕了未加密的 VLESS 設定。請向供應商索取安全設定。</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">設定檔</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 597267a7..103eeca7 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -25,6 +25,8 @@
+     <string name="toast_services_stop">Stopping service</string>
+     <string name="toast_services_success">Service started successfully</string>
+     <string name="toast_services_failure">Failed to start service</string>
++    <string name="toast_local_proxy_port_busy">Port %1$d is in use. Choose another local proxy port in VPN settings and reconnect.</string>
++    <string name="toast_vless_encryption_required">Xray rejected this VLESS profile because it lacks encryption. Ask the provider for a secure profile.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Config</string>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt
+new file mode 100644
+index 00000000..a9294723
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt
+@@ -0,0 +1,25 @@
++package com.v2ray.ang.core
++
++import com.v2ray.ang.R
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class ProfileValidationResultTest {
++    @Test
++    fun recognizesVlessTransportSecurityError() {
++        assertTrue(isUnencryptedVlessError("config error: vless without TLS or other encryption is prohibited"))
++        assertFalse(isUnencryptedVlessError("failed to listen tcp on 10809"))
++        assertFalse(isUnencryptedVlessError(null))
++    }
++
++    @Test
++    fun onlyAValidatedProfileOrAnAbsentDaemonAllowsSelection() {
++        assertNull(profileValidationMessage("valid"))
++        assertNull(profileValidationMessage(null))
++        assertEquals(R.string.toast_vless_encryption_required, profileValidationMessage("vless"))
++        assertEquals(R.string.toast_config_file_invalid, profileValidationMessage("invalid"))
++    }
++}
