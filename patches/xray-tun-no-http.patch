@@ -1,0 +1,56 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index 281353f6..672bfe16 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -560,7 +560,11 @@ object CoreConfigManager {
+             inbound1.sniffing?.destOverride?.add("fakedns")
+         }
+ 
+-        if (!Utils.isXray()) {
++        val requiresHttpProxy = SettingsManager.isRootMode() ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_LAN_SHARING) ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING) ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)
++        if (shouldAddHttpInbound(Utils.isXray(), needTun(), requiresHttpProxy)) {
+             val inbound2 = JsonUtil.fromJson(JsonUtil.toJson(inbound1), V2rayConfig.InboundBean::class.java)
+                 ?: error("Failed to clone inbound template")
+             inbound2.tag = EConfigType.HTTP.name.lowercase()
+@@ -1311,3 +1315,9 @@ object CoreConfigManager {
+ 
+     //endregion
+ }
++
++internal fun shouldAddHttpInbound(
++    isXrayPackage: Boolean,
++    usesXrayTun: Boolean,
++    requiresHttpProxy: Boolean,
++): Boolean = !isXrayPackage && (!usesXrayTun || requiresHttpProxy)
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt
+new file mode 100644
+index 00000000..493b03f9
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt
+@@ -0,0 +1,23 @@
++package com.v2ray.ang.core
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class HttpInboundTest {
++    @Test
++    fun omitsHttpProxyForGeneratedXrayTunConfig() {
++        assertFalse(shouldAddHttpInbound(false, true, false))
++    }
++
++    @Test
++    fun preservesHttpProxyWhenRequestedOrOutsideXrayTun() {
++        assertTrue(shouldAddHttpInbound(false, true, true))
++        assertTrue(shouldAddHttpInbound(false, false, false))
++    }
++
++    @Test
++    fun doesNotAddHttpProxyForUpstreamPackage() {
++        assertFalse(shouldAddHttpInbound(true, false, true))
++    }
++}
