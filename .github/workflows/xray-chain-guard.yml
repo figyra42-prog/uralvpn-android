@@ -1,7 +1,7 @@
-name: UralVPN Xray proxy chain validation
+name: UralVPN Xray proxy chain editor test
 on:
   push:
-    branches: [test/xray-chain-guard]
+    branches: [test/xray-chain-editor]
 permissions:
   contents: read
 jobs:
@@ -28,6 +28,8 @@ jobs:
         run: |
           git apply --check "$GITHUB_WORKSPACE/build/patches/xray-chain-guard.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-chain-guard.patch"
+          sed -i 's/applicationId = "app.uralvpn.next"/applicationId = "app.uralvpn.next.chaintest"/' V2rayNG/app/build.gradle.kts
+          sed -i '/getByName("debug") {/,/^        }/d' V2rayNG/app/build.gradle.kts
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
@@ -89,3 +91,22 @@ jobs:
           chmod 755 gradlew
           ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.WireguardConfTest --tests com.v2ray.ang.core.CompleteProxyChainTest
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Verify the editor on Android
+        working-directory: xray/V2rayNG
+        run: |
+          set -euo pipefail
+          sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
+          printf 'no\n' | avdmanager create avd --name chain_test --package 'system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd chain_test -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/chain-emulator.log" 2>&1 &
+          trap 'adb emu kill || true; tail -50 "$RUNNER_TEMP/chain-emulator.log"' EXIT
+          timeout 180 adb wait-for-device
+          timeout 180 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb shell input keyevent 82
+          ./gradlew :app:connectedPlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 -Pandroid.testInstrumentationRunnerArguments.class=com.v2ray.ang.ui.server.ProxyChainEditorTest
