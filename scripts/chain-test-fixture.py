@@ -1,0 +1,77 @@
+"""Loopback-only SOCKS and HTTP fixtures for the Android emulator."""
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import selectors
+import socket
+import socketserver
+import struct
+from threading import Thread
+
+LOOPBACK = "127.0.0.1"
+EMULATOR_HOST = "10.0.2.2"
+ENTRY_PORT, EXIT_PORT, PAGE_PORT = 19081, 19082, 19083
+TEST_ADDRESS = "192.0.2.77"
+
+
+class SocksRequest(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.request.settimeout(8)
+        header = self.rfile.read(2)
+        if len(header) != 2 or header[0] != 5:
+            return
+        if 0 not in self.rfile.read(header[1]):
+            return
+        self.wfile.write(b"\x05\x00")
+        if self.rfile.read(4) != b"\x05\x01\x00\x01":
+            return
+
+        target = (socket.inet_ntoa(self.rfile.read(4)), struct.unpack("!H", self.rfile.read(2))[0])
+        if target != self.server.expected_target:
+            self.wfile.write(b"\x05\x02\x00\x01" + bytes(6))
+            return
+
+        with socket.create_connection((LOOPBACK, target[1]), timeout=5) as upstream:
+            print(f"{self.server.hop} connected to {target[0]}:{target[1]}", flush=True)
+            self.wfile.write(b"\x05\x00\x00\x01" + bytes(6))
+            with selectors.DefaultSelector() as ready:
+                ready.register(self.request, selectors.EVENT_READ, upstream)
+                ready.register(upstream, selectors.EVENT_READ, self.request)
+                while events := ready.select(timeout=8):
+                    for event, _ in events:
+                        data = event.fileobj.recv(8192)
+                        if not data:
+                            return
+                        event.data.sendall(data)
+
+
+class SocksServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class TestPage(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/uralvpn-e2e":
+            self.send_error(404)
+            return
+        body = b"uralvpn-chain-ok"
+        print("page received /uralvpn-e2e", flush=True)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+with ExitStack() as fixtures:
+    for port, hop, expected in [
+        (ENTRY_PORT, "entry", (EMULATOR_HOST, EXIT_PORT)),
+        (EXIT_PORT, "exit", (TEST_ADDRESS, PAGE_PORT)),
+    ]:
+        server = fixtures.enter_context(SocksServer((LOOPBACK, port), SocksRequest))
+        server.hop = hop
+        server.expected_target = expected
+        Thread(target=server.serve_forever, daemon=True).start()
+
+    page = fixtures.enter_context(ThreadingHTTPServer((LOOPBACK, PAGE_PORT), TestPage))
+    print("fixtures ready", flush=True)
+    page.serve_forever()

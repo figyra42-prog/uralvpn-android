@@ -1,11 +1,13 @@
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
-index 00000000..613a9a8a
+index 00000000..5bdc2d2b
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,125 @@
 +package com.v2ray.ang.ui.server
 +
++import android.net.VpnService
++import android.os.ParcelFileDescriptor
 +import androidx.compose.ui.test.hasSetTextAction
 +import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 +import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,16 +16,20 @@ index 00000000..613a9a8a
 +import androidx.test.core.app.ActivityScenario
 +import androidx.test.ext.junit.runners.AndroidJUnit4
 +import androidx.test.platform.app.InstrumentationRegistry
++import com.v2ray.ang.AppConfig
 +import com.v2ray.ang.R
 +import com.v2ray.ang.core.CoreConfigManager
 +import com.v2ray.ang.core.CoreNativeManager
++import com.v2ray.ang.core.LauncherManager
 +import com.v2ray.ang.dto.entities.ProfileItem
 +import com.v2ray.ang.enums.EConfigType
 +import com.v2ray.ang.handler.MmkvManager
 +import com.v2ray.ang.handler.SettingsManager
++import com.v2ray.ang.ui.main.MainActivity
 +import org.json.JSONObject
 +import org.junit.Assert.assertEquals
 +import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
 +import org.junit.Assert.assertTrue
 +import org.junit.Rule
 +import org.junit.Test
@@ -70,6 +76,7 @@ index 00000000..613a9a8a
 +                assertEquals(19082, socksPort(first))
 +                assertEquals(19081, socksPort(second))
 +
++                verifyVpnTraffic(chainGuid)
 +                MmkvManager.removeServer(entryGuid)
 +                val rejected = CoreConfigManager.getV2rayConfig(context, chainGuid)
 +                assertFalse(rejected.status)
@@ -86,9 +93,38 @@ index 00000000..613a9a8a
 +    private fun addSocksProfile(name: String, port: String): String =
 +        MmkvManager.encodeServerConfig("", ProfileItem.create(EConfigType.SOCKS).apply {
 +            remarks = name
-+            server = "127.0.0.1"
++            server = "10.0.2.2"
 +            serverPort = port
 +        })
++
++    private fun verifyVpnTraffic(chainGuid: String) {
++        MmkvManager.encodeSettings(AppConfig.PREF_MODE, AppConfig.VPN)
++        MmkvManager.encodeSettings(AppConfig.PREF_USE_HEV_TUNNEL, false)
++        MmkvManager.encodeSettings(AppConfig.PREF_VPN_BYPASS_LAN, "2")
++        MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, false)
++        MmkvManager.encodeSettings(AppConfig.PREF_ENABLE_LOCAL_PROXY, false)
++        MmkvManager.setSelectServer(chainGuid)
++        assertNull("VPN permission must be granted on the test emulator", VpnService.prepare(context))
++
++        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
++            try {
++                scenario.onActivity { assertTrue(LauncherManager.startServiceFromToggle(it)) }
++                val probe = "printf 'GET /uralvpn-e2e HTTP/1.1\\r\\nHost: 192.0.2.77\\r\\n" +
++                    "Connection: close\\r\\n\\r\\n' | timeout 4 toybox nc 192.0.2.77 19083"
++                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
++                repeat(8) {
++                    val reply = ParcelFileDescriptor.AutoCloseInputStream(
++                        automation.executeShellCommand(probe)
++                    ).bufferedReader().use { it.readText() }
++                    if ("uralvpn-chain-ok" in reply) return
++                    Thread.sleep(500)
++                }
++                throw AssertionError("No response from the controlled HTTP endpoint through Android VPN")
++            } finally {
++                LauncherManager.stopService(context)
++            }
++        }
++    }
 +
 +    private fun socksPort(outbound: JSONObject): Int =
 +        outbound.getJSONObject("settings").getInt("port")

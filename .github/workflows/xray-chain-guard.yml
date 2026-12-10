@@ -1,7 +1,7 @@
-name: UralVPN Xray proxy chain editor test
+name: UralVPN Xray proxy chain Android VPN test
 on:
   push:
-    branches: [test/xray-chain-editor]
+    branches: [test/xray-chain-android-vpn]
 permissions:
   contents: read
 jobs:
@@ -107,7 +107,7 @@ jobs:
           api-level: 35
           arch: x86_64
           disable-animations: true
-          script: cd xray/V2rayNG && ./gradlew :app:connectedPlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 -Pandroid.testInstrumentationRunnerArguments.class=com.v2ray.ang.ui.server.ProxyChainEditorTest
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-chain-android.sh"
 
       - name: Print Android test results
         if: always()
