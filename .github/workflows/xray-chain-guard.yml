@@ -110,3 +110,12 @@ jobs:
           timeout 180 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent 82
           ./gradlew :app:connectedPlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 -Pandroid.testInstrumentationRunnerArguments.class=com.v2ray.ang.ui.server.ProxyChainEditorTest
+
+      - name: Print Android test results
+        if: always()
+        working-directory: xray/V2rayNG
+        run: |
+          reports=app/build/outputs/androidTest-results/connected
+          if [ -d "$reports" ]; then
+            find "$reports" -type f -name 'TEST-*.xml' -exec cat {} +
+          fi
