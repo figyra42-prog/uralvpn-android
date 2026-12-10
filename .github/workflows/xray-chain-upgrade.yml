@@ -1,0 +1,32 @@
+name: UralVPN signed chain APK upgrade verification
+on:
+  push:
+    branches: [test/xray-chain-upgrade]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the exact APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.2.12 -p UralVPN-universal.apk -D baseline
+          gh release download v1.2.12-chain-test.1 -p UralVPN-1.2.12-chain-test.1-universal.apk -D delivery
+          echo 'af83ebb7467212c0bc572e010c6471568f5c5b8c70a93e31bd8c83871d5bfab8  delivery/UralVPN-1.2.12-chain-test.1-universal.apk' | sha256sum -c
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify the Android package upgrade
+        timeout-minutes: 7
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
+          script: bash scripts/check-chain-upgrade.sh
