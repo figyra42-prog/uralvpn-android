@@ -1,7 +1,7 @@
 name: UralVPN combined review APK
 on:
   push:
-    branches: [test/xray-combined-review-v3]
+    branches: [test/xray-combined-review-v4]
 permissions:
   contents: write
 jobs:
@@ -28,9 +28,9 @@ jobs:
         run: |
           git apply --check "$GITHUB_WORKSPACE/build/patches/xray-combined-review.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-combined-review.patch"
-          sed -i 's/applicationId = "app.uralvpn.next"/applicationId = "app.uralvpn.next.reviewtest3"/' V2rayNG/app/build.gradle.kts
+          sed -i 's/applicationId = "app.uralvpn.next"/applicationId = "app.uralvpn.next.reviewtest4"/' V2rayNG/app/build.gradle.kts
           sed -i 's/>UralVPN<\//>UralVPN Review<\//' V2rayNG/app/src/main/res/values/strings.xml
-          grep -q 'applicationId = "app.uralvpn.next.reviewtest3"' V2rayNG/app/build.gradle.kts
+          grep -q 'applicationId = "app.uralvpn.next.reviewtest4"' V2rayNG/app/build.gradle.kts
           sed -i '/getByName("debug") {/,/^        }/d' V2rayNG/app/build.gradle.kts
 
       - name: Setup Android SDK
@@ -67,7 +67,10 @@ jobs:
           export PATH="$PATH:$(go env GOPATH)/bin"
           go install golang.org/x/mobile/cmd/gomobile@latest
           cp "$GITHUB_WORKSPACE/build/patches/libv2ray_ping.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/libv2ray_ping.go"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate_test.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
           cd "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
+          go test -v libv2ray_validate.go libv2ray_validate_test.go
           mkdir -p assets data
           bash gen_assets.sh download
           cp data/*.dat assets/
@@ -88,7 +91,7 @@ jobs:
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
           chmod 755 gradlew
-          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.WireguardConfTest
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.WireguardConfTest --tests com.v2ray.ang.core.ProfileValidationResultTest
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
 
       - name: Download flag assets
@@ -110,7 +113,7 @@ jobs:
 
       - name: Assemble test APK
         working-directory: xray/V2rayNG
-        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=172 -PappVersionName=1.2.11-review-test.3
+        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=173 -PappVersionName=1.2.11-review-test.4
 
       - name: Verify and prepare the universal APK
         run: |
@@ -119,8 +122,8 @@ jobs:
           cp "$D"/*universal*.apk UralVPN-Review.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify UralVPN-Review.apk
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging UralVPN-Review.apk > badging.txt
-          grep -q "package: name='app.uralvpn.next.reviewtest3'" badging.txt
-          grep -q "versionName='1.2.11-review-test.3'" badging.txt
+          grep -q "package: name='app.uralvpn.next.reviewtest4'" badging.txt
+          grep -q "versionName='1.2.11-review-test.4'" badging.txt
           sha256sum UralVPN-Review.apk > "${RUNNER_TEMP}/uralvpn-review-sha256.txt"
           cat "${RUNNER_TEMP}/uralvpn-review-sha256.txt"
 
@@ -128,6 +131,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create test-xray-combined-review-v3 UralVPN-Review.apk -R "$GITHUB_REPOSITORY" \
+          gh release create test-xray-combined-review-v4 UralVPN-Review.apk -R "$GITHUB_REPOSITORY" \
             --draft --prerelease --target "$GITHUB_SHA" --title 'UralVPN — сборка для проверки' \
             --notes 'Один APK. Ручной выбор протокола, настройка локального порта и Xray TUN без HTTP-слушателя по умолчанию для обычных профилей. Настройки DNS с пустым полем прямого DNS по умолчанию и явное сообщение при импорте неподдерживаемого AmneziaWG.'
