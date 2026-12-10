@@ -1,11 +1,12 @@
 diff --git a/V2rayNG/app/src/androidTest/AndroidManifest.xml b/V2rayNG/app/src/androidTest/AndroidManifest.xml
 new file mode 100644
-index 00000000..3e1ed00f
+index 00000000..5f4dea1d
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/AndroidManifest.xml
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,9 @@
 +<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 +    <uses-permission android:name="android.permission.INTERNET" />
++    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 +    <application android:usesCleartextTraffic="true">
 +        <receiver
 +            android:name="com.v2ray.ang.ui.server.ChainProbeReceiver"
@@ -14,15 +15,18 @@ index 00000000..3e1ed00f
 +</manifest>
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt
 new file mode 100644
-index 00000000..3ad3d6b7
+index 00000000..2566b67f
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,57 @@
 +package com.v2ray.ang.ui.server
 +
 +import android.content.BroadcastReceiver
 +import android.content.Context
 +import android.content.Intent
++import android.net.ConnectivityManager
++import android.net.NetworkCapabilities
++import android.os.Process
 +import android.util.Log
 +import java.net.InetSocketAddress
 +import java.net.Socket
@@ -34,10 +38,19 @@ index 00000000..3ad3d6b7
 +        Log.i("ChainProbe", "Starting probe in ${context.packageName}")
 +        Thread {
 +            try {
-+                val success = (1..5).any {
++                val connectivity = context.getSystemService(ConnectivityManager::class.java)
++                val success = (1..12).any { attempt ->
++                    val network = connectivity.activeNetwork
++                    val vpn = connectivity.getNetworkCapabilities(network)
++                        ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
++                    Log.i("ChainProbe", "Attempt $attempt uid=${Process.myUid()} activeNetwork=$network vpn=$vpn")
++                    if (!vpn) {
++                        Thread.sleep(500)
++                        return@any false
++                    }
 +                    val accepted = runCatching {
 +                        Socket().use { socket ->
-+                            socket.soTimeout = 1000
++                            socket.soTimeout = 1800
 +                            socket.connect(InetSocketAddress("192.0.2.77", 19083), 1000)
 +                            socket.getOutputStream().write(
 +                                "GET /uralvpn-e2e HTTP/1.1\r\nHost: 192.0.2.77\r\nConnection: close\r\n\r\n".toByteArray()
@@ -65,10 +78,10 @@ index 00000000..3ad3d6b7
 +}
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
-index 00000000..5b1f639b
+index 00000000..c5379215
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,152 @@
 +package com.v2ray.ang.ui.server
 +
 +import android.net.VpnService
@@ -183,9 +196,11 @@ index 00000000..5b1f639b
 +        ))
 +        val instrumentation = InstrumentationRegistry.getInstrumentation()
 +        val response = CountDownLatch(1)
++        val pageReached = java.util.concurrent.atomic.AtomicBoolean()
 +        val callback = object : BroadcastReceiver() {
 +            override fun onReceive(context: Context?, intent: Intent?) {
-+                if (intent?.getBooleanExtra("success", false) == true) response.countDown()
++                pageReached.set(intent?.getBooleanExtra("success", false) == true)
++                response.countDown()
 +            }
 +        }
 +        ContextCompat.registerReceiver(
@@ -205,7 +220,8 @@ index 00000000..5b1f639b
 +                            .bufferedReader().use { it.readText() }
 +                        android.util.Log.i("ChainProbe", output)
 +                    }
-+                    assertTrue("No response from the controlled endpoint via Android VPN", response.await(35, TimeUnit.SECONDS))
++                    assertTrue("Probe receiver did not return a result", response.await(35, TimeUnit.SECONDS))
++                    assertTrue("No response from the controlled endpoint via Android VPN", pageReached.get())
 +                } finally {
 +                    LauncherManager.stopService(context)
 +                }
