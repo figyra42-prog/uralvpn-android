@@ -15,10 +15,10 @@ index 00000000..5f4dea1d
 +</manifest>
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.java b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.java
 new file mode 100644
-index 00000000..131e92f8
+index 00000000..fc201014
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.java
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,79 @@
 +package com.v2ray.ang.ui.server;
 +
 +import android.content.BroadcastReceiver;
@@ -42,17 +42,21 @@ index 00000000..131e92f8
 +public class ChainProbeReceiver extends BroadcastReceiver {
 +    public static final String RESULT_ACTION = "com.v2ray.ang.test.CHAIN_PROBE_RESULT";
 +    private static final String TAG = "ChainProbe";
-+    private static final String HOST = "192.0.2.77";
++    private static final String HOST = "10.0.2.2";
 +
 +    @Override
 +    public void onReceive(Context context, Intent intent) {
 +        PendingResult pending = goAsync();
 +        new Thread(() -> {
 +            try {
-+                boolean success = requestPage(context);
++                String phase = intent.getStringExtra("phase");
++                boolean requiresVpn = !"direct".equals(phase);
++                boolean[] attempted = {false};
++                boolean success = requestPage(context, phase, requiresVpn, attempted);
 +                String packageName = context.getPackageName();
 +                context.sendBroadcast(new Intent(RESULT_ACTION)
 +                        .setPackage(packageName.substring(0, packageName.length() - ".test".length()))
++                        .putExtra("attempted", attempted[0])
 +                        .putExtra("success", success));
 +            } finally {
 +                pending.finish();
@@ -60,7 +64,7 @@ index 00000000..131e92f8
 +        }, "chain-probe").start();
 +    }
 +
-+    private boolean requestPage(Context context) {
++    private boolean requestPage(Context context, String phase, boolean requiresVpn, boolean[] attempted) {
 +        ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
 +        long deadline = SystemClock.elapsedRealtime() + 6500;
 +        do {
@@ -68,12 +72,13 @@ index 00000000..131e92f8
 +            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
 +            boolean vpn = capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
 +            Log.i(TAG, "uid=" + Process.myUid() + " activeNetwork=" + network + " vpn=" + vpn);
-+            if (vpn) {
++            if (vpn == requiresVpn) {
++                attempted[0] = true;
 +                try (Socket socket = new Socket()) {
 +                    socket.connect(new InetSocketAddress(HOST, 19083), 1000);
 +                    socket.setSoTimeout(1000);
 +                    socket.getOutputStream().write((
-+                            "GET /uralvpn-e2e HTTP/1.1\r\nHost: " + HOST + "\r\nConnection: close\r\n\r\n"
++                            "GET /uralvpn-" + phase + " HTTP/1.1\r\nHost: " + HOST + "\r\nConnection: close\r\n\r\n"
 +                    ).getBytes(StandardCharsets.US_ASCII));
 +                    BufferedReader input = new BufferedReader(
 +                            new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
@@ -95,10 +100,10 @@ index 00000000..131e92f8
 +}
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
-index 00000000..c5379215
+index 00000000..78f0dc0c
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,177 @@
 +package com.v2ray.ang.ui.server
 +
 +import android.net.VpnService
@@ -204,18 +209,51 @@ index 00000000..c5379215
 +        MmkvManager.encodeSettings(AppConfig.PREF_VPN_BYPASS_LAN, "2")
 +        MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, false)
 +        MmkvManager.encodeSettings(AppConfig.PREF_ENABLE_LOCAL_PROXY, false)
-+        MmkvManager.encodeSettings(AppConfig.PREF_DELAY_TEST_URL, "http://192.0.2.77:19083/uralvpn-health")
++        MmkvManager.encodeSettings(AppConfig.PREF_DELAY_TEST_URL, "http://10.0.2.2:19083/uralvpn-health")
 +        MmkvManager.setSelectServer(chainGuid)
 +        assertNull("VPN permission must be granted on the test emulator", VpnService.prepare(context))
 +
 +        MmkvManager.encodeRoutingRulesets(mutableListOf(
-+            RulesetItem(remarks = "Controlled endpoint", ip = listOf("192.0.2.77"), outboundTag = AppConfig.TAG_PROXY)
++            RulesetItem(remarks = "Controlled endpoint", ip = listOf("10.0.2.2"), outboundTag = AppConfig.TAG_PROXY)
 +        ))
++        verifyProbe("direct", expected = true)
++        ActivityScenario.launch(ServerProxyChainActivity::class.java).use { scenario ->
++            try {
++                scenario.onActivity { assertTrue(LauncherManager.startServiceFromToggle(it)) }
++                verifyProbe("e2e", expected = true)
++                controlFixture("block-entry")
++                verifyProbe("entry-down", expected = false)
++                controlFixture("restore-entry")
++                controlFixture("block-exit")
++                verifyProbe("exit-down", expected = false)
++                controlFixture("restore-exit")
++                verifyProbe("restored", expected = true)
++            } finally {
++                LauncherManager.stopService(context)
++            }
++        }
++    }
++
++    private fun controlFixture(action: String) {
++        val connection = java.net.URL("http://10.0.2.2:19083/control/$action")
++            .openConnection() as java.net.HttpURLConnection
++        try {
++            connection.connectTimeout = 2000
++            connection.readTimeout = 2000
++            assertEquals("Fixture control $action", 204, connection.responseCode)
++        } finally {
++            connection.disconnect()
++        }
++    }
++
++    private fun verifyProbe(phase: String, expected: Boolean) {
 +        val instrumentation = InstrumentationRegistry.getInstrumentation()
 +        val response = CountDownLatch(1)
++        val attempted = java.util.concurrent.atomic.AtomicBoolean()
 +        val pageReached = java.util.concurrent.atomic.AtomicBoolean()
 +        val callback = object : BroadcastReceiver() {
 +            override fun onReceive(context: Context?, intent: Intent?) {
++                attempted.set(intent?.getBooleanExtra("attempted", false) == true)
 +                pageReached.set(intent?.getBooleanExtra("success", false) == true)
 +                response.countDown()
 +            }
@@ -227,22 +265,14 @@ index 00000000..c5379215
 +            ContextCompat.RECEIVER_EXPORTED,
 +        )
 +        try {
-+            ActivityScenario.launch(ServerProxyChainActivity::class.java).use { scenario ->
-+                try {
-+                    scenario.onActivity { assertTrue(LauncherManager.startServiceFromToggle(it)) }
-+                    instrumentation.uiAutomation.executeShellCommand(
-+                        "am broadcast -n ${instrumentation.context.packageName}/${ChainProbeReceiver::class.java.name} --include-stopped-packages --receiver-foreground"
-+                    ).let { fd ->
-+                        val output = android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)
-+                            .bufferedReader().use { it.readText() }
-+                        android.util.Log.i("ChainProbe", output)
-+                    }
-+                    assertTrue("Probe receiver did not return a result", response.await(35, TimeUnit.SECONDS))
-+                    assertTrue("No response from the controlled endpoint via Android VPN", pageReached.get())
-+                } finally {
-+                    LauncherManager.stopService(context)
-+                }
-+            }
++            val command = "am broadcast -n ${instrumentation.context.packageName}/${ChainProbeReceiver::class.java.name}" +
++                " --include-stopped-packages --receiver-foreground --es phase $phase"
++            android.os.ParcelFileDescriptor.AutoCloseInputStream(
++                instrumentation.uiAutomation.executeShellCommand(command)
++            ).bufferedReader().use { android.util.Log.i("ChainProbe", it.readText()) }
++            assertTrue("$phase receiver did not return a result", response.await(20, TimeUnit.SECONDS))
++            assertTrue("$phase did not attempt a request with the expected VPN state", attempted.get())
++            assertEquals("$phase controlled page reachability", expected, pageReached.get())
 +        } finally {
 +            context.unregisterReceiver(callback)
 +        }

@@ -6,12 +6,12 @@ import selectors
 import socket
 import socketserver
 import struct
-from threading import Thread
+from threading import Event, Thread
 
 LOOPBACK = "127.0.0.1"
 EMULATOR_HOST = "10.0.2.2"
 ENTRY_PORT, EXIT_PORT, PAGE_PORT = 19081, 19082, 19083
-TEST_ADDRESS = "192.0.2.77"
+blocked = {hop: Event() for hop in ("entry", "exit")}
 
 
 class SocksRequest(socketserver.StreamRequestHandler):
@@ -49,6 +49,11 @@ class SocksRequest(socketserver.StreamRequestHandler):
             self.wfile.write(b"\x05\x02\x00\x01" + bytes(6))
             return
 
+        if blocked[self.server.hop].is_set():
+            print(f"{self.server.hop} intentionally unavailable", flush=True)
+            self.wfile.write(b"\x05\x05\x00\x01" + bytes(6))
+            return
+
         with socket.create_connection((LOOPBACK, target[1]), timeout=5) as upstream:
             print(f"{self.server.hop} connected to {target[0]}:{target[1]}", flush=True)
             self.wfile.write(b"\x05\x00\x00\x01" + bytes(6))
@@ -75,11 +80,26 @@ class TestPage(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if self.path != "/uralvpn-e2e":
+        control = {
+            "/control/block-entry": (blocked["entry"], True),
+            "/control/block-exit": (blocked["exit"], True),
+            "/control/restore-entry": (blocked["entry"], False),
+            "/control/restore-exit": (blocked["exit"], False),
+        }.get(self.path)
+        if control:
+            flag, enabled = control
+            flag.set() if enabled else flag.clear()
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path not in {
+            "/uralvpn-direct", "/uralvpn-e2e", "/uralvpn-entry-down",
+            "/uralvpn-exit-down", "/uralvpn-restored",
+        }:
             self.send_error(404)
             return
         body = b"uralvpn-chain-ok"
-        print("page received /uralvpn-e2e", flush=True)
+        print(f"page received {self.path}", flush=True)
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -89,7 +109,7 @@ class TestPage(BaseHTTPRequestHandler):
 with ExitStack() as fixtures:
     for port, hop, expected in [
         (ENTRY_PORT, "entry", (EMULATOR_HOST, EXIT_PORT)),
-        (EXIT_PORT, "exit", (TEST_ADDRESS, PAGE_PORT)),
+        (EXIT_PORT, "exit", (EMULATOR_HOST, PAGE_PORT)),
     ]:
         server = fixtures.enter_context(SocksServer((LOOPBACK, port), SocksRequest))
         server.hop = hop

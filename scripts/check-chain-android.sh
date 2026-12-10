@@ -19,5 +19,13 @@ adb shell cmd appops set app.uralvpn.next.chaintest ACTIVATE_VPN allow
 timeout -k 10 120 adb shell am instrument -w -r -e class com.v2ray.ang.ui.server.ProxyChainEditorTest     app.uralvpn.next.chaintest.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/chain-instrumentation.log"
 grep -q '^OK (1 test)' "$RUNNER_TEMP/chain-instrumentation.log"
 grep -q 'entry connected to 10.0.2.2:19082' "$log"
-grep -q 'exit connected to 192.0.2.77:19083' "$log"
+grep -q 'exit connected to 10.0.2.2:19083' "$log"
 grep -q 'page received /uralvpn-e2e' "$log"
+
+grep -q 'page received /uralvpn-direct' "$log"
+grep -q 'entry intentionally unavailable' "$log"
+grep -q 'exit intentionally unavailable' "$log"
+grep -q 'page received /uralvpn-restored' "$log"
+if grep -E 'page received /uralvpn-(entry|exit)-down' "$log"; then
+    exit 1
+fi
