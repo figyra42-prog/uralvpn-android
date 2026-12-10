@@ -1,0 +1,335 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index 281353f6..55211717 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -881,14 +881,30 @@ object CoreConfigManager {
+         val domesticDns = SettingsManager.getDomesticDnsServers()
+ 
+         val hosts = buildDnsHostsFromRoutingRules(configContext)
++        val userDnsRules = if (SettingsManager.getConfiguredDirectDnsServers().isNotEmpty()) {
++            userDnsRoutingRules(
++                directText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_DIRECT_DOMAINS).orEmpty(),
++                proxyText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty(),
++            )
++        } else {
++            emptyList()
++        }
++        val userDnsTags = buildDnsFromRoutingRules(
++            rules = userDnsRules,
++            servers = servers,
++            remoteDns = remoteDns,
++            domesticDns = domesticDns,
++            tagPrefix = "${AppConfig.TAG_DOMESTIC_DNS}_user",
++        )
+         val cnDomesticDnsTags = buildDnsCnModeFromRoutingRules(configContext, servers, domesticDns)
+         val domesticDnsTags = buildDnsFromRoutingRules(
+-            configContext = configContext,
++            rules = configContext.routingDomainRules,
+             servers = servers,
+             remoteDns = remoteDns,
+             domesticDns = domesticDns
+         )
+         domesticDnsTags.addAll(cnDomesticDnsTags)
++        domesticDnsTags.addAll(userDnsTags)
+ 
+         remoteDns.forEach { servers.add(it) }
+ 
+@@ -1018,17 +1034,18 @@ object CoreConfigManager {
+     }
+ 
+     private fun buildDnsFromRoutingRules(
+-        configContext: CoreConfigContext,
++        rules: List<CoreConfigContext.RoutingDomainRule>,
+         servers: ArrayList<Any>,
+         remoteDns: List<String>,
+         domesticDns: List<String>,
++        tagPrefix: String = AppConfig.TAG_DOMESTIC_DNS,
+     ): MutableList<String> {
+         val domesticDnsTags = mutableListOf<String>()
+-        configContext.routingDomainRules.forEachIndexed { ruleIndex, rule ->
++        rules.forEachIndexed { ruleIndex, rule ->
+             when (rule.outboundTag) {
+                 AppConfig.TAG_DIRECT -> {
+                     domesticDns.forEachIndexed { dnsIndex, address ->
+-                        val tag = "${AppConfig.TAG_DOMESTIC_DNS}_${ruleIndex}_$dnsIndex"
++                        val tag = "${tagPrefix}_${ruleIndex}_$dnsIndex"
+                         servers.add(
+                             V2rayConfig.DnsBean.ServersBean(
+                                 address = address,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/UserDnsRoutingRules.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/UserDnsRoutingRules.kt
+new file mode 100644
+index 00000000..24a090ee
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/UserDnsRoutingRules.kt
+@@ -0,0 +1,20 @@
++package com.v2ray.ang.core
++
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.dto.CoreConfigContext
++import com.v2ray.ang.handler.UralUserRouting
++
++internal fun userDnsRoutingRules(
++    directText: String,
++    proxyText: String,
++): List<CoreConfigContext.RoutingDomainRule> = buildList {
++    // Match UralUserRouting: «Through VPN» takes priority over «Direct».
++    val proxyDomains = UralUserRouting.splitDomains(proxyText)
++    val directDomains = UralUserRouting.splitDomains(directText)
++    if (proxyDomains.isNotEmpty()) {
++        add(CoreConfigContext.RoutingDomainRule(proxyDomains, AppConfig.TAG_PROXY))
++    }
++    if (directDomains.isNotEmpty()) {
++        add(CoreConfigContext.RoutingDomainRule(directDomains, AppConfig.TAG_DIRECT))
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
+index e4043fc7..75fd6758 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
+@@ -362,13 +362,22 @@ object SettingsManager {
+      * @return A list of domestic DNS servers.
+      */
+     fun getDomesticDnsServers(): List<String> {
+-        val domesticDns =
+-            MmkvManager.decodeSettingsString(AppConfig.PREF_DOMESTIC_DNS) ?: AppConfig.DNS_DIRECT
+-        val ret = domesticDns.split(",").filter { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) }
+-        if (ret.isEmpty()) {
+-            return listOf(AppConfig.DNS_DIRECT)
++        val configured = MmkvManager.decodeSettingsString(AppConfig.PREF_DOMESTIC_DNS).orEmpty()
++        val servers = configured.split(",").map(String::trim)
++            .filter { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) }
++        return servers.ifEmpty { listOf(AppConfig.DNS_DIRECT) }
++    }
++
++    fun getConfiguredDirectDnsServers(): List<String> =
++        parseDirectDnsServers(MmkvManager.decodeSettingsString(AppConfig.PREF_DOMESTIC_DNS).orEmpty())
++            .orEmpty()
++
++    fun parseDirectDnsServers(value: String): List<String>? {
++        if (value.isBlank()) return emptyList()
++        val addresses = value.split(",").map(String::trim)
++        return addresses.takeIf { entries ->
++            entries.all { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) }
+         }
+-        return ret
+     }
+ 
+     /**
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 5ff61cb1..02fcb1b7 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+@@ -45,6 +47,7 @@ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.MmkvManager.rememberMmkvBool
+ import com.v2ray.ang.handler.MmkvManager.rememberMmkvString
+ import com.v2ray.ang.handler.SettingsChangeManager
++import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.root.RootManager
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+@@ -457,6 +460,25 @@ fun SettingsScreen(
+                         onValueChanged = { remoteDns = it }
+                     )
+                 }
++                SettingsEditItem(
++                    title = stringResource(R.string.title_pref_domestic_dns),
++                    value = domesticDns,
++                    onValueChanged = { input ->
++                        val addresses = SettingsManager.parseDirectDnsServers(input)
++                        if (addresses == null) {
++                            viewModel.toastError(R.string.toast_failure)
++                        } else {
++                            domesticDns = addresses.joinToString(",")
++                            if (addresses.isNotEmpty()) localDns = true
++                        }
++                    },
++                )
++                Text(
++                    text = stringResource(R.string.summary_pref_dns_json_profile),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
++                )
+             }
+ 
+             SettingsMenuItem(
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 987a8f86..3a306767 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -253,7 +253,8 @@
+     <string name="summary_pref_prefer_ipv6">تفضيل عناوين IPv6 عند حل أسماء النطاقات</string>
+ 
+     <string name="title_pref_remote_dns">DNS البعيد (UDP/TCP/HTTPS/QUIC، اختياري)</string>
+-    <string name="title_pref_dns_preset">DNS للمواقع الأجنبية</string>
++    <string name="title_pref_dns_preset">DNS الأساسي في Xray</string>
++    <string name="summary_pref_dns_json_profile">تستخدم ملفات تعريف JSON الكاملة إعدادات DNS الخاصة بها.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 1138e48e..78c1b669 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -253,7 +253,8 @@
+     <string name="summary_pref_prefer_ipv6">Domen adlarını həll edərkən IPv6 ünvanlarına üstünlük verin</string>
+ 
+     <string name="title_pref_remote_dns">Uzaq DNS (UDP/TCP/HTTPS/QUIC, istəyə bağlı)</string>
+-    <string name="title_pref_dns_preset">Xarici saytlar üçün DNS</string>
++    <string name="title_pref_dns_preset">Əsas Xray DNS</string>
++    <string name="summary_pref_dns_json_profile">Tam JSON profilləri öz DNS ayarlarından istifadə edir.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 52d89ed4..5174577b 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -253,7 +253,8 @@
+     <string name="summary_pref_prefer_ipv6">ডোমেইন নাম রেজোলিউশনে IPv6 ঠিকানাকে অগ্রাধিকার দিন</string>
+ 
+     <string name="title_pref_remote_dns">রিমোট DNS (UDP/TCP/HTTPS/QUIC, ঐচ্ছিক)</string>
+-    <string name="title_pref_dns_preset">বিদেশি সাইটের জন্য DNS</string>
++    <string name="title_pref_dns_preset">Xray-এর প্রধান DNS</string>
++    <string name="summary_pref_dns_json_profile">সম্পূর্ণ JSON প্রোফাইল নিজস্ব DNS সেটিংস ব্যবহার করে।</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 7eb439d1..d05809a0 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -253,7 +253,8 @@
+     <string name="summary_pref_prefer_ipv6">مجال هل وو فسل نوم دامنه، نشۊویا IPv6 ن ترجی بڌین</string>
+ 
+     <string name="title_pref_remote_dns">DNS ز ره دیر (UDP/TCP/HTTPS/QUIC، اختیاری)</string>
+-    <string name="title_pref_dns_preset">DNS سی سایت‌های خارجی</string>
++    <string name="title_pref_dns_preset">DNS اصلی Xray</string>
++    <string name="summary_pref_dns_json_profile">پروفایل‌های کامل JSON ز تنظیمات DNS خودشون استفاده کنن.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 3ba973bd..97891de3 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -253,7 +253,8 @@
+     <string name="summary_pref_prefer_ipv6">هنگام بازیابی نام دامنه، آدرس‌های IPv6 را ترجیح دهید</string>
+ 
+     <string name="title_pref_remote_dns">DNS راه دور (UDP/TCP/HTTPS/QUIC، اختیاری)</string>
+-    <string name="title_pref_dns_preset">DNS برای سایت‌های خارجی</string>
++    <string name="title_pref_dns_preset">DNS اصلی Xray</string>
++    <string name="summary_pref_dns_json_profile">نمایه‌های کامل JSON از تنظیمات DNS خود استفاده می‌کنند.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 699e4e21..33f0537d 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -254,7 +254,8 @@
+     <string name="summary_pref_prefer_ipv6">Предпочитать IPv6-адреса при определении доменных имён</string>
+ 
+     <string name="title_pref_remote_dns">Удалённый сервер DNS (UDP/TCP/HTTPS/QUIC) (необязательно)</string>
+-    <string name="title_pref_dns_preset">DNS для иностранных сайтов</string>
++    <string name="title_pref_dns_preset">Основной DNS Xray</string>
++    <string name="summary_pref_dns_json_profile">Полные JSON-профили используют свои настройки DNS.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 39b1eb71..5426d3e8 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -253,7 +253,8 @@
+     <string name="summary_pref_prefer_ipv6">Ưu tiên địa chỉ IPv6 khi phân giải tên miền</string>
+ 
+     <string name="title_pref_remote_dns">DNS từ xa (UDP/TCP/HTTPS/QUIC) (không bắt buộc)</string>
+-    <string name="title_pref_dns_preset">DNS cho trang nước ngoài</string>
++    <string name="title_pref_dns_preset">DNS chính của Xray</string>
++    <string name="summary_pref_dns_json_profile">Hồ sơ JSON đầy đủ sử dụng cài đặt DNS riêng.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 65f72e66..7f4f16ec 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -253,7 +253,8 @@
+     <string name="summary_pref_prefer_ipv6">解析域名时优先使用 IPv6 地址</string>
+ 
+     <string name="title_pref_remote_dns">远程 DNS（UDP/TCP/HTTPS/QUIC，可选）</string>
+-    <string name="title_pref_dns_preset">国外网站 DNS</string>
++    <string name="title_pref_dns_preset">Xray 主 DNS</string>
++    <string name="summary_pref_dns_json_profile">完整的 JSON 配置使用自身的 DNS 设置。</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index fe383646..75371686 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -253,7 +253,8 @@
+     <string name="summary_pref_prefer_ipv6">解析網域名稱時優先使用 IPv6 位址</string>
+ 
+     <string name="title_pref_remote_dns">遠端 DNS（UDP/TCP/HTTPS/QUIC，可選）</string>
+-    <string name="title_pref_dns_preset">國外網站 DNS</string>
++    <string name="title_pref_dns_preset">Xray 主要 DNS</string>
++    <string name="summary_pref_dns_json_profile">完整的 JSON 設定檔使用自身的 DNS 設定。</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 597267a7..21e8780f 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -254,7 +254,8 @@
+     <string name="summary_pref_prefer_ipv6">Prefer IPv6 addresses when resolving domain names</string>
+ 
+     <string name="title_pref_remote_dns">Remote DNS (UDP/TCP/HTTPS/QUIC, optional)</string>
+-    <string name="title_pref_dns_preset">DNS for foreign sites</string>
++    <string name="title_pref_dns_preset">Primary Xray DNS</string>
++    <string name="summary_pref_dns_json_profile">Full JSON profiles use their own DNS settings.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/UserDnsRoutingRulesTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/UserDnsRoutingRulesTest.kt
+new file mode 100644
+index 00000000..0ab60eba
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/UserDnsRoutingRulesTest.kt
+@@ -0,0 +1,24 @@
++package com.v2ray.ang.core
++
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.dto.CoreConfigContext
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class UserDnsRoutingRulesTest {
++    @Test
++    fun ordersProxyBeforeDirectAndNormalizesDomains() {
++        assertEquals(
++            listOf(
++                CoreConfigContext.RoutingDomainRule(listOf("domain:example.org"), AppConfig.TAG_PROXY),
++                CoreConfigContext.RoutingDomainRule(listOf("domain:example.org", "domain:example.net"), AppConfig.TAG_DIRECT),
++            ),
++            userDnsRoutingRules("example.org\nexample.net", "example.org"),
++        )
++    }
++
++    @Test
++    fun omitsEmptyLists() {
++        assertEquals(emptyList<CoreConfigContext.RoutingDomainRule>(), userDnsRoutingRules("", " "))
++    }
++}
