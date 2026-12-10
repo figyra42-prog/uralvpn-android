@@ -1,0 +1,91 @@
+name: UralVPN Xray proxy chain validation
+on:
+  push:
+    branches: [test/xray-chain-guard]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v7
+        with:
+          path: build
+
+      - name: Checkout Xray source
+        uses: actions/checkout@v7
+        with:
+          repository: figyra42-prog/uralvpn-xray-proto
+          ref: 5165c25283fe8fd95fbf8e6854f079f9acc29991
+          token: ${{ secrets.XRAY_REPO_PAT }}
+          path: xray
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply incomplete proxy chain guard
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-chain-guard.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-chain-guard.patch"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          sed -i 's/^    compileSdk = 37$/    compileSdk = 37\n    ndkVersion = "30.0.16248370"/' "$GITHUB_WORKSPACE/xray/V2rayNG/app/build.gradle.kts"
+
+      - name: Build libhevtun
+        working-directory: xray
+        run: bash compile-hevtun.sh
+
+      - name: Copy libhevtun
+        run: cp -r "$GITHUB_WORKSPACE/xray/libs" "$GITHUB_WORKSPACE/xray/V2rayNG/app"
+
+      - name: Setup Go for AndroidLibXrayLite
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: xray/AndroidLibXrayLite/go.mod
+          cache-dependency-path: xray/AndroidLibXrayLite/go.sum
+
+      - name: Build libv2ray (patched)
+        run: |
+          set -e
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_ping.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/libv2ray_ping.go"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate_test.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cd "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
+          go test -v libv2ray_validate.go libv2ray_validate_test.go
+          mkdir -p assets data
+          bash gen_assets.sh download
+          cp data/*.dat assets/
+          gomobile init
+          go mod tidy
+          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          mkdir -p "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs"
+          cp libv2ray.aar "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs/libv2ray.aar"
+
+      - name: Setup Java
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Run unit tests
+        working-directory: xray/V2rayNG
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.WireguardConfTest --tests com.v2ray.ang.core.CompleteProxyChainTest
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin

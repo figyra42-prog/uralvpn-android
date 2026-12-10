@@ -1,0 +1,1537 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 40044b07..48e29613 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -82,6 +82,7 @@ object AppConfig {
+     const val PREF_SOCKS_ENABLE_UDP = "pref_socks_enable_udp"
+     const val PREF_REMOTE_DNS = "pref_remote_dns"
+     const val PREF_DOMESTIC_DNS = "pref_domestic_dns"
++    const val PREF_ROUTING_DIRECT_DNS = "pref_routing_direct_dns"
+     const val PREF_DNS_HOSTS = "pref_dns_hosts"
+     const val PREF_DELAY_TEST_URL = "pref_delay_test_url"
+     const val PREF_IP_API_URL = "pref_ip_api_url"
+@@ -199,6 +200,7 @@ object AppConfig {
+     const val MSG_STATE_STOP = 4
+     const val MSG_STATE_STOP_SUCCESS = 41
+     const val MSG_STATE_RESTART = 5
++    const val MSG_VALIDATE_PROFILE = 51
+     const val MSG_MEASURE_DELAY = 6
+     const val MSG_MEASURE_DELAY_RESULT = 61
+     const val MSG_MEASURE_DELAY_CANCEL = 62
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigContextBuilder.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigContextBuilder.kt
+index d0de03ac..cb5cdd52 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigContextBuilder.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigContextBuilder.kt
+@@ -74,11 +74,10 @@ object CoreConfigContextBuilder {
+                 CoreResolvedType.POLICYGROUP,
+             )
+ 
+-            EConfigType.PROXYCHAIN -> {
+-                val chainProfiles = resolveProxyChainProfiles(effectiveProfile)
+-                val type = if (chainProfiles.size <= 1) CoreResolvedType.NORMAL else CoreResolvedType.PROXYCHAIN
+-                Pair(chainProfiles, type)
+-            }
++            EConfigType.PROXYCHAIN -> Pair(
++                resolveProxyChainProfiles(effectiveProfile),
++                CoreResolvedType.PROXYCHAIN,
++            )
+ 
+             else -> {
+                 val chainProfiles = resolveProxyChainProfilesFromGroup(effectiveProfile)
+@@ -132,10 +131,14 @@ object CoreConfigContextBuilder {
+                         }
+                         resolvedOutbounds.add(resolvedOutbound)
+                         LogUtil.d(AppConfig.TAG, "Resolved routing outbound: tag='$tag', type='${resolvedOutbound.resolvedType}', profiles=${resolvedOutbound.resolvedProfiles.size}")
++                    } catch (e: IncompleteProxyChainException) {
++                        throw e
+                     } catch (e: Exception) {
+                         LogUtil.e(AppConfig.TAG, "Failed to resolve routing outbound for tag '$tag', skipping", e)
+                     }
+                 }
++        } catch (e: IncompleteProxyChainException) {
++            throw e
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "Failed to resolve routing outbounds from rulesets", e)
+         }
+@@ -180,25 +183,14 @@ object CoreConfigContextBuilder {
+         }
+     }
+ 
+-    private fun resolveProxyChainProfiles(config: ProfileItem): List<ProfileItem> {
+-        if (config.proxyChainProfiles.isNullOrBlank()) {
+-            return listOf(config)
+-        }
+-
+-        try {
+-            return config.proxyChainProfiles.orEmpty().split(",")
+-                .asSequence()
+-                .mapNotNull { remark -> SettingsManager.getServerViaRemarks(remark) }
+-                .filter { it.server.isNotNullEmpty() }
+-                .filter { Utils.isPureIpAddress(it.server!!) || Utils.isValidUrl(it.server!!) }
+-                .filter { !it.configType.isComplexType() }
+-                .toList()
+-                .reversed()
+-        } catch (e: Exception) {
+-            LogUtil.e(AppConfig.TAG, "Failed to resolve proxy chain profiles for '${config.remarks}'", e)
+-            return listOf(config)
+-        }
+-    }
++    private fun resolveProxyChainProfiles(config: ProfileItem): List<ProfileItem> =
++        requireCompleteProxyChain(config.proxyChainProfiles.orEmpty().split(",")) { remark ->
++            SettingsManager.getServerViaRemarks(remark)?.takeIf { member ->
++                val address = member.server.orEmpty()
++                address.isNotBlank() && !member.configType.isComplexType() &&
++                    (Utils.isPureIpAddress(address) || Utils.isValidUrl(address))
++            }
++        }.asReversed()
+ 
+     /**
+      * Resolve chain nodes from subscription neighbors in order: next, current, prev.
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index 281353f6..f59c4b4b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -5,6 +5,7 @@ import android.text.TextUtils
+ import com.google.gson.JsonArray
+ import com.google.gson.JsonObject
+ import com.v2ray.ang.AppConfig
++import com.v2ray.ang.R
+ import com.v2ray.ang.dto.ConfigResult
+ import com.v2ray.ang.dto.CoreConfigContext
+ import com.v2ray.ang.dto.V2rayConfig
+@@ -47,6 +48,14 @@ object CoreConfigManager {
+                 return buildV2rayCustomConfig(configContext)
+             }
+             return toConfigResult(configContext, buildUnifiedConfig(configContext))
++        } catch (e: IncompleteProxyChainException) {
++            LogUtil.w(AppConfig.TAG, "Incomplete proxy chain while configuring profile $guid")
++            return ConfigResult(
++                status = false,
++                guid = guid,
++                errorMessage = context.getString(R.string.toast_proxy_chain_incomplete),
++                errorResource = R.string.toast_proxy_chain_incomplete,
++            )
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "Failed to get V2ray config", e)
+             return ConfigResult(
+@@ -77,6 +86,14 @@ object CoreConfigManager {
+             postProcessForSpeedtest(v2rayConfig)
+ 
+             return toConfigResult(configContext, v2rayConfig)
++        } catch (e: IncompleteProxyChainException) {
++            LogUtil.w(AppConfig.TAG, "Incomplete proxy chain while configuring profile $guid")
++            return ConfigResult(
++                status = false,
++                guid = guid,
++                errorMessage = context.getString(R.string.toast_proxy_chain_incomplete),
++                errorResource = R.string.toast_proxy_chain_incomplete,
++            )
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "Failed to get V2ray config for speedtest", e)
+             return ConfigResult(
+@@ -321,9 +338,12 @@ object CoreConfigManager {
+         existingTags: MutableSet<String>,
+         v2rayConfig: V2rayConfig,
+     ) {
+-        val chainOutbounds = resolvedOutbound.resolvedProfiles
+-            .mapNotNull { convertProfile2Outbound(it) }
+-            .toMutableList()
++        val isExplicitChain = resolvedOutbound.profile.configType == EConfigType.PROXYCHAIN
++        val chainOutbounds = if (isExplicitChain) {
++            requireCompleteProxyChain(resolvedOutbound.resolvedProfiles, ::convertProfile2Outbound)
++        } else {
++            resolvedOutbound.resolvedProfiles.mapNotNull(::convertProfile2Outbound)
++        }
+         if (chainOutbounds.isEmpty()) {
+             LogUtil.w(AppConfig.TAG, "PROXYCHAIN resolved outbound '${resolvedOutbound.tag}' has no valid profiles, skipping")
+             return
+@@ -348,6 +368,7 @@ object CoreConfigManager {
+             }
+         }
+         if (chainTags.any { it in existingTags }) {
++            if (isExplicitChain) throw IncompleteProxyChainException()
+             LogUtil.w(
+                 AppConfig.TAG,
+                 "PROXYCHAIN resolved outbound '${resolvedOutbound.tag}' has colliding hop tags, skipping"
+@@ -560,7 +581,11 @@ object CoreConfigManager {
+             inbound1.sniffing?.destOverride?.add("fakedns")
+         }
+ 
+-        if (!Utils.isXray()) {
++        val requiresHttpProxy = SettingsManager.isRootMode() ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_LAN_SHARING) ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING) ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)
++        if (shouldAddHttpInbound(Utils.isXray(), needTun(), requiresHttpProxy)) {
+             val inbound2 = JsonUtil.fromJson(JsonUtil.toJson(inbound1), V2rayConfig.InboundBean::class.java)
+                 ?: error("Failed to clone inbound template")
+             inbound2.tag = EConfigType.HTTP.name.lowercase()
+@@ -881,14 +906,31 @@ object CoreConfigManager {
+         val domesticDns = SettingsManager.getDomesticDnsServers()
+ 
+         val hosts = buildDnsHostsFromRoutingRules(configContext)
++        val userDirectDns = SettingsManager.getRoutingDirectDnsServers()
++        val userDnsRules = if (userDirectDns.isNotEmpty()) {
++            userDnsRoutingRules(
++                directText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_DIRECT_DOMAINS).orEmpty(),
++                proxyText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty(),
++            )
++        } else {
++            emptyList()
++        }
++        val userDnsTags = buildDnsFromRoutingRules(
++            rules = userDnsRules,
++            servers = servers,
++            remoteDns = remoteDns,
++            domesticDns = userDirectDns,
++            tagPrefix = "${AppConfig.TAG_DOMESTIC_DNS}_user",
++        )
+         val cnDomesticDnsTags = buildDnsCnModeFromRoutingRules(configContext, servers, domesticDns)
+         val domesticDnsTags = buildDnsFromRoutingRules(
+-            configContext = configContext,
++            rules = configContext.routingDomainRules,
+             servers = servers,
+             remoteDns = remoteDns,
+             domesticDns = domesticDns
+         )
+         domesticDnsTags.addAll(cnDomesticDnsTags)
++        domesticDnsTags.addAll(userDnsTags)
+ 
+         remoteDns.forEach { servers.add(it) }
+ 
+@@ -1018,17 +1060,18 @@ object CoreConfigManager {
+     }
+ 
+     private fun buildDnsFromRoutingRules(
+-        configContext: CoreConfigContext,
++        rules: List<CoreConfigContext.RoutingDomainRule>,
+         servers: ArrayList<Any>,
+         remoteDns: List<String>,
+         domesticDns: List<String>,
++        tagPrefix: String = AppConfig.TAG_DOMESTIC_DNS,
+     ): MutableList<String> {
+         val domesticDnsTags = mutableListOf<String>()
+-        configContext.routingDomainRules.forEachIndexed { ruleIndex, rule ->
++        rules.forEachIndexed { ruleIndex, rule ->
+             when (rule.outboundTag) {
+                 AppConfig.TAG_DIRECT -> {
+                     domesticDns.forEachIndexed { dnsIndex, address ->
+-                        val tag = "${AppConfig.TAG_DOMESTIC_DNS}_${ruleIndex}_$dnsIndex"
++                        val tag = "${tagPrefix}_${ruleIndex}_$dnsIndex"
+                         servers.add(
+                             V2rayConfig.DnsBean.ServersBean(
+                                 address = address,
+@@ -1311,3 +1354,9 @@ object CoreConfigManager {
+ 
+     //endregion
+ }
++
++internal fun shouldAddHttpInbound(
++    isXrayPackage: Boolean,
++    usesXrayTun: Boolean,
++    requiresHttpProxy: Boolean,
++): Boolean = !isXrayPackage && (!usesXrayTun || requiresHttpProxy)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+index 663d0629..cac74033 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+@@ -43,6 +43,10 @@ object CoreNativeManager {
+         }
+     }
+ 
++    fun validateConfig(config: String) {
++        Libv2ray.validateProfileConfig(config)
++    }
++
+     fun reconcileBrowserDialer(dialerAddr: String) {
+         try {
+             Libv2ray.reconcileBrowserDialer(dialerAddr)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 3e527d3a..f002761a 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -561,6 +561,37 @@ object CoreServiceManager {
+                     serviceControl.stopService()
+                 }
+ 
++                AppConfig.MSG_VALIDATE_PROFILE -> {
++                    if (!isOrderedBroadcast) return
++                    val guid = intent.getStringExtra("content").orEmpty()
++                    val service = getService() ?: return
++                    val pendingResult = goAsync()
++                    pendingResult.resultData = "invalid"
++                    connectionTestScope.launch {
++                        if (isStopping || isReloading || !isRunning()) return@launch
++                        val result = CoreConfigManager.getV2rayConfig(service, guid)
++                        if (!result.status) {
++                            if (result.errorResource == R.string.toast_proxy_chain_incomplete) {
++                                pendingResult.resultData = "incomplete_chain"
++                            }
++                            return@launch
++                        }
++                        try {
++                            CoreNativeManager.validateConfig(result.content)
++                            ensureActive()
++                            if (!isStopping && !isReloading && isRunning()) {
++                                pendingResult.resultData = "valid"
++                            }
++                        } catch (e: CancellationException) {
++                            throw e
++                        } catch (e: Exception) {
++                            if (isUnencryptedVlessError(e.message)) {
++                                pendingResult.resultData = "vless"
++                            }
++                        }
++                    }.invokeOnCompletion { pendingResult.finish() }
++                }
++
+                 AppConfig.MSG_STATE_RESTART -> {
+                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Restart service")
+                     // The UI and daemon run in separate processes, so acknowledge the active
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/IncompleteProxyChainException.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/IncompleteProxyChainException.kt
+new file mode 100644
+index 00000000..7a83b2f7
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/IncompleteProxyChainException.kt
+@@ -0,0 +1,11 @@
++package com.v2ray.ang.core
++
++internal class IncompleteProxyChainException : IllegalStateException("Incomplete proxy chain")
++
++internal fun <Input, Member : Any> requireCompleteProxyChain(
++    inputs: List<Input>,
++    resolve: (Input) -> Member?,
++): List<Member> {
++    if (inputs.size < 2) throw IncompleteProxyChainException()
++    return inputs.map { resolve(it) ?: throw IncompleteProxyChainException() }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
+index 1ca5477a..a237cc6f 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
+@@ -56,6 +56,10 @@ object LauncherManager {
+         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_STOP, "")
+     }
+ 
++    fun validateProfileBeforeSwitch(context: Context, guid: String, onResult: (String?) -> Unit) {
++        MessageHelper.requestProfileValidation(context, guid, onResult)
++    }
++
+     /** Restarts the active daemon without starting a stopped service. */
+     fun restartService(context: Context) {
+         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_RESTART, "")
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt
+new file mode 100644
+index 00000000..e90e1f33
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt
+@@ -0,0 +1,13 @@
++package com.v2ray.ang.core
++
++import com.v2ray.ang.R
++
++internal fun isUnencryptedVlessError(message: String?): Boolean =
++    message?.contains("vless without TLS or other encryption is prohibited", ignoreCase = true) == true
++
++internal fun profileValidationMessage(result: String?): Int? = when (result) {
++    null, "valid" -> null
++    "vless" -> R.string.toast_vless_encryption_required
++    "incomplete_chain" -> R.string.toast_proxy_chain_incomplete
++    else -> R.string.toast_config_file_invalid
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/UserDnsRoutingRules.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/UserDnsRoutingRules.kt
+new file mode 100644
+index 00000000..24a090ee
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/UserDnsRoutingRules.kt
+@@ -0,0 +1,20 @@
++package com.v2ray.ang.core
++
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.dto.CoreConfigContext
++import com.v2ray.ang.handler.UralUserRouting
++
++internal fun userDnsRoutingRules(
++    directText: String,
++    proxyText: String,
++): List<CoreConfigContext.RoutingDomainRule> = buildList {
++    // Match UralUserRouting: «Through VPN» takes priority over «Direct».
++    val proxyDomains = UralUserRouting.splitDomains(proxyText)
++    val directDomains = UralUserRouting.splitDomains(directText)
++    if (proxyDomains.isNotEmpty()) {
++        add(CoreConfigContext.RoutingDomainRule(proxyDomains, AppConfig.TAG_PROXY))
++    }
++    if (directDomains.isNotEmpty()) {
++        add(CoreConfigContext.RoutingDomainRule(directDomains, AppConfig.TAG_DIRECT))
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/BatchConfigImportResult.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/BatchConfigImportResult.kt
+index ff12204a..c4a6a0fd 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/BatchConfigImportResult.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/BatchConfigImportResult.kt
+@@ -4,4 +4,5 @@ data class BatchConfigImportResult(
+     val profileCount: Int = 0,
+     val subscriptionIds: List<String> = emptyList(),
+     val subscriptionUpdate: SubscriptionUpdateResult? = null,
++    val unsupportedAmnezia: Boolean = false,
+ )
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/ConfigResult.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/ConfigResult.kt
+index 1f67dfa9..03b95144 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/ConfigResult.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/ConfigResult.kt
+@@ -5,5 +5,6 @@ data class ConfigResult(
+     var guid: String? = null,
+     var content: String = "",
+     var errorMessage: String = "",
++    val errorResource: Int? = null,
+ )
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/fmt/WireguardFmt.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/fmt/WireguardFmt.kt
+index bd4da236..9a5e45e6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/fmt/WireguardFmt.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/fmt/WireguardFmt.kt
+@@ -10,6 +10,24 @@ import com.v2ray.ang.util.Utils
+ import java.net.URI
+ 
+ object WireguardFmt : FmtBase() {
++    private val amneziaField = Regex("""(?:jc|jmin|jmax|s[1-4]|h[1-4]|i[1-5])""", RegexOption.IGNORE_CASE)
++
++    internal fun isAmneziaConf(text: String): Boolean {
++        var inWireguardSection = false
++        for (line in text.trimStart('\uFEFF').lineSequence()) {
++            val value = line.trim()
++            if (value.startsWith("[")) {
++                inWireguardSection = value.equals("[Interface]", ignoreCase = true) ||
++                    value.equals("[Peer]", ignoreCase = true)
++            } else if (inWireguardSection && '=' in value &&
++                amneziaField.matches(value.substringBefore('=').trim())
++            ) {
++                return true
++            }
++        }
++        return false
++    }
++
+     /**
+      * Parses a URI string into a ProfileItem object.
+      *
+@@ -46,6 +64,7 @@ object WireguardFmt : FmtBase() {
+      * @return the parsed ProfileItem object, or null if parsing fails
+      */
+     fun parseWireguardConfFile(str: String): ProfileItem {
++        require(!isAmneziaConf(str)) { "AmneziaWG configuration is unsupported" }
+         val config = ProfileItem.create(EConfigType.WIREGUARD)
+ 
+         val interfaceParams: MutableMap<String, String> = mutableMapOf()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+index 3225fe16..4325c45e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+@@ -192,6 +192,9 @@ object AngConfigManager {
+         append: Boolean,
+         subscriptionName: String? = null
+     ): BatchConfigImportResult {
++        if (server != null && WireguardFmt.isAmneziaConf(server)) {
++            return BatchConfigImportResult(unsupportedAmnezia = true)
++        }
+         return try {
+             var count = parseBatchConfig(Utils.decode(server), subid, append, manual = true)
+             if (count <= 0) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
+index e4043fc7..b40f3769 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
+@@ -362,13 +362,22 @@ object SettingsManager {
+      * @return A list of domestic DNS servers.
+      */
+     fun getDomesticDnsServers(): List<String> {
+-        val domesticDns =
+-            MmkvManager.decodeSettingsString(AppConfig.PREF_DOMESTIC_DNS) ?: AppConfig.DNS_DIRECT
+-        val ret = domesticDns.split(",").filter { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) }
+-        if (ret.isEmpty()) {
+-            return listOf(AppConfig.DNS_DIRECT)
++        val configured = MmkvManager.decodeSettingsString(AppConfig.PREF_DOMESTIC_DNS).orEmpty()
++        val servers = configured.split(",").map(String::trim)
++            .filter { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) }
++        return servers.ifEmpty { listOf(AppConfig.DNS_DIRECT) }
++    }
++
++    fun getRoutingDirectDnsServers(): List<String> =
++        parseDirectDnsServers(MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_DIRECT_DNS).orEmpty())
++            .orEmpty()
++
++    fun parseDirectDnsServers(value: String): List<String>? {
++        if (value.isBlank()) return emptyList()
++        val addresses = value.split(",").map(String::trim)
++        return addresses.takeIf { entries ->
++            entries.all { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) }
+         }
+-        return ret
+     }
+ 
+     /**
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/helper/MessageHelper.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/helper/MessageHelper.kt
+index b5475391..5f6fdd4c 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/helper/MessageHelper.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/helper/MessageHelper.kt
+@@ -60,6 +60,28 @@ object MessageHelper {
+         }
+     }
+ 
++    internal fun requestProfileValidation(ctx: Context, guid: String, onResult: (String?) -> Unit) {
++        val resultReceiver = object : BroadcastReceiver() {
++            override fun onReceive(context: Context?, intent: Intent?) {
++                onResult(resultData)
++            }
++        }
++        try {
++            ctx.sendOrderedBroadcast(
++                messageIntent(AppConfig.BROADCAST_ACTION_SERVICE, AppConfig.MSG_VALIDATE_PROFILE, guid),
++                null,
++                resultReceiver,
++                null,
++                Activity.RESULT_CANCELED,
++                null,
++                null,
++            )
++        } catch (e: Exception) {
++            LogUtil.e(AppConfig.TAG, "Failed to request profile validation", e)
++            onResult("invalid")
++        }
++    }
++
+     /**
+      * Sends a message to the UI.
+      *
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/SettingsItem.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/SettingsItem.kt
+index 98d68411..5d1efa75 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/SettingsItem.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/SettingsItem.kt
+@@ -132,7 +132,9 @@ fun SettingsEditItem(
+     modifier: Modifier = Modifier,
+     enabled: Boolean = true,
+     isPassword: Boolean = false,
+-    keyboardNumber: Boolean = false
++    keyboardNumber: Boolean = false,
++    dialogTitle: String = title,
++    fieldLabel: String = title,
+ ) {
+     var showDialog by remember { mutableStateOf(false) }
+     val description = if (isPassword) {
+@@ -155,10 +157,10 @@ fun SettingsEditItem(
+     if (showDialog) {
+         var text by remember { mutableStateOf(value) }
+         InputDialog(
+-            title = title,
++            title = dialogTitle,
+             fields = listOf(
+                 InputField(
+-                    label = title,
++                    label = fieldLabel,
+                     value = text,
+                     visualTransformation = VisualTransformation.None
+                 )
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
+index 932501fb..8a76d23e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
+@@ -2,6 +2,20 @@ package com.v2ray.ang.ui.main
+ 
+ /** Decides when the main screen may run an automatic latency test. */
+ internal object AutoPingPolicy {
+-    fun shouldPing(isRunning: Boolean, serverCount: Int): Boolean =
+-        isRunning && serverCount > 0
++    private const val FRESH_RESULTS_MS = 60_000L
++
++    data class Scope(val groupId: String, val serverGuids: Set<String>, val networkVersion: Long)
++    data class Completed(val scope: Scope, val atMillis: Long)
++
++    fun shouldPing(
++        isRunning: Boolean,
++        scope: Scope,
++        inProgress: Scope?,
++        completed: Completed?,
++        nowMillis: Long,
++    ): Boolean {
++        if (!isRunning || scope.serverGuids.isEmpty() || scope == inProgress) return false
++        return completed?.scope != scope ||
++            nowMillis - completed.atMillis !in 0L until FRESH_RESULTS_MS
++    }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 063ade7c..12e9b557 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -15,6 +15,7 @@ import com.v2ray.ang.AngApplication
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+ import com.v2ray.ang.core.LauncherManager
++import com.v2ray.ang.core.profileValidationMessage
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.enums.EConfigType
+ import com.v2ray.ang.enums.PermissionType
+@@ -289,10 +290,22 @@ class MainActivity : HelperBaseComponentActivity() {
+         profileEditorLauncher.launch(intent)
+     }
+ 
++    private var profileSelectionRequest = 0L
++
+     private fun setSelectServer(guid: String) {
+-        val selected = mainViewModel.uiState.value.selectedGuid
+-        if (guid != selected && mainViewModel.updateSelectedGuid(guid)) {
+-            LauncherManager.restartService(this)
++        val request = ++profileSelectionRequest
++        if (guid == mainViewModel.uiState.value.selectedGuid) return
++
++        LauncherManager.validateProfileBeforeSwitch(this, guid) { result ->
++            if (request != profileSelectionRequest || isFinishing || isDestroyed) {
++                return@validateProfileBeforeSwitch
++            }
++            val error = profileValidationMessage(result)
++            if (error != null) {
++                toastError(error)
++            } else if (mainViewModel.updateSelectedGuid(guid) && result == "valid") {
++                LauncherManager.restartService(this)
++            }
+         }
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+index e6fee84d..2e8425bf 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+@@ -10,11 +10,22 @@ import com.v2ray.ang.extension.isComplexType
+ import com.v2ray.ang.ui.compose.AppDropdownMenuItems
+ import com.v2ray.ang.ui.compose.SelectListDialog
+ 
+-private enum class ImportMenuAction(@StringRes val labelRes: Int, val action: MainAction) {
++private enum class ImportMenuAction(@StringRes val labelRes: Int, val action: MainAction? = null) {
+     QRCode(R.string.menu_item_import_config_qrcode, MainAction.ImportQRcode),
+     Clipboard(R.string.menu_item_import_config_clipboard, MainAction.ImportClipboard),
+     LocalFile(R.string.menu_item_import_config_local, MainAction.ImportConfigLocal),
+-    Manual(R.string.menu_item_import_config_manual, MainAction.ImportManually(EConfigType.VLESS.value)),
++    Manual(R.string.menu_item_import_config_manual),
++}
++
++private enum class ManualProfileType(@StringRes val labelRes: Int, val type: EConfigType) {
++    Vless(R.string.menu_item_import_config_manually_vless, EConfigType.VLESS),
++    Vmess(R.string.menu_item_import_config_manually_vmess, EConfigType.VMESS),
++    Trojan(R.string.menu_item_import_config_manually_trojan, EConfigType.TROJAN),
++    Shadowsocks(R.string.menu_item_import_config_manually_ss, EConfigType.SHADOWSOCKS),
++    Socks(R.string.menu_item_import_config_manually_socks, EConfigType.SOCKS),
++    Http(R.string.menu_item_import_config_manually_http, EConfigType.HTTP),
++    WireGuard(R.string.menu_item_import_config_manually_wireguard, EConfigType.WIREGUARD),
++    Hysteria2(R.string.menu_item_import_config_manually_hysteria2, EConfigType.HYSTERIA2),
+ }
+ 
+ enum class MainMoreMenuAction(@StringRes val labelRes: Int) {
+@@ -49,12 +60,29 @@ internal fun serverMenuActions(
+ }
+ 
+ @Composable
+-fun ImportMenuContent(onAction: (MainAction) -> Unit) = AppDropdownMenuItems(
++fun ImportMenuContent(
++    onAction: (MainAction) -> Unit,
++    onManualInput: () -> Unit,
++) = AppDropdownMenuItems(
+     items = ImportMenuAction.entries,
+     labelRes = { it.labelRes },
+-    onSelected = { onAction(it.action) }
++    onSelected = { item -> item.action?.let(onAction) ?: onManualInput() }
+ )
+ 
++@Composable
++fun ManualProfileTypeDialog(onDismiss: () -> Unit, onAction: (MainAction) -> Unit) {
++    SelectListDialog(
++        title = stringResource(R.string.menu_item_import_config_manual),
++        options = ManualProfileType.entries,
++        optionText = { stringResource(it.labelRes) },
++        onSelected = { profile ->
++            onDismiss()
++            onAction(MainAction.ImportManually(profile.type.value))
++        },
++        onDismiss = onDismiss,
++    )
++}
++
+ @Composable
+ fun MoreMenuContent(onSelected: (MainMoreMenuAction) -> Unit) = AppDropdownMenuItems(
+     items = MainMoreMenuAction.entries,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index d7460c12..edd9505b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -123,12 +123,9 @@ fun GroupPagerPage(
+     }
+     val groupState by groupStateFlow.collectAsStateWithLifecycle()
+     var collapsed by remember { mutableStateOf(false) }
+-    // The autopilot is a policy group or a profile explicitly named as autopilot. Fall back
+-    // to the first server only when no such profile exists.
+     val autopilotGuid = groupState.servers
+         .firstOrNull { ProfileReplacement.isAutopilotProfile(it.profile) }
+         ?.guid
+-        ?: groupState.servers.firstOrNull()?.guid
+     val visibleRows = if (autopilotGuid == null) {
+         groupState.rows
+     } else {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTestRequests.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTestRequests.kt
+index 0ed942be..5d522d3b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTestRequests.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTestRequests.kt
+@@ -4,7 +4,7 @@ import java.util.UUID
+ 
+ /** Main-thread request ownership; a late reply must not complete a newer test. */
+ internal class MainTestRequests {
+-    data class Bulk(val id: String, val groupId: String)
++    data class Bulk(val id: String, val groupId: String, val pingScope: AutoPingPolicy.Scope?)
+ 
+     private var current: String? = null
+     var bulk: Bulk? = null
+@@ -23,7 +23,8 @@ internal class MainTestRequests {
+         current = null
+     }
+ 
+-    fun beginBulk(groupId: String): Bulk = Bulk(UUID.randomUUID().toString(), groupId).also { bulk = it }
++    fun beginBulk(groupId: String, pingScope: AutoPingPolicy.Scope? = null): Bulk =
++        Bulk(UUID.randomUUID().toString(), groupId, pingScope).also { bulk = it }
+ 
+     fun completeBulk(id: String): Bulk? {
+         val request = bulk?.takeIf { it.id == id } ?: return null
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+index cfa1934e..acc53045 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+@@ -21,7 +21,10 @@ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -43,6 +46,7 @@ fun MainTopBar(
+     onMenuClick: () -> Unit,
+     onAction: (MainAction) -> Unit
+ ) {
++    var showManualProfileTypes by remember { mutableStateOf(false) }
+     val importMenuScrollState = rememberScrollState()
+     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+     val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+@@ -101,10 +105,20 @@ fun MainTopBar(
+                         onAction = { action ->
+                             onImportMenuChange(false)
+                             onAction(action)
+-                        }
++                        },
++                        onManualInput = {
++                            onImportMenuChange(false)
++                            showManualProfileTypes = true
++                        },
+                     )
+                 }
+             }
+         }
+     )
++    if (showManualProfileTypes) {
++        ManualProfileTypeDialog(
++            onDismiss = { showManualProfileTypes = false },
++            onAction = onAction,
++        )
++    }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 985c3559..5211b83f 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -1,6 +1,7 @@
+ package com.v2ray.ang.ui.main
+ 
+ import android.app.Application
++import android.os.SystemClock
+ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.ViewModelProvider
+ import androidx.lifecycle.viewModelScope
+@@ -8,6 +9,7 @@ import com.v2ray.ang.AngApplication
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.BuildConfig
+ import com.v2ray.ang.R
++import com.v2ray.ang.core.isUnencryptedVlessError
+ import com.v2ray.ang.dto.ConnectionTestResult
+ import com.v2ray.ang.dto.GroupMapItem
+ import com.v2ray.ang.dto.LocateTarget
+@@ -124,6 +126,8 @@ class MainViewModel(
+     private val testRequests = MainTestRequests()
+     private var bulkTestJob: Job? = null
+     private var autoPingJob: Job? = null
++    private var pingNetworkVersion = 0L
++    private var lastCompletedPing: AutoPingPolicy.Completed? = null
+ 
+     // ---------- Live speed ----------
+     private var trafficStatsJob: Job? = null
+@@ -215,10 +219,14 @@ class MainViewModel(
+             is MainServiceEvent.StateStartFailure -> {
+                 autoPingJob?.cancel()
+                 autoPingJob = null
+-                if (!event.message.isNullOrBlank()) {
+-                    toastError(event.message)
+-                } else {
+-                    toastError(R.string.toast_services_failure)
++                val busyPort = findBusyTcpPort(event.message)
++                when {
++                    busyPort != null -> toastError(
++                        getApplication<Application>().getString(R.string.toast_local_proxy_port_busy, busyPort)
++                    )
++                    isUnencryptedVlessError(event.message) -> toastError(R.string.toast_vless_encryption_required)
++                    !event.message.isNullOrBlank() -> toastError(event.message)
++                    else -> toastError(R.string.toast_services_failure)
+                 }
+                 updateRunningState(false)
+             }
+@@ -229,7 +237,11 @@ class MainViewModel(
+                 updateRunningState(false)
+             }
+ 
+-            MainServiceEvent.NetworkChanged -> scheduleAutoPing()
++            MainServiceEvent.NetworkChanged -> {
++                pingNetworkVersion++
++                lastCompletedPing = null
++                scheduleAutoPing()
++            }
+             is MainServiceEvent.TrafficStats -> {
+                 if (!uiState.value.isRunning) return
+                 val now = System.currentTimeMillis()
+@@ -647,6 +659,10 @@ class MainViewModel(
+                     val imported = dataSource.importBatchConfig(
+                         configText, selectedGroupId, true
+                     )
++                    if (imported.unsupportedAmnezia) {
++                        toastError(R.string.import_amnezia_unsupported)
++                        return@withContext
++                    }
+                     var addedProfileGuid: String? = null
+                     val existing = if (imported.subscriptionUpdate == null && imported.profileCount == 0) {
+                         SubscriptionAddPolicy.findExisting(configText, dataSource.getSubscriptions())
+@@ -1019,12 +1035,24 @@ class MainViewModel(
+     // ---------- Testing ----------
+     private fun scheduleAutoPing(delayMillis: Long = AUTO_PING_DELAY_MS) {
+         autoPingJob?.cancel()
+-        if (!AutoPingPolicy.shouldPing(uiState.value.isRunning, currentServers().size)) return
+         autoPingJob = viewModelScope.launch {
+             kotlinx.coroutines.delay(delayMillis)
+-            if (!uiState.value.isRunning || currentServers().isEmpty()) return@launch
+             autoPingJob = null
+-            testAllRealPing()
++            val scope = AutoPingPolicy.Scope(
++                uiState.value.selectedGroupId,
++                currentServers().map { it.guid }.toSet(),
++                pingNetworkVersion,
++            )
++            if (AutoPingPolicy.shouldPing(
++                    uiState.value.isRunning,
++                    scope,
++                    testRequests.bulk?.pingScope,
++                    lastCompletedPing,
++                    SystemClock.elapsedRealtime(),
++                )
++            ) {
++                testAllRealPing()
++            }
+         }
+     }
+ 
+@@ -1074,7 +1102,9 @@ class MainViewModel(
+                 }
+             )
+         }
+-        val request = testRequests.beginBulk(groupId)
++        val pingScope = AutoPingPolicy.Scope(groupId, serverGuids.toSet(), pingNetworkVersion)
++        val request = testRequests.beginBulk(groupId, pingScope)
++        lastCompletedPing = null
+         val message = TestServiceMessage(
+             key = AppConfig.MSG_MEASURE_CONFIG_START,
+             subscriptionId = groupId,
+@@ -1118,7 +1148,10 @@ class MainViewModel(
+     }
+ 
+     private fun onTestsFinished(requestId: String) {
+-        if (testRequests.completeBulk(requestId) == null) return
++        val request = testRequests.completeBulk(requestId) ?: return
++        request.pingScope?.takeIf { it.networkVersion == pingNetworkVersion }?.let {
++            lastCompletedPing = AutoPingPolicy.Completed(it, SystemClock.elapsedRealtime())
++        }
+         resetTestStatus()
+         viewModelScope.launch(ioDispatcher) {
+             cacheMutex.withLock { groupDataCache.clear() }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt
+new file mode 100644
+index 00000000..7bc58387
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt
+@@ -0,0 +1,11 @@
++package com.v2ray.ang.ui.main
++
++private val busyTcpListener = Regex(
++    """\bfailed to listen tcp on ([0-9]{1,5})\b[^\r\n]*\bbind: address already in use\b""",
++    RegexOption.IGNORE_CASE,
++)
++
++internal fun findBusyTcpPort(message: String?): Int? {
++    val port = message?.let(busyTcpListener::find)?.groupValues?.get(1)?.toIntOrNull()
++    return port?.takeIf { it in 1..65535 }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 5ff61cb1..eee62782 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+@@ -45,6 +47,7 @@ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.MmkvManager.rememberMmkvBool
+ import com.v2ray.ang.handler.MmkvManager.rememberMmkvString
+ import com.v2ray.ang.handler.SettingsChangeManager
++import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.root.RootManager
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+@@ -227,7 +230,7 @@ fun SettingsScreen(
+     var dnsCustomSelected by rememberSaveable {
+         mutableStateOf(DnsPreset.keyFor(remoteDns) == DnsPreset.CUSTOM)
+     }
+-    var domesticDns by rememberMmkvString(AppConfig.PREF_DOMESTIC_DNS, "")
++    var routingDirectDns by rememberMmkvString(AppConfig.PREF_ROUTING_DIRECT_DNS, "")
+     var dnsHosts by rememberMmkvString(AppConfig.PREF_DNS_HOSTS, "")
+     var coreLogLevel by rememberMmkvString(AppConfig.PREF_LOGLEVEL, "warning")
+     var outboundResolveMethod by rememberMmkvString(AppConfig.PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD, AppConfig.DEFAULT_OUTBOUND_DOMAIN_RESOLVE_METHOD)
+@@ -431,6 +434,27 @@ fun SettingsScreen(
+                     value = vpnMtu,
+                     onValueChanged = { vpnMtu = it }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_dynamic_socks_port),
++                    summary = stringResource(R.string.summary_pref_dynamic_socks_port),
++                    checked = dynamicSocksPort,
++                    onCheckedChange = { dynamicSocksPort = it }
++                )
++                val httpPortOffset = if (Utils.isXray()) 0 else 1
++                val localProxyPort = (socksPort.toIntOrNull() ?: AppConfig.PORT_SOCKS.toInt()) + httpPortOffset
++                SettingsEditItem(
++                    title = "${stringResource(R.string.title_pref_socks_port)} (HTTP)",
++                    value = localProxyPort.toString(),
++                    enabled = !dynamicSocksPort,
++                    onValueChanged = { input ->
++                        val port = input.trim().toIntOrNull()
++                        if (port != null && port in (1024 + httpPortOffset)..65535) {
++                            socksPort = (port - httpPortOffset).toString()
++                        } else {
++                            viewModel.toastError(R.string.toast_failure)
++                        }
++                    }
++                )
+                 SettingsListItem(
+                     title = stringResource(R.string.title_pref_dns_preset),
+                     entries = dnsPresetEntries,
+@@ -457,6 +481,27 @@ fun SettingsScreen(
+                         onValueChanged = { remoteDns = it }
+                     )
+                 }
++                SettingsEditItem(
++                    title = stringResource(R.string.title_pref_domestic_dns),
++                    value = routingDirectDns,
++                    dialogTitle = stringResource(R.string.dialog_title_direct_dns),
++                    fieldLabel = stringResource(R.string.field_label_dns_server_address),
++                    onValueChanged = { input ->
++                        val addresses = SettingsManager.parseDirectDnsServers(input)
++                        if (addresses == null) {
++                            viewModel.toastError(R.string.toast_failure)
++                        } else {
++                            routingDirectDns = addresses.joinToString(",")
++                            if (addresses.isNotEmpty()) localDns = true
++                        }
++                    },
++                )
++                Text(
++                    text = stringResource(R.string.summary_pref_dns_json_profile),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
++                )
+             }
+ 
+             SettingsMenuItem(
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 987a8f86..6b1f76b8 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">إيقاف الخدمات</string>
+     <string name="toast_services_success">نجاح بدء الخدمات</string>
+     <string name="toast_services_failure">فشل بدء الخدمات</string>
++    <string name="toast_local_proxy_port_busy">المنفذ %1$d قيد الاستخدام. اختر منفذًا آخر للوكيل المحلي في إعدادات VPN ثم أعد الاتصال.</string>
++    <string name="toast_vless_encryption_required">رفض Xray ملف VLESS لعدم وجود تشفير. اطلب ملفًا آمنًا من المزوّد.</string>
++    <string name="toast_proxy_chain_incomplete">سلسلة الوكلاء غير مكتملة. تحقّق من جميع ملفاتها.</string>
++    <string name="import_amnezia_unsupported">إعدادات AmneziaWG غير مدعومة.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">ملف التكوين</string>
+@@ -253,7 +257,8 @@
+     <string name="summary_pref_prefer_ipv6">تفضيل عناوين IPv6 عند حل أسماء النطاقات</string>
+ 
+     <string name="title_pref_remote_dns">DNS البعيد (UDP/TCP/HTTPS/QUIC، اختياري)</string>
+-    <string name="title_pref_dns_preset">DNS للمواقع الأجنبية</string>
++    <string name="title_pref_dns_preset">DNS الأساسي في Xray</string>
++    <string name="summary_pref_dns_json_profile">تستخدم ملفات تعريف JSON الكاملة إعدادات DNS الخاصة بها.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +275,8 @@
+     <string name="title_pref_vpn_mtu">قيمة MTU لشبكة VPN (الافتراضي 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS المباشر (اختياري)</string>
++    <string name="dialog_title_direct_dns">DNS مباشر</string>
++    <string name="field_label_dns_server_address">عنوان خادم DNS</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">تعيينات مضيفي DNS (التنسيق: domain:address,…)</string>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 1138e48e..b60a1ee3 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">Xidmət dayandırılır</string>
+     <string name="toast_services_success">Xidmət uğurla başladıldı</string>
+     <string name="toast_services_failure">Xidməti başlatmaq olmadı</string>
++    <string name="toast_local_proxy_port_busy">%1$d portu istifadədədir. VPN ayarlarında yerli proksi üçün başqa port seçib yenidən qoşulun.</string>
++    <string name="toast_vless_encryption_required">Xray şifrələnməyən VLESS profilini rədd etdi. Təchizatçıdan təhlükəsiz profil istəyin.</string>
++    <string name="toast_proxy_chain_incomplete">Proksi zənciri natamamdır. Bütün profilləri yoxlayın.</string>
++    <string name="import_amnezia_unsupported">AmneziaWG konfiqurasiyaları dəstəklənmir.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Konfiqurasiya</string>
+@@ -253,7 +257,8 @@
+     <string name="summary_pref_prefer_ipv6">Domen adlarını həll edərkən IPv6 ünvanlarına üstünlük verin</string>
+ 
+     <string name="title_pref_remote_dns">Uzaq DNS (UDP/TCP/HTTPS/QUIC, istəyə bağlı)</string>
+-    <string name="title_pref_dns_preset">Xarici saytlar üçün DNS</string>
++    <string name="title_pref_dns_preset">Əsas Xray DNS</string>
++    <string name="summary_pref_dns_json_profile">Tam JSON profilləri öz DNS ayarlarından istifadə edir.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +275,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (standart 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">Birbaşa DNS (istəyə bağlı)</string>
++    <string name="dialog_title_direct_dns">Birbaşa DNS</string>
++    <string name="field_label_dns_server_address">DNS serverinin ünvanı</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS host mənsubiyyətləri (format: domen:ünvan,…)</string>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 52d89ed4..28f8f0de 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">সার্ভিস বন্ধ করুন</string>
+     <string name="toast_services_success">সার্ভিস সফলভাবে শুরু হয়েছে</string>
+     <string name="toast_services_failure">সার্ভিস শুরু হতে ব্যর্থ হয়েছে</string>
++    <string name="toast_local_proxy_port_busy">%1$d পোর্টটি ব্যবহৃত হচ্ছে। VPN সেটিংসে অন্য একটি লোকাল প্রক্সি পোর্ট বেছে নিয়ে আবার সংযোগ করুন।</string>
++    <string name="toast_vless_encryption_required">এনক্রিপশন না থাকায় Xray এই VLESS প্রোফাইল প্রত্যাখ্যান করেছে। প্রদানকারীর কাছে নিরাপদ প্রোফাইল চান।</string>
++    <string name="toast_proxy_chain_incomplete">প্রক্সি চেইন অসম্পূর্ণ। এর সব প্রোফাইল পরীক্ষা করুন।</string>
++    <string name="import_amnezia_unsupported">AmneziaWG কনফিগারেশন সমর্থিত নয়।</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">কনফিগারেশন ফাইল</string>
+@@ -253,7 +257,8 @@
+     <string name="summary_pref_prefer_ipv6">ডোমেইন নাম রেজোলিউশনে IPv6 ঠিকানাকে অগ্রাধিকার দিন</string>
+ 
+     <string name="title_pref_remote_dns">রিমোট DNS (UDP/TCP/HTTPS/QUIC, ঐচ্ছিক)</string>
+-    <string name="title_pref_dns_preset">বিদেশি সাইটের জন্য DNS</string>
++    <string name="title_pref_dns_preset">Xray-এর প্রধান DNS</string>
++    <string name="summary_pref_dns_json_profile">সম্পূর্ণ JSON প্রোফাইল নিজস্ব DNS সেটিংস ব্যবহার করে।</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +275,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (ডিফল্ট 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">সরাসরি DNS (ঐচ্ছিক)</string>
++    <string name="dialog_title_direct_dns">সরাসরি DNS</string>
++    <string name="field_label_dns_server_address">DNS সার্ভারের ঠিকানা</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS হোস্ট ম্যাপিং (বিন্যাস: domain:address,…)</string>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 7eb439d1..de2401b1 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">واڌاشتن سرویس</string>
+     <string name="toast_services_success">ره وستن سرویس وا مووفقیت ٱنجوم وابی</string>
+     <string name="toast_services_failure">ره وستن سرویس وا مووفقیت ٱنجوم نوابی</string>
++    <string name="toast_local_proxy_port_busy">درگاه %1$d اشغاله. تو تنظیمات VPN یه درگاه دیگه سی پراکسی محلی انتخاب کنین و دوباره وصل بوین.</string>
++    <string name="toast_vless_encryption_required">Xray پروفایل VLESS بی رمزنگاری ره رد کرد. ز ارائه‌دهنده پروفایل امن بگیرین.</string>
++    <string name="toast_proxy_chain_incomplete">زنجیره پراکسی کامل نی. همه پروفایل‌هاسه بررسی کنین.</string>
++    <string name="import_amnezia_unsupported">پیکربندی AmneziaWG پشتیبانی نیبو.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">فایل کانفیگ</string>
+@@ -253,7 +257,8 @@
+     <string name="summary_pref_prefer_ipv6">مجال هل وو فسل نوم دامنه، نشۊویا IPv6 ن ترجی بڌین</string>
+ 
+     <string name="title_pref_remote_dns">DNS ز ره دیر (UDP/TCP/HTTPS/QUIC، اختیاری)</string>
+-    <string name="title_pref_dns_preset">DNS سی سایت‌های خارجی</string>
++    <string name="title_pref_dns_preset">DNS اصلی Xray</string>
++    <string name="summary_pref_dns_json_profile">پروفایل‌های کامل JSON ز تنظیمات DNS خودشون استفاده کنن.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +275,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (پؽش فرز 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS موستقیم (اختیاری)</string>
++    <string name="dialog_title_direct_dns">DNS مستقیم</string>
++    <string name="field_label_dns_server_address">آدرس سرور DNS</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">هاستا DNS (قالوو: domain:address,…)</string>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 3ba973bd..63a946d4 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">توقف سرویس</string>
+     <string name="toast_services_success">سرویس با موفقیت شروع شد</string>
+     <string name="toast_services_failure">شروع سرویس با شکست مواجه شد</string>
++    <string name="toast_local_proxy_port_busy">درگاه %1$d در حال استفاده است. در تنظیمات VPN درگاه دیگری برای پراکسی محلی انتخاب کنید و دوباره وصل شوید.</string>
++    <string name="toast_vless_encryption_required">Xray نمایه VLESS بدون رمزنگاری را رد کرد. از ارائه‌دهنده نمایهٔ امن بگیرید.</string>
++    <string name="toast_proxy_chain_incomplete">زنجیرهٔ پراکسی ناقص است. همهٔ نمایه‌های آن را بررسی کنید.</string>
++    <string name="import_amnezia_unsupported">از پیکربندی‌های AmneziaWG پشتیبانی نمی‌شود.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">فایل کانفیگ</string>
+@@ -253,7 +257,8 @@
+     <string name="summary_pref_prefer_ipv6">هنگام بازیابی نام دامنه، آدرس‌های IPv6 را ترجیح دهید</string>
+ 
+     <string name="title_pref_remote_dns">DNS راه دور (UDP/TCP/HTTPS/QUIC، اختیاری)</string>
+-    <string name="title_pref_dns_preset">DNS برای سایت‌های خارجی</string>
++    <string name="title_pref_dns_preset">DNS اصلی Xray</string>
++    <string name="summary_pref_dns_json_profile">نمایه‌های کامل JSON از تنظیمات DNS خود استفاده می‌کنند.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +275,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (پیش‌فرض 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS مستقیم (اختیاری)</string>
++    <string name="dialog_title_direct_dns">DNS مستقیم</string>
++    <string name="field_label_dns_server_address">نشانی سرور DNS</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">نگاشت‌های میزبان DNS (قالب: domain:address,…)</string>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 699e4e21..0319b800 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">Остановка служб</string>
+     <string name="toast_services_success">Службы успешно запущены</string>
+     <string name="toast_services_failure">Сбой при запуске служб</string>
++    <string name="toast_local_proxy_port_busy">Порт %1$d занят. Выберите другой порт локального прокси в настройках VPN и подключитесь снова.</string>
++    <string name="toast_vless_encryption_required">Xray отклонил VLESS-профиль без шифрования. Запросите защищённый профиль у поставщика.</string>
++    <string name="toast_proxy_chain_incomplete">Цепочка прокси неполная. Проверьте все её профили.</string>
++    <string name="import_amnezia_unsupported">Конфигурации AmneziaWG не поддерживаются.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Профиль</string>
+@@ -254,7 +258,8 @@
+     <string name="summary_pref_prefer_ipv6">Предпочитать IPv6-адреса при определении доменных имён</string>
+ 
+     <string name="title_pref_remote_dns">Удалённый сервер DNS (UDP/TCP/HTTPS/QUIC) (необязательно)</string>
+-    <string name="title_pref_dns_preset">DNS для иностранных сайтов</string>
++    <string name="title_pref_dns_preset">Основной DNS Xray</string>
++    <string name="summary_pref_dns_json_profile">Полные JSON-профили используют свои настройки DNS.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -271,6 +276,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (по умолчанию 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS для прямых подключений (необязательно)</string>
++    <string name="dialog_title_direct_dns">Прямой DNS</string>
++    <string name="field_label_dns_server_address">Адрес DNS-сервера</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">Сопоставления DNS (формат: domain:address,…)</string>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 39b1eb71..09240b9e 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">Đã dừng UralVPN!</string>
+     <string name="toast_services_success">Đã khởi động UralVPN!</string>
+     <string name="toast_services_failure">Không thể khởi động UralVPN, kiểm tra lại cấu hình!</string>
++    <string name="toast_local_proxy_port_busy">Cổng %1$d đang được sử dụng. Hãy chọn cổng proxy cục bộ khác trong cài đặt VPN rồi kết nối lại.</string>
++    <string name="toast_vless_encryption_required">Xray đã từ chối hồ sơ VLESS vì thiếu mã hóa. Hãy yêu cầu nhà cung cấp cấp hồ sơ bảo mật.</string>
++    <string name="toast_proxy_chain_incomplete">Chuỗi proxy chưa hoàn chỉnh. Hãy kiểm tra tất cả hồ sơ trong chuỗi.</string>
++    <string name="import_amnezia_unsupported">Không hỗ trợ cấu hình AmneziaWG.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">UralVPN</string>
+@@ -253,7 +257,8 @@
+     <string name="summary_pref_prefer_ipv6">Ưu tiên địa chỉ IPv6 khi phân giải tên miền</string>
+ 
+     <string name="title_pref_remote_dns">DNS từ xa (UDP/TCP/HTTPS/QUIC) (không bắt buộc)</string>
+-    <string name="title_pref_dns_preset">DNS cho trang nước ngoài</string>
++    <string name="title_pref_dns_preset">DNS chính của Xray</string>
++    <string name="summary_pref_dns_json_profile">Hồ sơ JSON đầy đủ sử dụng cài đặt DNS riêng.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +275,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (mặc định 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS cho kết nối trực tiếp (không bắt buộc)</string>
++    <string name="dialog_title_direct_dns">DNS trực tiếp</string>
++    <string name="field_label_dns_server_address">Địa chỉ máy chủ DNS</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">Ánh xạ máy chủ DNS (định dạng: domain:address,…)</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 65f72e66..8927faa8 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">关闭服务</string>
+     <string name="toast_services_success">启动服务成功</string>
+     <string name="toast_services_failure">启动服务失败</string>
++    <string name="toast_local_proxy_port_busy">端口 %1$d 已被占用。请在 VPN 设置中更换本地代理端口后重新连接。</string>
++    <string name="toast_vless_encryption_required">Xray 拒绝了未加密的 VLESS 配置。请向提供商索取安全配置。</string>
++    <string name="toast_proxy_chain_incomplete">代理链不完整。请检查链中的所有配置。</string>
++    <string name="import_amnezia_unsupported">不支持 AmneziaWG 配置。</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">配置项</string>
+@@ -253,7 +257,8 @@
+     <string name="summary_pref_prefer_ipv6">解析域名时优先使用 IPv6 地址</string>
+ 
+     <string name="title_pref_remote_dns">远程 DNS（UDP/TCP/HTTPS/QUIC，可选）</string>
+-    <string name="title_pref_dns_preset">国外网站 DNS</string>
++    <string name="title_pref_dns_preset">Xray 主 DNS</string>
++    <string name="summary_pref_dns_json_profile">完整的 JSON 配置使用自身的 DNS 设置。</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +275,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (默认 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">直连 DNS（可选）</string>
++    <string name="dialog_title_direct_dns">直连 DNS</string>
++    <string name="field_label_dns_server_address">DNS 服务器地址</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS 主机映射（格式：domain:address,…）</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index fe383646..77c98d4e 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">停止服務</string>
+     <string name="toast_services_success">啟動服務成功</string>
+     <string name="toast_services_failure">啟動服務失敗</string>
++    <string name="toast_local_proxy_port_busy">連接埠 %1$d 已被佔用。請在 VPN 設定中更換本機代理連接埠後重新連線。</string>
++    <string name="toast_vless_encryption_required">Xray 拒絕了未加密的 VLESS 設定。請向供應商索取安全設定。</string>
++    <string name="toast_proxy_chain_incomplete">代理鏈不完整。請檢查鏈中的所有設定檔。</string>
++    <string name="import_amnezia_unsupported">不支援 AmneziaWG 設定。</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">設定檔</string>
+@@ -253,7 +257,8 @@
+     <string name="summary_pref_prefer_ipv6">解析網域名稱時優先使用 IPv6 位址</string>
+ 
+     <string name="title_pref_remote_dns">遠端 DNS（UDP/TCP/HTTPS/QUIC，可選）</string>
+-    <string name="title_pref_dns_preset">國外網站 DNS</string>
++    <string name="title_pref_dns_preset">Xray 主要 DNS</string>
++    <string name="summary_pref_dns_json_profile">完整的 JSON 設定檔使用自身的 DNS 設定。</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +275,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (預設 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">直接連線 DNS（可選）</string>
++    <string name="dialog_title_direct_dns">直連 DNS</string>
++    <string name="field_label_dns_server_address">DNS 伺服器位址</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS 主機對應（格式：domain:address,…）</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 597267a7..4be7ce3c 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -25,6 +25,10 @@
+     <string name="toast_services_stop">Stopping service</string>
+     <string name="toast_services_success">Service started successfully</string>
+     <string name="toast_services_failure">Failed to start service</string>
++    <string name="toast_local_proxy_port_busy">Port %1$d is in use. Choose another local proxy port in VPN settings and reconnect.</string>
++    <string name="toast_vless_encryption_required">Xray rejected this VLESS profile because it lacks encryption. Ask the provider for a secure profile.</string>
++    <string name="toast_proxy_chain_incomplete">The proxy chain is incomplete. Check all of its profiles.</string>
++    <string name="import_amnezia_unsupported">AmneziaWG configurations are not supported.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Config</string>
+@@ -254,7 +258,8 @@
+     <string name="summary_pref_prefer_ipv6">Prefer IPv6 addresses when resolving domain names</string>
+ 
+     <string name="title_pref_remote_dns">Remote DNS (UDP/TCP/HTTPS/QUIC, optional)</string>
+-    <string name="title_pref_dns_preset">DNS for foreign sites</string>
++    <string name="title_pref_dns_preset">Primary Xray DNS</string>
++    <string name="summary_pref_dns_json_profile">Full JSON profiles use their own DNS settings.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+     <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -271,6 +276,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (default 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">Direct DNS (optional)</string>
++    <string name="dialog_title_direct_dns">Direct DNS</string>
++    <string name="field_label_dns_server_address">DNS server address</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS host mappings (format: domain:address,…)</string>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/CompleteProxyChainTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/CompleteProxyChainTest.kt
+new file mode 100644
+index 00000000..61048075
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/CompleteProxyChainTest.kt
+@@ -0,0 +1,28 @@
++package com.v2ray.ang.core
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertThrows
++import org.junit.jupiter.api.Test
++
++class CompleteProxyChainTest {
++    @Test
++    fun keepsAllResolvedMembersInOrder() {
++        val profiles = mapOf("entry" to 10, "exit" to 20)
++        assertEquals(listOf(10, 20), requireCompleteProxyChain(listOf("entry", "exit"), profiles::get))
++    }
++
++    @Test
++    fun rejectsChainsWithFewerThanTwoMembers() {
++        assertThrows(IncompleteProxyChainException::class.java) {
++            requireCompleteProxyChain(listOf("entry")) { it }
++        }
++    }
++
++    @Test
++    fun rejectsMissingMembersEvenWhenTwoOtherMembersRemain() {
++        val profiles = mapOf("entry" to 10, "exit" to 20)
++        assertThrows(IncompleteProxyChainException::class.java) {
++            requireCompleteProxyChain(listOf("entry", "missing", "exit"), profiles::get)
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt
+new file mode 100644
+index 00000000..493b03f9
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt
+@@ -0,0 +1,23 @@
++package com.v2ray.ang.core
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class HttpInboundTest {
++    @Test
++    fun omitsHttpProxyForGeneratedXrayTunConfig() {
++        assertFalse(shouldAddHttpInbound(false, true, false))
++    }
++
++    @Test
++    fun preservesHttpProxyWhenRequestedOrOutsideXrayTun() {
++        assertTrue(shouldAddHttpInbound(false, true, true))
++        assertTrue(shouldAddHttpInbound(false, false, false))
++    }
++
++    @Test
++    fun doesNotAddHttpProxyForUpstreamPackage() {
++        assertFalse(shouldAddHttpInbound(true, false, true))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt
+new file mode 100644
+index 00000000..56510491
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt
+@@ -0,0 +1,26 @@
++package com.v2ray.ang.core
++
++import com.v2ray.ang.R
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class ProfileValidationResultTest {
++    @Test
++    fun recognizesVlessTransportSecurityError() {
++        assertTrue(isUnencryptedVlessError("config error: vless without TLS or other encryption is prohibited"))
++        assertFalse(isUnencryptedVlessError("failed to listen tcp on 10809"))
++        assertFalse(isUnencryptedVlessError(null))
++    }
++
++    @Test
++    fun onlyAValidatedProfileOrAnAbsentDaemonAllowsSelection() {
++        assertNull(profileValidationMessage("valid"))
++        assertNull(profileValidationMessage(null))
++        assertEquals(R.string.toast_vless_encryption_required, profileValidationMessage("vless"))
++        assertEquals(R.string.toast_config_file_invalid, profileValidationMessage("invalid"))
++        assertEquals(R.string.toast_proxy_chain_incomplete, profileValidationMessage("incomplete_chain"))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/UserDnsRoutingRulesTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/UserDnsRoutingRulesTest.kt
+new file mode 100644
+index 00000000..0ab60eba
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/UserDnsRoutingRulesTest.kt
+@@ -0,0 +1,24 @@
++package com.v2ray.ang.core
++
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.dto.CoreConfigContext
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class UserDnsRoutingRulesTest {
++    @Test
++    fun ordersProxyBeforeDirectAndNormalizesDomains() {
++        assertEquals(
++            listOf(
++                CoreConfigContext.RoutingDomainRule(listOf("domain:example.org"), AppConfig.TAG_PROXY),
++                CoreConfigContext.RoutingDomainRule(listOf("domain:example.org", "domain:example.net"), AppConfig.TAG_DIRECT),
++            ),
++            userDnsRoutingRules("example.org\nexample.net", "example.org"),
++        )
++    }
++
++    @Test
++    fun omitsEmptyLists() {
++        assertEquals(emptyList<CoreConfigContext.RoutingDomainRule>(), userDnsRoutingRules("", " "))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/fmt/WireguardConfTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/fmt/WireguardConfTest.kt
+new file mode 100644
+index 00000000..585f4d0f
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/fmt/WireguardConfTest.kt
+@@ -0,0 +1,23 @@
++package com.v2ray.ang.fmt
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertThrows
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class WireguardConfTest {
++    @Test
++    fun rejectsAmneziaFieldsBeforeParsingTheProfile() {
++        val awg = "\uFEFF[interface]\n jMiN = 50\n[Peer]\nEndpoint = example.invalid:51820"
++        assertTrue(WireguardFmt.isAmneziaConf(awg))
++        assertThrows(IllegalArgumentException::class.java) {
++            WireguardFmt.parseWireguardConfFile(awg)
++        }
++    }
++
++    @Test
++    fun leavesPlainWireGuardAndUnrelatedTextAlone() {
++        assertFalse(WireguardFmt.isAmneziaConf("[Interface]\n# Jc = 5\n[Peer]\nEndpoint = example.invalid:51820"))
++        assertFalse(WireguardFmt.isAmneziaConf("Jc = 5\n[Other]\nH1 = 123"))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
+index b792a44b..55117559 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
+@@ -5,18 +5,31 @@ import org.junit.jupiter.api.Assertions.assertTrue
+ import org.junit.jupiter.api.Test
+ 
+ class AutoPingPolicyTest {
++    private val scope = AutoPingPolicy.Scope("group", setOf("first", "second"), 1)
++    private val completed = AutoPingPolicy.Completed(scope, 1000)
++
+     @Test
+-    fun pingsOnlyWhenRunningWithServers() {
+-        assertTrue(AutoPingPolicy.shouldPing(isRunning = true, serverCount = 3))
++    fun requiresAnActiveVpnAndAtLeastOneProfile() {
++        assertTrue(AutoPingPolicy.shouldPing(true, scope, null, null, 2000))
++        assertFalse(AutoPingPolicy.shouldPing(false, scope, null, null, 2000))
++        assertFalse(AutoPingPolicy.shouldPing(true, scope.copy(serverGuids = emptySet()), null, null, 2000))
+     }
+ 
+     @Test
+-    fun doesNotPingWhenStopped() {
+-        assertFalse(AutoPingPolicy.shouldPing(isRunning = false, serverCount = 3))
++    fun skipsPendingAndFreshTestsForTheSameScope() {
++        assertFalse(AutoPingPolicy.shouldPing(true, scope, scope, null, 2000))
++        assertFalse(AutoPingPolicy.shouldPing(true, scope, null, completed, 60_999))
++        assertTrue(AutoPingPolicy.shouldPing(true, scope, null, completed, 61_000))
+     }
+ 
+     @Test
+-    fun doesNotPingWithoutServers() {
+-        assertFalse(AutoPingPolicy.shouldPing(isRunning = true, serverCount = 0))
++    fun testsAgainAfterGroupProfilesOrNetworkChange() {
++        for (changed in listOf(
++            scope.copy(groupId = "other"),
++            scope.copy(serverGuids = setOf("second", "third")),
++            scope.copy(networkVersion = 2),
++        )) {
++            assertTrue(AutoPingPolicy.shouldPing(true, changed, scope, completed, 2000))
++        }
+     }
+ }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
+new file mode 100644
+index 00000000..0e9f718d
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
+@@ -0,0 +1,24 @@
++package com.v2ray.ang.ui.main
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++
++class StartFailureMessageTest {
++    @Test
++    fun extractsPortFromXrayBindConflict() {
++        assertEquals(
++            10809,
++            findBusyTcpPort("app/proxyman/inbound: failed to listen TCP on 10809 > listen tcp 127.0.0.1:10809: bind: address already in use"),
++        )
++    }
++
++    @Test
++    fun preservesOtherFailures() {
++        assertNull(findBusyTcpPort(null))
++        assertNull(findBusyTcpPort(""))
++        assertNull(findBusyTcpPort("failed to listen tcp on 10809"))
++        assertNull(findBusyTcpPort("failed to listen tcp on 10809 > bind: permission denied"))
++        assertNull(findBusyTcpPort("failed to listen tcp on 65536 > bind: address already in use"))
++    }
++}
