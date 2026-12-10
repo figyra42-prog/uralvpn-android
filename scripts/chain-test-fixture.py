@@ -70,6 +70,11 @@ class SocksServer(socketserver.ThreadingTCPServer):
 
 class TestPage(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/uralvpn-health":
+            print("page received /uralvpn-health", flush=True)
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path != "/uralvpn-e2e":
             self.send_error(404)
             return

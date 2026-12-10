@@ -3,7 +3,7 @@ set -euo pipefail
 log="$RUNNER_TEMP/chain-fixtures.log"
 python "$GITHUB_WORKSPACE/build/scripts/chain-test-fixture.py" > "$log" 2>&1 &
 fixture_pid=$!
-trap 'kill "$fixture_pid" 2>/dev/null || true; cat "$log"; timeout 15 adb shell dumpsys connectivity | grep -i VPN || true; timeout 15 adb logcat -d -t 450 -s AndroidRuntime GoLog V2rayNG || true' EXIT
+trap 'kill "$fixture_pid" 2>/dev/null || true; cat "$log"; timeout 15 adb shell dumpsys connectivity | grep -F "Transports: VPN" || true; timeout 15 adb logcat -d -t 450 -s AndroidRuntime GoLog V2rayNG ChainProbe || true' EXIT
 for _ in {1..30}; do
     if grep -q 'fixtures ready' "$log"; then break; fi
     kill -0 "$fixture_pid"
