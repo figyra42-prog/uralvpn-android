@@ -197,6 +197,23 @@ index 985c3559..e611ffd2 100644
                  }
                  updateRunningState(false)
              }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt
+new file mode 100644
+index 00000000..7bc58387
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt
+@@ -0,0 +1,11 @@
++package com.v2ray.ang.ui.main
++
++private val busyTcpListener = Regex(
++    """\bfailed to listen tcp on ([0-9]{1,5})\b[^\r\n]*\bbind: address already in use\b""",
++    RegexOption.IGNORE_CASE,
++)
++
++internal fun findBusyTcpPort(message: String?): Int? {
++    val port = message?.let(busyTcpListener::find)?.groupValues?.get(1)?.toIntOrNull()
++    return port?.takeIf { it in 1..65535 }
++}
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
 index 5ff61cb1..c484bfe0 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
@@ -388,5 +405,35 @@ index 00000000..a9294723
 +        assertNull(profileValidationMessage(null))
 +        assertEquals(R.string.toast_vless_encryption_required, profileValidationMessage("vless"))
 +        assertEquals(R.string.toast_config_file_invalid, profileValidationMessage("invalid"))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
+new file mode 100644
+index 00000000..0e9f718d
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
+@@ -0,0 +1,24 @@
++package com.v2ray.ang.ui.main
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++
++class StartFailureMessageTest {
++    @Test
++    fun extractsPortFromXrayBindConflict() {
++        assertEquals(
++            10809,
++            findBusyTcpPort("app/proxyman/inbound: failed to listen TCP on 10809 > listen tcp 127.0.0.1:10809: bind: address already in use"),
++        )
++    }
++
++    @Test
++    fun preservesOtherFailures() {
++        assertNull(findBusyTcpPort(null))
++        assertNull(findBusyTcpPort(""))
++        assertNull(findBusyTcpPort("failed to listen tcp on 10809"))
++        assertNull(findBusyTcpPort("failed to listen tcp on 10809 > bind: permission denied"))
++        assertNull(findBusyTcpPort("failed to listen tcp on 65536 > bind: address already in use"))
 +    }
 +}
