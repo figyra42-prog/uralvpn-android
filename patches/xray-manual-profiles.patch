@@ -1,0 +1,106 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+index e6fee84d..2e8425bf 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+@@ -10,11 +10,22 @@ import com.v2ray.ang.extension.isComplexType
+ import com.v2ray.ang.ui.compose.AppDropdownMenuItems
+ import com.v2ray.ang.ui.compose.SelectListDialog
+ 
+-private enum class ImportMenuAction(@StringRes val labelRes: Int, val action: MainAction) {
++private enum class ImportMenuAction(@StringRes val labelRes: Int, val action: MainAction? = null) {
+     QRCode(R.string.menu_item_import_config_qrcode, MainAction.ImportQRcode),
+     Clipboard(R.string.menu_item_import_config_clipboard, MainAction.ImportClipboard),
+     LocalFile(R.string.menu_item_import_config_local, MainAction.ImportConfigLocal),
+-    Manual(R.string.menu_item_import_config_manual, MainAction.ImportManually(EConfigType.VLESS.value)),
++    Manual(R.string.menu_item_import_config_manual),
++}
++
++private enum class ManualProfileType(@StringRes val labelRes: Int, val type: EConfigType) {
++    Vless(R.string.menu_item_import_config_manually_vless, EConfigType.VLESS),
++    Vmess(R.string.menu_item_import_config_manually_vmess, EConfigType.VMESS),
++    Trojan(R.string.menu_item_import_config_manually_trojan, EConfigType.TROJAN),
++    Shadowsocks(R.string.menu_item_import_config_manually_ss, EConfigType.SHADOWSOCKS),
++    Socks(R.string.menu_item_import_config_manually_socks, EConfigType.SOCKS),
++    Http(R.string.menu_item_import_config_manually_http, EConfigType.HTTP),
++    WireGuard(R.string.menu_item_import_config_manually_wireguard, EConfigType.WIREGUARD),
++    Hysteria2(R.string.menu_item_import_config_manually_hysteria2, EConfigType.HYSTERIA2),
+ }
+ 
+ enum class MainMoreMenuAction(@StringRes val labelRes: Int) {
+@@ -49,12 +60,29 @@ internal fun serverMenuActions(
+ }
+ 
+ @Composable
+-fun ImportMenuContent(onAction: (MainAction) -> Unit) = AppDropdownMenuItems(
++fun ImportMenuContent(
++    onAction: (MainAction) -> Unit,
++    onManualInput: () -> Unit,
++) = AppDropdownMenuItems(
+     items = ImportMenuAction.entries,
+     labelRes = { it.labelRes },
+-    onSelected = { onAction(it.action) }
++    onSelected = { item -> item.action?.let(onAction) ?: onManualInput() }
+ )
+ 
++@Composable
++fun ManualProfileTypeDialog(onDismiss: () -> Unit, onAction: (MainAction) -> Unit) {
++    SelectListDialog(
++        title = stringResource(R.string.menu_item_import_config_manual),
++        options = ManualProfileType.entries,
++        optionText = { stringResource(it.labelRes) },
++        onSelected = { profile ->
++            onDismiss()
++            onAction(MainAction.ImportManually(profile.type.value))
++        },
++        onDismiss = onDismiss,
++    )
++}
++
+ @Composable
+ fun MoreMenuContent(onSelected: (MainMoreMenuAction) -> Unit) = AppDropdownMenuItems(
+     items = MainMoreMenuAction.entries,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+index cfa1934e..acc53045 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+@@ -21,7 +21,10 @@ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -43,6 +46,7 @@ fun MainTopBar(
+     onMenuClick: () -> Unit,
+     onAction: (MainAction) -> Unit
+ ) {
++    var showManualProfileTypes by remember { mutableStateOf(false) }
+     val importMenuScrollState = rememberScrollState()
+     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+     val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+@@ -101,10 +105,20 @@ fun MainTopBar(
+                         onAction = { action ->
+                             onImportMenuChange(false)
+                             onAction(action)
+-                        }
++                        },
++                        onManualInput = {
++                            onImportMenuChange(false)
++                            showManualProfileTypes = true
++                        },
+                     )
+                 }
+             }
+         }
+     )
++    if (showManualProfileTypes) {
++        ManualProfileTypeDialog(
++            onDismiss = { showManualProfileTypes = false },
++            onAction = onAction,
++        )
++    }
+ }
