@@ -108,6 +108,7 @@ jobs:
           api-level: 35
           arch: x86_64
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
           script: bash "$GITHUB_WORKSPACE/build/scripts/check-chain-android.sh"
 
       - name: Print Android test results

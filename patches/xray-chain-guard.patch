@@ -1,9 +1,9 @@
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
-index 00000000..5bdc2d2b
+index 00000000..5e26118d
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,124 @@
 +package com.v2ray.ang.ui.server
 +
 +import android.net.VpnService
@@ -25,7 +25,6 @@ index 00000000..5bdc2d2b
 +import com.v2ray.ang.enums.EConfigType
 +import com.v2ray.ang.handler.MmkvManager
 +import com.v2ray.ang.handler.SettingsManager
-+import com.v2ray.ang.ui.main.MainActivity
 +import org.json.JSONObject
 +import org.junit.Assert.assertEquals
 +import org.junit.Assert.assertFalse
@@ -106,7 +105,7 @@ index 00000000..5bdc2d2b
 +        MmkvManager.setSelectServer(chainGuid)
 +        assertNull("VPN permission must be granted on the test emulator", VpnService.prepare(context))
 +
-+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
++        ActivityScenario.launch(ServerProxyChainActivity::class.java).use { scenario ->
 +            try {
 +                scenario.onActivity { assertTrue(LauncherManager.startServiceFromToggle(it)) }
 +                val probe = "printf 'GET /uralvpn-e2e HTTP/1.1\\r\\nHost: 192.0.2.77\\r\\n" +
