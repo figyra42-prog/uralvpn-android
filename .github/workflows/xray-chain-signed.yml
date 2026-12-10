@@ -2,6 +2,9 @@ name: UralVPN signed chain test
 on:
   push:
     branches: [test/xray-chain-signed]
+concurrency:
+  group: signed-chain-test
+  cancel-in-progress: true
 permissions:
   contents: write
 env:
