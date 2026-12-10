@@ -366,6 +366,33 @@ index 98d68411..5d1efa75 100644
                      value = text,
                      visualTransformation = VisualTransformation.None
                  )
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
+index 932501fb..8a76d23e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
+@@ -2,6 +2,20 @@ package com.v2ray.ang.ui.main
+ 
+ /** Decides when the main screen may run an automatic latency test. */
+ internal object AutoPingPolicy {
+-    fun shouldPing(isRunning: Boolean, serverCount: Int): Boolean =
+-        isRunning && serverCount > 0
++    private const val FRESH_RESULTS_MS = 60_000L
++
++    data class Scope(val groupId: String, val serverGuids: Set<String>, val networkVersion: Long)
++    data class Completed(val scope: Scope, val atMillis: Long)
++
++    fun shouldPing(
++        isRunning: Boolean,
++        scope: Scope,
++        inProgress: Scope?,
++        completed: Completed?,
++        nowMillis: Long,
++    ): Boolean {
++        if (!isRunning || scope.serverGuids.isEmpty() || scope == inProgress) return false
++        return completed?.scope != scope ||
++            nowMillis - completed.atMillis !in 0L until FRESH_RESULTS_MS
++    }
+ }
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
 index 063ade7c..12e9b557 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
@@ -465,6 +492,46 @@ index e6fee84d..2e8425bf 100644
  @Composable
  fun MoreMenuContent(onSelected: (MainMoreMenuAction) -> Unit) = AppDropdownMenuItems(
      items = MainMoreMenuAction.entries,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index d7460c12..edd9505b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -123,12 +123,9 @@ fun GroupPagerPage(
+     }
+     val groupState by groupStateFlow.collectAsStateWithLifecycle()
+     var collapsed by remember { mutableStateOf(false) }
+-    // The autopilot is a policy group or a profile explicitly named as autopilot. Fall back
+-    // to the first server only when no such profile exists.
+     val autopilotGuid = groupState.servers
+         .firstOrNull { ProfileReplacement.isAutopilotProfile(it.profile) }
+         ?.guid
+-        ?: groupState.servers.firstOrNull()?.guid
+     val visibleRows = if (autopilotGuid == null) {
+         groupState.rows
+     } else {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTestRequests.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTestRequests.kt
+index 0ed942be..5d522d3b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTestRequests.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTestRequests.kt
+@@ -4,7 +4,7 @@ import java.util.UUID
+ 
+ /** Main-thread request ownership; a late reply must not complete a newer test. */
+ internal class MainTestRequests {
+-    data class Bulk(val id: String, val groupId: String)
++    data class Bulk(val id: String, val groupId: String, val pingScope: AutoPingPolicy.Scope?)
+ 
+     private var current: String? = null
+     var bulk: Bulk? = null
+@@ -23,7 +23,8 @@ internal class MainTestRequests {
+         current = null
+     }
+ 
+-    fun beginBulk(groupId: String): Bulk = Bulk(UUID.randomUUID().toString(), groupId).also { bulk = it }
++    fun beginBulk(groupId: String, pingScope: AutoPingPolicy.Scope? = null): Bulk =
++        Bulk(UUID.randomUUID().toString(), groupId, pingScope).also { bulk = it }
+ 
+     fun completeBulk(id: String): Bulk? {
+         val request = bulk?.takeIf { it.id == id } ?: return null
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
 index cfa1934e..acc53045 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
@@ -511,10 +578,18 @@ index cfa1934e..acc53045 100644
 +    }
  }
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
-index 985c3559..8c50a1c0 100644
+index 985c3559..5211b83f 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
-@@ -8,6 +8,7 @@ import com.v2ray.ang.AngApplication
+@@ -1,6 +1,7 @@
+ package com.v2ray.ang.ui.main
+ 
+ import android.app.Application
++import android.os.SystemClock
+ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.ViewModelProvider
+ import androidx.lifecycle.viewModelScope
+@@ -8,6 +9,7 @@ import com.v2ray.ang.AngApplication
  import com.v2ray.ang.AppConfig
  import com.v2ray.ang.BuildConfig
  import com.v2ray.ang.R
@@ -522,7 +597,16 @@ index 985c3559..8c50a1c0 100644
  import com.v2ray.ang.dto.ConnectionTestResult
  import com.v2ray.ang.dto.GroupMapItem
  import com.v2ray.ang.dto.LocateTarget
-@@ -215,10 +216,14 @@ class MainViewModel(
+@@ -124,6 +126,8 @@ class MainViewModel(
+     private val testRequests = MainTestRequests()
+     private var bulkTestJob: Job? = null
+     private var autoPingJob: Job? = null
++    private var pingNetworkVersion = 0L
++    private var lastCompletedPing: AutoPingPolicy.Completed? = null
+ 
+     // ---------- Live speed ----------
+     private var trafficStatsJob: Job? = null
+@@ -215,10 +219,14 @@ class MainViewModel(
              is MainServiceEvent.StateStartFailure -> {
                  autoPingJob?.cancel()
                  autoPingJob = null
@@ -541,7 +625,20 @@ index 985c3559..8c50a1c0 100644
                  }
                  updateRunningState(false)
              }
-@@ -647,6 +652,10 @@ class MainViewModel(
+@@ -229,7 +237,11 @@ class MainViewModel(
+                 updateRunningState(false)
+             }
+ 
+-            MainServiceEvent.NetworkChanged -> scheduleAutoPing()
++            MainServiceEvent.NetworkChanged -> {
++                pingNetworkVersion++
++                lastCompletedPing = null
++                scheduleAutoPing()
++            }
+             is MainServiceEvent.TrafficStats -> {
+                 if (!uiState.value.isRunning) return
+                 val now = System.currentTimeMillis()
+@@ -647,6 +659,10 @@ class MainViewModel(
                      val imported = dataSource.importBatchConfig(
                          configText, selectedGroupId, true
                      )
@@ -552,6 +649,57 @@ index 985c3559..8c50a1c0 100644
                      var addedProfileGuid: String? = null
                      val existing = if (imported.subscriptionUpdate == null && imported.profileCount == 0) {
                          SubscriptionAddPolicy.findExisting(configText, dataSource.getSubscriptions())
+@@ -1019,12 +1035,24 @@ class MainViewModel(
+     // ---------- Testing ----------
+     private fun scheduleAutoPing(delayMillis: Long = AUTO_PING_DELAY_MS) {
+         autoPingJob?.cancel()
+-        if (!AutoPingPolicy.shouldPing(uiState.value.isRunning, currentServers().size)) return
+         autoPingJob = viewModelScope.launch {
+             kotlinx.coroutines.delay(delayMillis)
+-            if (!uiState.value.isRunning || currentServers().isEmpty()) return@launch
+             autoPingJob = null
+-            testAllRealPing()
++            val scope = AutoPingPolicy.Scope(
++                uiState.value.selectedGroupId,
++                currentServers().map { it.guid }.toSet(),
++                pingNetworkVersion,
++            )
++            if (AutoPingPolicy.shouldPing(
++                    uiState.value.isRunning,
++                    scope,
++                    testRequests.bulk?.pingScope,
++                    lastCompletedPing,
++                    SystemClock.elapsedRealtime(),
++                )
++            ) {
++                testAllRealPing()
++            }
+         }
+     }
+ 
+@@ -1074,7 +1102,9 @@ class MainViewModel(
+                 }
+             )
+         }
+-        val request = testRequests.beginBulk(groupId)
++        val pingScope = AutoPingPolicy.Scope(groupId, serverGuids.toSet(), pingNetworkVersion)
++        val request = testRequests.beginBulk(groupId, pingScope)
++        lastCompletedPing = null
+         val message = TestServiceMessage(
+             key = AppConfig.MSG_MEASURE_CONFIG_START,
+             subscriptionId = groupId,
+@@ -1118,7 +1148,10 @@ class MainViewModel(
+     }
+ 
+     private fun onTestsFinished(requestId: String) {
+-        if (testRequests.completeBulk(requestId) == null) return
++        val request = testRequests.completeBulk(requestId) ?: return
++        request.pingScope?.takeIf { it.networkVersion == pingNetworkVersion }?.let {
++            lastCompletedPing = AutoPingPolicy.Completed(it, SystemClock.elapsedRealtime())
++        }
+         resetTestStatus()
+         viewModelScope.launch(ioDispatcher) {
+             cacheMutex.withLock { groupDataCache.clear() }
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt
 new file mode 100644
 index 00000000..7bc58387
@@ -1105,6 +1253,48 @@ index 00000000..585f4d0f
 +        assertFalse(WireguardFmt.isAmneziaConf("Jc = 5\n[Other]\nH1 = 123"))
 +    }
 +}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
+index b792a44b..55117559 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
+@@ -5,18 +5,31 @@ import org.junit.jupiter.api.Assertions.assertTrue
+ import org.junit.jupiter.api.Test
+ 
+ class AutoPingPolicyTest {
++    private val scope = AutoPingPolicy.Scope("group", setOf("first", "second"), 1)
++    private val completed = AutoPingPolicy.Completed(scope, 1000)
++
+     @Test
+-    fun pingsOnlyWhenRunningWithServers() {
+-        assertTrue(AutoPingPolicy.shouldPing(isRunning = true, serverCount = 3))
++    fun requiresAnActiveVpnAndAtLeastOneProfile() {
++        assertTrue(AutoPingPolicy.shouldPing(true, scope, null, null, 2000))
++        assertFalse(AutoPingPolicy.shouldPing(false, scope, null, null, 2000))
++        assertFalse(AutoPingPolicy.shouldPing(true, scope.copy(serverGuids = emptySet()), null, null, 2000))
+     }
+ 
+     @Test
+-    fun doesNotPingWhenStopped() {
+-        assertFalse(AutoPingPolicy.shouldPing(isRunning = false, serverCount = 3))
++    fun skipsPendingAndFreshTestsForTheSameScope() {
++        assertFalse(AutoPingPolicy.shouldPing(true, scope, scope, null, 2000))
++        assertFalse(AutoPingPolicy.shouldPing(true, scope, null, completed, 60_999))
++        assertTrue(AutoPingPolicy.shouldPing(true, scope, null, completed, 61_000))
+     }
+ 
+     @Test
+-    fun doesNotPingWithoutServers() {
+-        assertFalse(AutoPingPolicy.shouldPing(isRunning = true, serverCount = 0))
++    fun testsAgainAfterGroupProfilesOrNetworkChange() {
++        for (changed in listOf(
++            scope.copy(groupId = "other"),
++            scope.copy(serverGuids = setOf("second", "third")),
++            scope.copy(networkVersion = 2),
++        )) {
++            assertTrue(AutoPingPolicy.shouldPing(true, changed, scope, completed, 2000))
++        }
+     }
+ }
 diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
 new file mode 100644
 index 00000000..0e9f718d
