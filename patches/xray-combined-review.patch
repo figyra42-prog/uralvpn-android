@@ -1,0 +1,383 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index 281353f6..672bfe16 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -560,7 +560,11 @@ object CoreConfigManager {
+             inbound1.sniffing?.destOverride?.add("fakedns")
+         }
+ 
+-        if (!Utils.isXray()) {
++        val requiresHttpProxy = SettingsManager.isRootMode() ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_LAN_SHARING) ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING) ||
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)
++        if (shouldAddHttpInbound(Utils.isXray(), needTun(), requiresHttpProxy)) {
+             val inbound2 = JsonUtil.fromJson(JsonUtil.toJson(inbound1), V2rayConfig.InboundBean::class.java)
+                 ?: error("Failed to clone inbound template")
+             inbound2.tag = EConfigType.HTTP.name.lowercase()
+@@ -1311,3 +1315,9 @@ object CoreConfigManager {
+ 
+     //endregion
+ }
++
++internal fun shouldAddHttpInbound(
++    isXrayPackage: Boolean,
++    usesXrayTun: Boolean,
++    requiresHttpProxy: Boolean,
++): Boolean = !isXrayPackage && (!usesXrayTun || requiresHttpProxy)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+index e6fee84d..2e8425bf 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+@@ -10,11 +10,22 @@ import com.v2ray.ang.extension.isComplexType
+ import com.v2ray.ang.ui.compose.AppDropdownMenuItems
+ import com.v2ray.ang.ui.compose.SelectListDialog
+ 
+-private enum class ImportMenuAction(@StringRes val labelRes: Int, val action: MainAction) {
++private enum class ImportMenuAction(@StringRes val labelRes: Int, val action: MainAction? = null) {
+     QRCode(R.string.menu_item_import_config_qrcode, MainAction.ImportQRcode),
+     Clipboard(R.string.menu_item_import_config_clipboard, MainAction.ImportClipboard),
+     LocalFile(R.string.menu_item_import_config_local, MainAction.ImportConfigLocal),
+-    Manual(R.string.menu_item_import_config_manual, MainAction.ImportManually(EConfigType.VLESS.value)),
++    Manual(R.string.menu_item_import_config_manual),
++}
++
++private enum class ManualProfileType(@StringRes val labelRes: Int, val type: EConfigType) {
++    Vless(R.string.menu_item_import_config_manually_vless, EConfigType.VLESS),
++    Vmess(R.string.menu_item_import_config_manually_vmess, EConfigType.VMESS),
++    Trojan(R.string.menu_item_import_config_manually_trojan, EConfigType.TROJAN),
++    Shadowsocks(R.string.menu_item_import_config_manually_ss, EConfigType.SHADOWSOCKS),
++    Socks(R.string.menu_item_import_config_manually_socks, EConfigType.SOCKS),
++    Http(R.string.menu_item_import_config_manually_http, EConfigType.HTTP),
++    WireGuard(R.string.menu_item_import_config_manually_wireguard, EConfigType.WIREGUARD),
++    Hysteria2(R.string.menu_item_import_config_manually_hysteria2, EConfigType.HYSTERIA2),
+ }
+ 
+ enum class MainMoreMenuAction(@StringRes val labelRes: Int) {
+@@ -49,12 +60,29 @@ internal fun serverMenuActions(
+ }
+ 
+ @Composable
+-fun ImportMenuContent(onAction: (MainAction) -> Unit) = AppDropdownMenuItems(
++fun ImportMenuContent(
++    onAction: (MainAction) -> Unit,
++    onManualInput: () -> Unit,
++) = AppDropdownMenuItems(
+     items = ImportMenuAction.entries,
+     labelRes = { it.labelRes },
+-    onSelected = { onAction(it.action) }
++    onSelected = { item -> item.action?.let(onAction) ?: onManualInput() }
+ )
+ 
++@Composable
++fun ManualProfileTypeDialog(onDismiss: () -> Unit, onAction: (MainAction) -> Unit) {
++    SelectListDialog(
++        title = stringResource(R.string.menu_item_import_config_manual),
++        options = ManualProfileType.entries,
++        optionText = { stringResource(it.labelRes) },
++        onSelected = { profile ->
++            onDismiss()
++            onAction(MainAction.ImportManually(profile.type.value))
++        },
++        onDismiss = onDismiss,
++    )
++}
++
+ @Composable
+ fun MoreMenuContent(onSelected: (MainMoreMenuAction) -> Unit) = AppDropdownMenuItems(
+     items = MainMoreMenuAction.entries,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+index cfa1934e..acc53045 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+@@ -21,7 +21,10 @@ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -43,6 +46,7 @@ fun MainTopBar(
+     onMenuClick: () -> Unit,
+     onAction: (MainAction) -> Unit
+ ) {
++    var showManualProfileTypes by remember { mutableStateOf(false) }
+     val importMenuScrollState = rememberScrollState()
+     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+     val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+@@ -101,10 +105,20 @@ fun MainTopBar(
+                         onAction = { action ->
+                             onImportMenuChange(false)
+                             onAction(action)
+-                        }
++                        },
++                        onManualInput = {
++                            onImportMenuChange(false)
++                            showManualProfileTypes = true
++                        },
+                     )
+                 }
+             }
+         }
+     )
++    if (showManualProfileTypes) {
++        ManualProfileTypeDialog(
++            onDismiss = { showManualProfileTypes = false },
++            onAction = onAction,
++        )
++    }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 985c3559..00b6af3a 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -215,10 +215,13 @@ class MainViewModel(
+             is MainServiceEvent.StateStartFailure -> {
+                 autoPingJob?.cancel()
+                 autoPingJob = null
+-                if (!event.message.isNullOrBlank()) {
+-                    toastError(event.message)
+-                } else {
+-                    toastError(R.string.toast_services_failure)
++                val busyPort = findBusyTcpPort(event.message)
++                when {
++                    busyPort != null -> toastError(
++                        getApplication<Application>().getString(R.string.toast_local_proxy_port_busy, busyPort)
++                    )
++                    !event.message.isNullOrBlank() -> toastError(event.message)
++                    else -> toastError(R.string.toast_services_failure)
+                 }
+                 updateRunningState(false)
+             }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt
+new file mode 100644
+index 00000000..7bc58387
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/StartFailureMessage.kt
+@@ -0,0 +1,11 @@
++package com.v2ray.ang.ui.main
++
++private val busyTcpListener = Regex(
++    """\bfailed to listen tcp on ([0-9]{1,5})\b[^\r\n]*\bbind: address already in use\b""",
++    RegexOption.IGNORE_CASE,
++)
++
++internal fun findBusyTcpPort(message: String?): Int? {
++    val port = message?.let(busyTcpListener::find)?.groupValues?.get(1)?.toIntOrNull()
++    return port?.takeIf { it in 1..65535 }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 5ff61cb1..c484bfe0 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -431,6 +431,27 @@ fun SettingsScreen(
+                     value = vpnMtu,
+                     onValueChanged = { vpnMtu = it }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_dynamic_socks_port),
++                    summary = stringResource(R.string.summary_pref_dynamic_socks_port),
++                    checked = dynamicSocksPort,
++                    onCheckedChange = { dynamicSocksPort = it }
++                )
++                val httpPortOffset = if (Utils.isXray()) 0 else 1
++                val localProxyPort = (socksPort.toIntOrNull() ?: AppConfig.PORT_SOCKS.toInt()) + httpPortOffset
++                SettingsEditItem(
++                    title = "${stringResource(R.string.title_pref_socks_port)} (HTTP)",
++                    value = localProxyPort.toString(),
++                    enabled = !dynamicSocksPort,
++                    onValueChanged = { input ->
++                        val port = input.trim().toIntOrNull()
++                        if (port != null && port in (1024 + httpPortOffset)..65535) {
++                            socksPort = (port - httpPortOffset).toString()
++                        } else {
++                            viewModel.toastError(R.string.toast_failure)
++                        }
++                    }
++                )
+                 SettingsListItem(
+                     title = stringResource(R.string.title_pref_dns_preset),
+                     entries = dnsPresetEntries,
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 987a8f86..3726204f 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">إيقاف الخدمات</string>
+     <string name="toast_services_success">نجاح بدء الخدمات</string>
+     <string name="toast_services_failure">فشل بدء الخدمات</string>
++    <string name="toast_local_proxy_port_busy">المنفذ %1$d قيد الاستخدام. اختر منفذًا آخر للوكيل المحلي في إعدادات VPN ثم أعد الاتصال.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">ملف التكوين</string>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 1138e48e..3f2c25c1 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">Xidmət dayandırılır</string>
+     <string name="toast_services_success">Xidmət uğurla başladıldı</string>
+     <string name="toast_services_failure">Xidməti başlatmaq olmadı</string>
++    <string name="toast_local_proxy_port_busy">%1$d portu istifadədədir. VPN ayarlarında yerli proksi üçün başqa port seçib yenidən qoşulun.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Konfiqurasiya</string>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 52d89ed4..6621168e 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">সার্ভিস বন্ধ করুন</string>
+     <string name="toast_services_success">সার্ভিস সফলভাবে শুরু হয়েছে</string>
+     <string name="toast_services_failure">সার্ভিস শুরু হতে ব্যর্থ হয়েছে</string>
++    <string name="toast_local_proxy_port_busy">%1$d পোর্টটি ব্যবহৃত হচ্ছে। VPN সেটিংসে অন্য একটি লোকাল প্রক্সি পোর্ট বেছে নিয়ে আবার সংযোগ করুন।</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">কনফিগারেশন ফাইল</string>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 7eb439d1..1aade287 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">واڌاشتن سرویس</string>
+     <string name="toast_services_success">ره وستن سرویس وا مووفقیت ٱنجوم وابی</string>
+     <string name="toast_services_failure">ره وستن سرویس وا مووفقیت ٱنجوم نوابی</string>
++    <string name="toast_local_proxy_port_busy">درگاه %1$d اشغاله. تو تنظیمات VPN یه درگاه دیگه سی پراکسی محلی انتخاب کنین و دوباره وصل بوین.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">فایل کانفیگ</string>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 3ba973bd..6994c56b 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">توقف سرویس</string>
+     <string name="toast_services_success">سرویس با موفقیت شروع شد</string>
+     <string name="toast_services_failure">شروع سرویس با شکست مواجه شد</string>
++    <string name="toast_local_proxy_port_busy">درگاه %1$d در حال استفاده است. در تنظیمات VPN درگاه دیگری برای پراکسی محلی انتخاب کنید و دوباره وصل شوید.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">فایل کانفیگ</string>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 699e4e21..88e2f61b 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">Остановка служб</string>
+     <string name="toast_services_success">Службы успешно запущены</string>
+     <string name="toast_services_failure">Сбой при запуске служб</string>
++    <string name="toast_local_proxy_port_busy">Порт %1$d занят. Выберите другой порт локального прокси в настройках VPN и подключитесь снова.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Профиль</string>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 39b1eb71..4628198c 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">Đã dừng UralVPN!</string>
+     <string name="toast_services_success">Đã khởi động UralVPN!</string>
+     <string name="toast_services_failure">Không thể khởi động UralVPN, kiểm tra lại cấu hình!</string>
++    <string name="toast_local_proxy_port_busy">Cổng %1$d đang được sử dụng. Hãy chọn cổng proxy cục bộ khác trong cài đặt VPN rồi kết nối lại.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">UralVPN</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 65f72e66..f5ba6436 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">关闭服务</string>
+     <string name="toast_services_success">启动服务成功</string>
+     <string name="toast_services_failure">启动服务失败</string>
++    <string name="toast_local_proxy_port_busy">端口 %1$d 已被占用。请在 VPN 设置中更换本地代理端口后重新连接。</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">配置项</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index fe383646..35686eec 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">停止服務</string>
+     <string name="toast_services_success">啟動服務成功</string>
+     <string name="toast_services_failure">啟動服務失敗</string>
++    <string name="toast_local_proxy_port_busy">連接埠 %1$d 已被佔用。請在 VPN 設定中更換本機代理連接埠後重新連線。</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">設定檔</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 597267a7..35888791 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">Stopping service</string>
+     <string name="toast_services_success">Service started successfully</string>
+     <string name="toast_services_failure">Failed to start service</string>
++    <string name="toast_local_proxy_port_busy">Port %1$d is in use. Choose another local proxy port in VPN settings and reconnect.</string>
+ 
+     <!--ServerActivity-->
+     <string name="title_server">Config</string>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt
+new file mode 100644
+index 00000000..493b03f9
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt
+@@ -0,0 +1,23 @@
++package com.v2ray.ang.core
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class HttpInboundTest {
++    @Test
++    fun omitsHttpProxyForGeneratedXrayTunConfig() {
++        assertFalse(shouldAddHttpInbound(false, true, false))
++    }
++
++    @Test
++    fun preservesHttpProxyWhenRequestedOrOutsideXrayTun() {
++        assertTrue(shouldAddHttpInbound(false, true, true))
++        assertTrue(shouldAddHttpInbound(false, false, false))
++    }
++
++    @Test
++    fun doesNotAddHttpProxyForUpstreamPackage() {
++        assertFalse(shouldAddHttpInbound(true, false, true))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
+new file mode 100644
+index 00000000..0e9f718d
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/StartFailureMessageTest.kt
+@@ -0,0 +1,24 @@
++package com.v2ray.ang.ui.main
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++
++class StartFailureMessageTest {
++    @Test
++    fun extractsPortFromXrayBindConflict() {
++        assertEquals(
++            10809,
++            findBusyTcpPort("app/proxyman/inbound: failed to listen TCP on 10809 > listen tcp 127.0.0.1:10809: bind: address already in use"),
++        )
++    }
++
++    @Test
++    fun preservesOtherFailures() {
++        assertNull(findBusyTcpPort(null))
++        assertNull(findBusyTcpPort(""))
++        assertNull(findBusyTcpPort("failed to listen tcp on 10809"))
++        assertNull(findBusyTcpPort("failed to listen tcp on 10809 > bind: permission denied"))
++        assertNull(findBusyTcpPort("failed to listen tcp on 65536 > bind: address already in use"))
++    }
++}
