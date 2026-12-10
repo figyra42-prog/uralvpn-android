@@ -46,7 +46,9 @@ jobs:
 
       - name: Build libhevtun
         working-directory: xray
-        run: bash compile-hevtun.sh
+        run: |
+          sed -i 's/^ABIS=.*/ABIS="x86_64"/' compile-hevtun.sh
+          bash compile-hevtun.sh
 
       - name: Copy libhevtun
         run: cp -r "$GITHUB_WORKSPACE/xray/libs" "$GITHUB_WORKSPACE/xray/V2rayNG/app"
@@ -72,9 +74,10 @@ jobs:
           mkdir -p assets data
           bash gen_assets.sh download
           cp data/*.dat assets/
+          cp data/*.dat "$GITHUB_WORKSPACE/xray/V2rayNG/app/src/main/assets/"
           gomobile init
           go mod tidy
-          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          gomobile bind -v -target=android/amd64 -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
           mkdir -p "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs"
           cp libv2ray.aar "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs/libv2ray.aar"
 

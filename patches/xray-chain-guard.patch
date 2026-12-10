@@ -1,13 +1,13 @@
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
-index 00000000..30190173
+index 00000000..1906f00b
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,89 @@
 +package com.v2ray.ang.ui.server
 +
 +import androidx.compose.ui.test.hasSetTextAction
-+import androidx.compose.ui.test.junit4.createEmptyComposeRule
++import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 +import androidx.compose.ui.test.onNodeWithContentDescription
 +import androidx.compose.ui.test.performClick
 +import androidx.compose.ui.test.performTextReplacement
@@ -58,6 +58,7 @@ index 00000000..30190173
 +                assertEquals("$entry,$exit", MmkvManager.decodeServerConfig(chainGuid)?.proxyChainProfiles)
 +                val built = CoreConfigManager.getV2rayConfig(context, chainGuid)
 +                assertTrue(built.errorMessage, built.status)
++                SettingsManager.initAssets(context, context.assets)
 +                CoreNativeManager.initCoreEnv(context)
 +                CoreNativeManager.validateConfig(built.content)
 +
