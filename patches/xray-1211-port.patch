@@ -1,0 +1,32 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 5ff61cb1..c484bfe0 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -431,6 +431,27 @@ fun SettingsScreen(
+                     value = vpnMtu,
+                     onValueChanged = { vpnMtu = it }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_dynamic_socks_port),
++                    summary = stringResource(R.string.summary_pref_dynamic_socks_port),
++                    checked = dynamicSocksPort,
++                    onCheckedChange = { dynamicSocksPort = it }
++                )
++                val httpPortOffset = if (Utils.isXray()) 0 else 1
++                val localProxyPort = (socksPort.toIntOrNull() ?: AppConfig.PORT_SOCKS.toInt()) + httpPortOffset
++                SettingsEditItem(
++                    title = "${stringResource(R.string.title_pref_socks_port)} (HTTP)",
++                    value = localProxyPort.toString(),
++                    enabled = !dynamicSocksPort,
++                    onValueChanged = { input ->
++                        val port = input.trim().toIntOrNull()
++                        if (port != null && port in (1024 + httpPortOffset)..65535) {
++                            socksPort = (port - httpPortOffset).toString()
++                        } else {
++                            viewModel.toastError(R.string.toast_failure)
++                        }
++                    }
++                )
+                 SettingsListItem(
+                     title = stringResource(R.string.title_pref_dns_preset),
+                     entries = dnsPresetEntries,
