@@ -1,3 +1,97 @@
+diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
+new file mode 100644
+index 00000000..30190173
+--- /dev/null
++++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
+@@ -0,0 +1,88 @@
++package com.v2ray.ang.ui.server
++
++import androidx.compose.ui.test.hasSetTextAction
++import androidx.compose.ui.test.junit4.createEmptyComposeRule
++import androidx.compose.ui.test.onNodeWithContentDescription
++import androidx.compose.ui.test.performClick
++import androidx.compose.ui.test.performTextReplacement
++import androidx.test.core.app.ActivityScenario
++import androidx.test.ext.junit.runners.AndroidJUnit4
++import androidx.test.platform.app.InstrumentationRegistry
++import com.v2ray.ang.R
++import com.v2ray.ang.core.CoreConfigManager
++import com.v2ray.ang.core.CoreNativeManager
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.enums.EConfigType
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.SettingsManager
++import org.json.JSONObject
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Rule
++import org.junit.Test
++import org.junit.runner.RunWith
++
++@RunWith(AndroidJUnit4::class)
++class ProxyChainEditorTest {
++    @get:Rule val compose = createEmptyComposeRule()
++    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
++
++    @Test
++    fun editorSavesBothHopsAndRuntimeRejectsChainAfterRemoval() {
++        val entry = "Standalone test entry"
++        val exit = "Standalone test exit"
++        val name = "Standalone test chain"
++        val entryGuid = addSocksProfile(entry, "19081")
++        val exitGuid = addSocksProfile(exit, "19082")
++
++        try {
++            ActivityScenario.launch(ServerProxyChainActivity::class.java).use {
++                compose.onAllNodes(hasSetTextAction())[0].performTextReplacement(name)
++                compose.onAllNodes(hasSetTextAction())[1].performTextReplacement(entry)
++                compose.onAllNodes(hasSetTextAction())[2].performTextReplacement(exit)
++                compose.onNodeWithContentDescription(context.getString(R.string.acc_save)).performClick()
++                compose.waitUntil(5000) { SettingsManager.getServerViaRemarks(name) != null }
++            }
++
++            val chainGuid = MmkvManager.decodeAllServerList().first {
++                MmkvManager.decodeServerConfig(it)?.remarks == name
++            }
++            try {
++                assertEquals("$entry,$exit", MmkvManager.decodeServerConfig(chainGuid)?.proxyChainProfiles)
++                val built = CoreConfigManager.getV2rayConfig(context, chainGuid)
++                assertTrue(built.errorMessage, built.status)
++                CoreNativeManager.initCoreEnv(context)
++                CoreNativeManager.validateConfig(built.content)
++
++                val outbounds = JSONObject(built.content).getJSONArray("outbounds")
++                val first = outbounds.getJSONObject(0)
++                val second = outbounds.getJSONObject(1)
++                val dialer = first.getJSONObject("streamSettings").getJSONObject("sockopt")
++                assertEquals(second.getString("tag"), dialer.getString("dialerProxy"))
++                assertEquals(19082, socksPort(first))
++                assertEquals(19081, socksPort(second))
++
++                MmkvManager.removeServer(entryGuid)
++                val rejected = CoreConfigManager.getV2rayConfig(context, chainGuid)
++                assertFalse(rejected.status)
++                assertTrue(rejected.errorResource == R.string.toast_proxy_chain_incomplete)
++            } finally {
++                MmkvManager.removeServer(chainGuid)
++            }
++        } finally {
++            MmkvManager.removeServer(entryGuid)
++            MmkvManager.removeServer(exitGuid)
++        }
++    }
++
++    private fun addSocksProfile(name: String, port: String): String =
++        MmkvManager.encodeServerConfig("", ProfileItem.create(EConfigType.SOCKS).apply {
++            remarks = name
++            server = "127.0.0.1"
++            serverPort = port
++        })
++
++    private fun socksPort(outbound: JSONObject): Int =
++        outbound.getJSONObject("settings").getJSONArray("servers").getJSONObject(0).getInt("port")
++}
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
 index 40044b07..48e29613 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
@@ -597,10 +691,10 @@ index 063ade7c..12e9b557 100644
      }
  
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
-index e6fee84d..2e8425bf 100644
+index e6fee84d..dbbc19df 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
-@@ -10,11 +10,22 @@ import com.v2ray.ang.extension.isComplexType
+@@ -10,11 +10,23 @@ import com.v2ray.ang.extension.isComplexType
  import com.v2ray.ang.ui.compose.AppDropdownMenuItems
  import com.v2ray.ang.ui.compose.SelectListDialog
  
@@ -622,10 +716,11 @@ index e6fee84d..2e8425bf 100644
 +    Http(R.string.menu_item_import_config_manually_http, EConfigType.HTTP),
 +    WireGuard(R.string.menu_item_import_config_manually_wireguard, EConfigType.WIREGUARD),
 +    Hysteria2(R.string.menu_item_import_config_manually_hysteria2, EConfigType.HYSTERIA2),
++    ProxyChain(R.string.menu_item_import_config_proxy_chain, EConfigType.PROXYCHAIN),
  }
  
  enum class MainMoreMenuAction(@StringRes val labelRes: Int) {
-@@ -49,12 +60,29 @@ internal fun serverMenuActions(
+@@ -49,12 +61,29 @@ internal fun serverMenuActions(
  }
  
  @Composable
