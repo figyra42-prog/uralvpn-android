@@ -1,6 +1,7 @@
 """Loopback-only SOCKS and HTTP fixtures for the Android emulator."""
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import selectors
 import socket
 import socketserver
@@ -22,11 +23,29 @@ class SocksRequest(socketserver.StreamRequestHandler):
         if 0 not in self.rfile.read(header[1]):
             return
         self.wfile.write(b"\x05\x00")
-        if self.rfile.read(4) != b"\x05\x01\x00\x01":
+        header = self.rfile.read(4)
+        if len(header) != 4 or header[:3] != b"\x05\x01\x00":
             return
 
-        target = (socket.inet_ntoa(self.rfile.read(4)), struct.unpack("!H", self.rfile.read(2))[0])
+        match header[3]:
+            case 1:
+                address = socket.inet_ntop(socket.AF_INET, self.rfile.read(4))
+            case 3:
+                length = self.rfile.read(1)
+                if not length:
+                    return
+                address = self.rfile.read(length[0]).decode("ascii")
+            case 4:
+                ipv6 = ipaddress.IPv6Address(self.rfile.read(16))
+                address = str(ipv6.ipv4_mapped or ipv6)
+            case _:
+                return
+        port_bytes = self.rfile.read(2)
+        if len(port_bytes) != 2:
+            return
+        target = (address, struct.unpack("!H", port_bytes)[0])
         if target != self.server.expected_target:
+            print(f"{self.server.hop} rejected {target[0]}:{target[1]}", flush=True)
             self.wfile.write(b"\x05\x02\x00\x01" + bytes(6))
             return
 
