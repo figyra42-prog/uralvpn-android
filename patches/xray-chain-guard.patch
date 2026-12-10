@@ -1,13 +1,81 @@
+diff --git a/V2rayNG/app/src/androidTest/AndroidManifest.xml b/V2rayNG/app/src/androidTest/AndroidManifest.xml
+new file mode 100644
+index 00000000..3e1ed00f
+--- /dev/null
++++ b/V2rayNG/app/src/androidTest/AndroidManifest.xml
+@@ -0,0 +1,8 @@
++<manifest xmlns:android="http://schemas.android.com/apk/res/android">
++    <uses-permission android:name="android.permission.INTERNET" />
++    <application android:usesCleartextTraffic="true">
++        <receiver
++            android:name="com.v2ray.ang.ui.server.ChainProbeReceiver"
++            android:exported="true" />
++    </application>
++</manifest>
+diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt
+new file mode 100644
+index 00000000..fa2a84b6
+--- /dev/null
++++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt
+@@ -0,0 +1,43 @@
++package com.v2ray.ang.ui.server
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import java.net.InetSocketAddress
++import java.net.Socket
++
++/** Runs in the test APK's UID so Android routes the socket like any VPN user app. */
++class ChainProbeReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent) {
++        val pending = goAsync()
++        Thread {
++            try {
++                val success = (1..5).any {
++                    val accepted = runCatching {
++                        Socket().use { socket ->
++                            socket.soTimeout = 1000
++                            socket.connect(InetSocketAddress("192.0.2.77", 19083), 1000)
++                            socket.getOutputStream().write(
++                                "GET /uralvpn-e2e HTTP/1.1\r\nHost: 192.0.2.77\r\nConnection: close\r\n\r\n".toByteArray()
++                            )
++                            socket.getInputStream().bufferedReader().readText().contains("uralvpn-chain-ok")
++                        }
++                    }.getOrDefault(false)
++                    if (!accepted) Thread.sleep(300)
++                    accepted
++                }
++                context.sendBroadcast(
++                    Intent(RESULT_ACTION)
++                        .setPackage(context.packageName.removeSuffix(".test"))
++                        .putExtra("success", success)
++                )
++            } finally {
++                pending.finish()
++            }
++        }.start()
++    }
++
++    companion object {
++        const val RESULT_ACTION = "com.v2ray.ang.test.CHAIN_PROBE_RESULT"
++    }
++}
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
-index 00000000..5e26118d
+index 00000000..f50dfba1
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,146 @@
 +package com.v2ray.ang.ui.server
 +
 +import android.net.VpnService
-+import android.os.ParcelFileDescriptor
++import android.content.BroadcastReceiver
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.content.IntentFilter
++import androidx.core.content.ContextCompat
 +import androidx.compose.ui.test.hasSetTextAction
 +import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 +import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,9 +90,12 @@ index 00000000..5e26118d
 +import com.v2ray.ang.core.CoreNativeManager
 +import com.v2ray.ang.core.LauncherManager
 +import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.dto.entities.RulesetItem
 +import com.v2ray.ang.enums.EConfigType
 +import com.v2ray.ang.handler.MmkvManager
 +import com.v2ray.ang.handler.SettingsManager
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
 +import org.json.JSONObject
 +import org.junit.Assert.assertEquals
 +import org.junit.Assert.assertFalse
@@ -105,23 +176,37 @@ index 00000000..5e26118d
 +        MmkvManager.setSelectServer(chainGuid)
 +        assertNull("VPN permission must be granted on the test emulator", VpnService.prepare(context))
 +
-+        ActivityScenario.launch(ServerProxyChainActivity::class.java).use { scenario ->
-+            try {
-+                scenario.onActivity { assertTrue(LauncherManager.startServiceFromToggle(it)) }
-+                val probe = "printf 'GET /uralvpn-e2e HTTP/1.1\\r\\nHost: 192.0.2.77\\r\\n" +
-+                    "Connection: close\\r\\n\\r\\n' | timeout 4 toybox nc 192.0.2.77 19083"
-+                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-+                repeat(8) {
-+                    val reply = ParcelFileDescriptor.AutoCloseInputStream(
-+                        automation.executeShellCommand(probe)
-+                    ).bufferedReader().use { it.readText() }
-+                    if ("uralvpn-chain-ok" in reply) return
-+                    Thread.sleep(500)
-+                }
-+                throw AssertionError("No response from the controlled HTTP endpoint through Android VPN")
-+            } finally {
-+                LauncherManager.stopService(context)
++        MmkvManager.encodeRoutingRulesets(mutableListOf(
++            RulesetItem(remarks = "Controlled endpoint", ip = listOf("192.0.2.77"), outboundTag = AppConfig.TAG_PROXY)
++        ))
++        val instrumentation = InstrumentationRegistry.getInstrumentation()
++        val response = CountDownLatch(1)
++        val callback = object : BroadcastReceiver() {
++            override fun onReceive(context: Context?, intent: Intent?) {
++                if (intent?.getBooleanExtra("success", false) == true) response.countDown()
 +            }
++        }
++        ContextCompat.registerReceiver(
++            context,
++            callback,
++            IntentFilter(ChainProbeReceiver.RESULT_ACTION),
++            ContextCompat.RECEIVER_EXPORTED,
++        )
++        try {
++            ActivityScenario.launch(ServerProxyChainActivity::class.java).use { scenario ->
++                try {
++                    scenario.onActivity { assertTrue(LauncherManager.startServiceFromToggle(it)) }
++                    val probe = Intent().setComponent(
++                        ComponentName(instrumentation.context.packageName, ChainProbeReceiver::class.java.name)
++                    )
++                    context.sendBroadcast(probe)
++                    assertTrue("No response from the controlled endpoint via Android VPN", response.await(35, TimeUnit.SECONDS))
++                } finally {
++                    LauncherManager.stopService(context)
++                }
++            }
++        } finally {
++            context.unregisterReceiver(callback)
 +        }
 +    }
 +
