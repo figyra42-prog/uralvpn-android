@@ -13,69 +13,89 @@ index 00000000..5f4dea1d
 +            android:exported="true" />
 +    </application>
 +</manifest>
-diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt
+diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.java b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.java
 new file mode 100644
-index 00000000..2566b67f
+index 00000000..131e92f8
 --- /dev/null
-+++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt
-@@ -0,0 +1,57 @@
-+package com.v2ray.ang.ui.server
++++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.java
+@@ -0,0 +1,74 @@
++package com.v2ray.ang.ui.server;
 +
-+import android.content.BroadcastReceiver
-+import android.content.Context
-+import android.content.Intent
-+import android.net.ConnectivityManager
-+import android.net.NetworkCapabilities
-+import android.os.Process
-+import android.util.Log
-+import java.net.InetSocketAddress
-+import java.net.Socket
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.net.ConnectivityManager;
++import android.net.Network;
++import android.net.NetworkCapabilities;
++import android.os.Process;
++import android.os.SystemClock;
++import android.util.Log;
 +
-+/** Runs in the test APK's UID so Android routes the socket like any VPN user app. */
-+class ChainProbeReceiver : BroadcastReceiver() {
-+    override fun onReceive(context: Context, intent: Intent) {
-+        val pending = goAsync()
-+        Log.i("ChainProbe", "Starting probe in ${context.packageName}")
-+        Thread {
++import java.io.BufferedReader;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.net.InetSocketAddress;
++import java.net.Socket;
++import java.nio.charset.StandardCharsets;
++
++/** The standalone test APK runs this receiver without the app's Kotlin runtime. */
++public class ChainProbeReceiver extends BroadcastReceiver {
++    public static final String RESULT_ACTION = "com.v2ray.ang.test.CHAIN_PROBE_RESULT";
++    private static final String TAG = "ChainProbe";
++    private static final String HOST = "192.0.2.77";
++
++    @Override
++    public void onReceive(Context context, Intent intent) {
++        PendingResult pending = goAsync();
++        new Thread(() -> {
 +            try {
-+                val connectivity = context.getSystemService(ConnectivityManager::class.java)
-+                val success = (1..12).any { attempt ->
-+                    val network = connectivity.activeNetwork
-+                    val vpn = connectivity.getNetworkCapabilities(network)
-+                        ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-+                    Log.i("ChainProbe", "Attempt $attempt uid=${Process.myUid()} activeNetwork=$network vpn=$vpn")
-+                    if (!vpn) {
-+                        Thread.sleep(500)
-+                        return@any false
-+                    }
-+                    val accepted = runCatching {
-+                        Socket().use { socket ->
-+                            socket.soTimeout = 1800
-+                            socket.connect(InetSocketAddress("192.0.2.77", 19083), 1000)
-+                            socket.getOutputStream().write(
-+                                "GET /uralvpn-e2e HTTP/1.1\r\nHost: 192.0.2.77\r\nConnection: close\r\n\r\n".toByteArray()
-+                            )
-+                            socket.getInputStream().bufferedReader().readText().contains("uralvpn-chain-ok")
-+                        }
-+                    }.onFailure { Log.w("ChainProbe", "Request failed", it) }.getOrDefault(false)
-+                    if (!accepted) Thread.sleep(300)
-+                    accepted
-+                }
-+                context.sendBroadcast(
-+                    Intent(RESULT_ACTION)
-+                        .setPackage(context.packageName.removeSuffix(".test"))
-+                        .putExtra("success", success)
-+                )
++                boolean success = requestPage(context);
++                String packageName = context.getPackageName();
++                context.sendBroadcast(new Intent(RESULT_ACTION)
++                        .setPackage(packageName.substring(0, packageName.length() - ".test".length()))
++                        .putExtra("success", success));
 +            } finally {
-+                pending.finish()
++                pending.finish();
 +            }
-+        }.start()
++        }, "chain-probe").start();
 +    }
 +
-+    companion object {
-+        const val RESULT_ACTION = "com.v2ray.ang.test.CHAIN_PROBE_RESULT"
++    private boolean requestPage(Context context) {
++        ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
++        long deadline = SystemClock.elapsedRealtime() + 6500;
++        do {
++            Network network = connectivity.getActiveNetwork();
++            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
++            boolean vpn = capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
++            Log.i(TAG, "uid=" + Process.myUid() + " activeNetwork=" + network + " vpn=" + vpn);
++            if (vpn) {
++                try (Socket socket = new Socket()) {
++                    socket.connect(new InetSocketAddress(HOST, 19083), 1000);
++                    socket.setSoTimeout(1000);
++                    socket.getOutputStream().write((
++                            "GET /uralvpn-e2e HTTP/1.1\r\nHost: " + HOST + "\r\nConnection: close\r\n\r\n"
++                    ).getBytes(StandardCharsets.US_ASCII));
++                    BufferedReader input = new BufferedReader(
++                            new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
++                    String line;
++                    while ((line = input.readLine()) != null) {
++                        if (line.equals("uralvpn-chain-ok")) {
++                            Log.i(TAG, "Received the controlled page");
++                            return true;
++                        }
++                    }
++                } catch (IOException error) {
++                    Log.w(TAG, "Request failed", error);
++                }
++            }
++            SystemClock.sleep(400);
++        } while (SystemClock.elapsedRealtime() < deadline);
++        return false;
 +    }
 +}
+diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ChainProbeReceiver.kt
+deleted file mode 100644
+index e69de29b..00000000
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
 index 00000000..c5379215
