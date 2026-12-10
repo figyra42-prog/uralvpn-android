@@ -99,17 +99,12 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Verify the editor on Android
-        working-directory: xray/V2rayNG
-        run: |
-          set -euo pipefail
-          sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
-          printf 'no\n' | avdmanager create avd --name chain_test --package 'system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd chain_test -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/chain-emulator.log" 2>&1 &
-          trap 'adb emu kill || true; tail -50 "$RUNNER_TEMP/chain-emulator.log"' EXIT
-          timeout 180 adb wait-for-device
-          timeout 180 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
-          adb shell input keyevent 82
-          ./gradlew :app:connectedPlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 -Pandroid.testInstrumentationRunnerArguments.class=com.v2ray.ang.ui.server.ProxyChainEditorTest
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: cd xray/V2rayNG && ./gradlew :app:connectedPlaystoreDebugAndroidTest -PABI_FILTERS=x86_64 -Pandroid.testInstrumentationRunnerArguments.class=com.v2ray.ang.ui.server.ProxyChainEditorTest
 
       - name: Print Android test results
         if: always()
