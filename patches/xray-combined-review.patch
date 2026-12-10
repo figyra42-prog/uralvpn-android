@@ -212,6 +212,34 @@ index e4043fc7..b40f3769 100644
      }
  
      /**
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/SettingsItem.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/SettingsItem.kt
+index 98d68411..5d1efa75 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/SettingsItem.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/SettingsItem.kt
+@@ -132,7 +132,9 @@ fun SettingsEditItem(
+     modifier: Modifier = Modifier,
+     enabled: Boolean = true,
+     isPassword: Boolean = false,
+-    keyboardNumber: Boolean = false
++    keyboardNumber: Boolean = false,
++    dialogTitle: String = title,
++    fieldLabel: String = title,
+ ) {
+     var showDialog by remember { mutableStateOf(false) }
+     val description = if (isPassword) {
+@@ -155,10 +157,10 @@ fun SettingsEditItem(
+     if (showDialog) {
+         var text by remember { mutableStateOf(value) }
+         InputDialog(
+-            title = title,
++            title = dialogTitle,
+             fields = listOf(
+                 InputField(
+-                    label = title,
++                    label = fieldLabel,
+                     value = text,
+                     visualTransformation = VisualTransformation.None
+                 )
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
 index e6fee84d..2e8425bf 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
@@ -369,7 +397,7 @@ index 00000000..7bc58387
 +    return port?.takeIf { it in 1..65535 }
 +}
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
-index 5ff61cb1..cef77956 100644
+index 5ff61cb1..eee62782 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
 @@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
@@ -427,13 +455,15 @@ index 5ff61cb1..cef77956 100644
                  SettingsListItem(
                      title = stringResource(R.string.title_pref_dns_preset),
                      entries = dnsPresetEntries,
-@@ -457,6 +481,25 @@ fun SettingsScreen(
+@@ -457,6 +481,27 @@ fun SettingsScreen(
                          onValueChanged = { remoteDns = it }
                      )
                  }
 +                SettingsEditItem(
 +                    title = stringResource(R.string.title_pref_domestic_dns),
 +                    value = routingDirectDns,
++                    dialogTitle = stringResource(R.string.dialog_title_direct_dns),
++                    fieldLabel = stringResource(R.string.field_label_dns_server_address),
 +                    onValueChanged = { input ->
 +                        val addresses = SettingsManager.parseDirectDnsServers(input)
 +                        if (addresses == null) {
@@ -454,7 +484,7 @@ index 5ff61cb1..cef77956 100644
  
              SettingsMenuItem(
 diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
-index 987a8f86..f4b50977 100644
+index 987a8f86..b3e14ad3 100644
 --- a/V2rayNG/app/src/main/res/values-ar/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
 @@ -25,6 +25,8 @@
@@ -476,8 +506,17 @@ index 987a8f86..f4b50977 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +273,8 @@
+     <string name="title_pref_vpn_mtu">قيمة MTU لشبكة VPN (الافتراضي 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS المباشر (اختياري)</string>
++    <string name="dialog_title_direct_dns">DNS مباشر</string>
++    <string name="field_label_dns_server_address">عنوان خادم DNS</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">تعيينات مضيفي DNS (التنسيق: domain:address,…)</string>
 diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
-index 1138e48e..6b94500a 100644
+index 1138e48e..bdf92b02 100644
 --- a/V2rayNG/app/src/main/res/values-az/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-az/strings.xml
 @@ -25,6 +25,8 @@
@@ -499,8 +538,17 @@ index 1138e48e..6b94500a 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +273,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (standart 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">Birbaşa DNS (istəyə bağlı)</string>
++    <string name="dialog_title_direct_dns">Birbaşa DNS</string>
++    <string name="field_label_dns_server_address">DNS serverinin ünvanı</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS host mənsubiyyətləri (format: domen:ünvan,…)</string>
 diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
-index 52d89ed4..0a4a49e7 100644
+index 52d89ed4..e9111f6c 100644
 --- a/V2rayNG/app/src/main/res/values-bn/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
 @@ -25,6 +25,8 @@
@@ -522,8 +570,17 @@ index 52d89ed4..0a4a49e7 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +273,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (ডিফল্ট 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">সরাসরি DNS (ঐচ্ছিক)</string>
++    <string name="dialog_title_direct_dns">সরাসরি DNS</string>
++    <string name="field_label_dns_server_address">DNS সার্ভারের ঠিকানা</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS হোস্ট ম্যাপিং (বিন্যাস: domain:address,…)</string>
 diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
-index 7eb439d1..bcfe9a35 100644
+index 7eb439d1..2c298bfb 100644
 --- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
 @@ -25,6 +25,8 @@
@@ -545,8 +602,17 @@ index 7eb439d1..bcfe9a35 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +273,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (پؽش فرز 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS موستقیم (اختیاری)</string>
++    <string name="dialog_title_direct_dns">DNS مستقیم</string>
++    <string name="field_label_dns_server_address">آدرس سرور DNS</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">هاستا DNS (قالوو: domain:address,…)</string>
 diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
-index 3ba973bd..563a0f81 100644
+index 3ba973bd..c284872a 100644
 --- a/V2rayNG/app/src/main/res/values-fa/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
 @@ -25,6 +25,8 @@
@@ -568,8 +634,17 @@ index 3ba973bd..563a0f81 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +273,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (پیش‌فرض 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS مستقیم (اختیاری)</string>
++    <string name="dialog_title_direct_dns">DNS مستقیم</string>
++    <string name="field_label_dns_server_address">نشانی سرور DNS</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">نگاشت‌های میزبان DNS (قالب: domain:address,…)</string>
 diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
-index 699e4e21..17d9438e 100644
+index 699e4e21..0d1146db 100644
 --- a/V2rayNG/app/src/main/res/values-ru/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
 @@ -25,6 +25,8 @@
@@ -591,8 +666,17 @@ index 699e4e21..17d9438e 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -271,6 +274,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (по умолчанию 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS для прямых подключений (необязательно)</string>
++    <string name="dialog_title_direct_dns">Прямой DNS</string>
++    <string name="field_label_dns_server_address">Адрес DNS-сервера</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">Сопоставления DNS (формат: domain:address,…)</string>
 diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
-index 39b1eb71..3168d309 100644
+index 39b1eb71..88a6e598 100644
 --- a/V2rayNG/app/src/main/res/values-vi/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
 @@ -25,6 +25,8 @@
@@ -614,8 +698,17 @@ index 39b1eb71..3168d309 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +273,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (mặc định 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">DNS cho kết nối trực tiếp (không bắt buộc)</string>
++    <string name="dialog_title_direct_dns">DNS trực tiếp</string>
++    <string name="field_label_dns_server_address">Địa chỉ máy chủ DNS</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">Ánh xạ máy chủ DNS (định dạng: domain:address,…)</string>
 diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
-index 65f72e66..06e85e05 100644
+index 65f72e66..39858687 100644
 --- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
 @@ -25,6 +25,8 @@
@@ -637,8 +730,17 @@ index 65f72e66..06e85e05 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +273,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (默认 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">直连 DNS（可选）</string>
++    <string name="dialog_title_direct_dns">直连 DNS</string>
++    <string name="field_label_dns_server_address">DNS 服务器地址</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS 主机映射（格式：domain:address,…）</string>
 diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
-index fe383646..2956cf3b 100644
+index fe383646..3a96f068 100644
 --- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
 @@ -25,6 +25,8 @@
@@ -660,8 +762,17 @@ index fe383646..2956cf3b 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -270,6 +273,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (預設 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">直接連線 DNS（可選）</string>
++    <string name="dialog_title_direct_dns">直連 DNS</string>
++    <string name="field_label_dns_server_address">DNS 伺服器位址</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS 主機對應（格式：domain:address,…）</string>
 diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
-index 597267a7..d6c0708b 100644
+index 597267a7..54070f16 100644
 --- a/V2rayNG/app/src/main/res/values/strings.xml
 +++ b/V2rayNG/app/src/main/res/values/strings.xml
 @@ -25,6 +25,8 @@
@@ -683,6 +794,15 @@ index 597267a7..d6c0708b 100644
      <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
      <string name="dns_preset_google">Google (8.8.8.8)</string>
      <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
+@@ -271,6 +274,8 @@
+     <string name="title_pref_vpn_mtu">VPN MTU (default 1500)</string>
+ 
+     <string name="title_pref_domestic_dns">Direct DNS (optional)</string>
++    <string name="dialog_title_direct_dns">Direct DNS</string>
++    <string name="field_label_dns_server_address">DNS server address</string>
+     <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
+ 
+     <string name="title_pref_dns_hosts">DNS host mappings (format: domain:address,…)</string>
 diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/HttpInboundTest.kt
 new file mode 100644
 index 00000000..493b03f9
