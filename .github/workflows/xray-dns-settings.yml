@@ -1,7 +1,7 @@
 name: UralVPN DNS settings APK
 on:
   push:
-    branches: [test/xray-dns-settings]
+    branches: [test/xray-dns-settings-fix]
 permissions:
   contents: write
 jobs:
@@ -28,9 +28,9 @@ jobs:
         run: |
           git apply --check "$GITHUB_WORKSPACE/build/patches/dns-settings.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/dns-settings.patch"
-          sed -i 's/applicationId = "app.uralvpn.next"/applicationId = "app.uralvpn.next.dnstest"/' V2rayNG/app/build.gradle.kts
-          sed -i 's/>UralVPN<\//>UralVPN DNS Test<\//' V2rayNG/app/src/main/res/values/strings.xml
-          grep -q 'applicationId = "app.uralvpn.next.dnstest"' V2rayNG/app/build.gradle.kts
+          sed -i 's/applicationId = "app.uralvpn.next"/applicationId = "app.uralvpn.next.dnsfix"/' V2rayNG/app/build.gradle.kts
+          sed -i 's/>UralVPN<\//>UralVPN DNS Test 2<\//' V2rayNG/app/src/main/res/values/strings.xml
+          grep -q 'applicationId = "app.uralvpn.next.dnsfix"' V2rayNG/app/build.gradle.kts
           sed -i '/getByName("debug") {/,/^        }/d' V2rayNG/app/build.gradle.kts
 
       - name: Setup Android SDK
@@ -110,7 +110,7 @@ jobs:
 
       - name: Assemble test APK
         working-directory: xray/V2rayNG
-        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=169 -PappVersionName=1.2.11-dns-test
+        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=170 -PappVersionName=1.2.11-dns-test.2
 
       - name: Verify and prepare the universal APK
         run: |
@@ -119,8 +119,8 @@ jobs:
           cp "$D"/*universal*.apk UralVPN-DNS-Test.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify UralVPN-DNS-Test.apk
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging UralVPN-DNS-Test.apk > badging.txt
-          grep -q "package: name='app.uralvpn.next.dnstest'" badging.txt
-          grep -q "versionName='1.2.11-dns-test'" badging.txt
+          grep -q "package: name='app.uralvpn.next.dnsfix'" badging.txt
+          grep -q "versionName='1.2.11-dns-test.2'" badging.txt
           sha256sum UralVPN-DNS-Test.apk > "${RUNNER_TEMP}/uralvpn-review-sha256.txt"
           cat "${RUNNER_TEMP}/uralvpn-review-sha256.txt"
 
@@ -128,6 +128,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create test-xray-dns-settings UralVPN-DNS-Test.apk -R "$GITHUB_REPOSITORY" \
+          gh release create test-xray-dns-settings-fix UralVPN-DNS-Test.apk -R "$GITHUB_REPOSITORY" \
             --draft --prerelease --target "$GITHUB_SHA" --title 'UralVPN — проверка настроек DNS' \
             --notes 'Проверка DNS для прямых подключений на базе 1.2.11.'

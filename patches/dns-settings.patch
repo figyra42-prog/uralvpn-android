@@ -1,12 +1,25 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 40044b07..17c254da 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -82,6 +82,7 @@ object AppConfig {
+     const val PREF_SOCKS_ENABLE_UDP = "pref_socks_enable_udp"
+     const val PREF_REMOTE_DNS = "pref_remote_dns"
+     const val PREF_DOMESTIC_DNS = "pref_domestic_dns"
++    const val PREF_ROUTING_DIRECT_DNS = "pref_routing_direct_dns"
+     const val PREF_DNS_HOSTS = "pref_dns_hosts"
+     const val PREF_DELAY_TEST_URL = "pref_delay_test_url"
+     const val PREF_IP_API_URL = "pref_ip_api_url"
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
-index 281353f6..55211717 100644
+index 281353f6..ad060d87 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
-@@ -881,14 +881,30 @@ object CoreConfigManager {
+@@ -881,14 +881,31 @@ object CoreConfigManager {
          val domesticDns = SettingsManager.getDomesticDnsServers()
  
          val hosts = buildDnsHostsFromRoutingRules(configContext)
-+        val userDnsRules = if (SettingsManager.getConfiguredDirectDnsServers().isNotEmpty()) {
++        val userDirectDns = SettingsManager.getRoutingDirectDnsServers()
++        val userDnsRules = if (userDirectDns.isNotEmpty()) {
 +            userDnsRoutingRules(
 +                directText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_DIRECT_DOMAINS).orEmpty(),
 +                proxyText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty(),
@@ -18,7 +31,7 @@ index 281353f6..55211717 100644
 +            rules = userDnsRules,
 +            servers = servers,
 +            remoteDns = remoteDns,
-+            domesticDns = domesticDns,
++            domesticDns = userDirectDns,
 +            tagPrefix = "${AppConfig.TAG_DOMESTIC_DNS}_user",
 +        )
          val cnDomesticDnsTags = buildDnsCnModeFromRoutingRules(configContext, servers, domesticDns)
@@ -34,7 +47,7 @@ index 281353f6..55211717 100644
  
          remoteDns.forEach { servers.add(it) }
  
-@@ -1018,17 +1034,18 @@ object CoreConfigManager {
+@@ -1018,17 +1035,18 @@ object CoreConfigManager {
      }
  
      private fun buildDnsFromRoutingRules(
@@ -83,7 +96,7 @@ index 00000000..24a090ee
 +    }
 +}
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
-index e4043fc7..75fd6758 100644
+index e4043fc7..b40f3769 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
 @@ -362,13 +362,22 @@ object SettingsManager {
@@ -101,8 +114,8 @@ index e4043fc7..75fd6758 100644
 +        return servers.ifEmpty { listOf(AppConfig.DNS_DIRECT) }
 +    }
 +
-+    fun getConfiguredDirectDnsServers(): List<String> =
-+        parseDirectDnsServers(MmkvManager.decodeSettingsString(AppConfig.PREF_DOMESTIC_DNS).orEmpty())
++    fun getRoutingDirectDnsServers(): List<String> =
++        parseDirectDnsServers(MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_DIRECT_DNS).orEmpty())
 +            .orEmpty()
 +
 +    fun parseDirectDnsServers(value: String): List<String>? {
@@ -116,7 +129,7 @@ index e4043fc7..75fd6758 100644
  
      /**
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
-index 5ff61cb1..02fcb1b7 100644
+index 5ff61cb1..5a92580f 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
 @@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
@@ -137,19 +150,28 @@ index 5ff61cb1..02fcb1b7 100644
  import com.v2ray.ang.root.RootManager
  import com.v2ray.ang.ui.base.BaseComponentActivity
  import com.v2ray.ang.ui.compose.AppTopBar
+@@ -227,7 +230,7 @@ fun SettingsScreen(
+     var dnsCustomSelected by rememberSaveable {
+         mutableStateOf(DnsPreset.keyFor(remoteDns) == DnsPreset.CUSTOM)
+     }
+-    var domesticDns by rememberMmkvString(AppConfig.PREF_DOMESTIC_DNS, "")
++    var routingDirectDns by rememberMmkvString(AppConfig.PREF_ROUTING_DIRECT_DNS, "")
+     var dnsHosts by rememberMmkvString(AppConfig.PREF_DNS_HOSTS, "")
+     var coreLogLevel by rememberMmkvString(AppConfig.PREF_LOGLEVEL, "warning")
+     var outboundResolveMethod by rememberMmkvString(AppConfig.PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD, AppConfig.DEFAULT_OUTBOUND_DOMAIN_RESOLVE_METHOD)
 @@ -457,6 +460,25 @@ fun SettingsScreen(
                          onValueChanged = { remoteDns = it }
                      )
                  }
 +                SettingsEditItem(
 +                    title = stringResource(R.string.title_pref_domestic_dns),
-+                    value = domesticDns,
++                    value = routingDirectDns,
 +                    onValueChanged = { input ->
 +                        val addresses = SettingsManager.parseDirectDnsServers(input)
 +                        if (addresses == null) {
 +                            viewModel.toastError(R.string.toast_failure)
 +                        } else {
-+                            domesticDns = addresses.joinToString(",")
++                            routingDirectDns = addresses.joinToString(",")
 +                            if (addresses.isNotEmpty()) localDns = true
 +                        }
 +                    },
