@@ -1,7 +1,7 @@
 name: UralVPN 1.2.11 port test
 on:
   push:
-    branches: [test/xray-1211-port]
+    branches: [test/xray-1211-port-message]
 permissions:
   contents: write
 jobs:
@@ -88,7 +88,7 @@ jobs:
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
           chmod 755 gradlew
-          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
 
       - name: Download flag assets
@@ -110,7 +110,7 @@ jobs:
 
       - name: Assemble test APK
         working-directory: xray/V2rayNG
-        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=168 -PappVersionName=1.2.11-port-test
+        run: ./gradlew :app:assemblePlaystoreDebug -PbuildNumber=169 -PappVersionName=1.2.11-port-message-test
 
       - name: Verify test package
         run: |
@@ -119,12 +119,12 @@ jobs:
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$APK"
             "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$APK" > badging.txt
             grep -q "package: name='app.uralvpn.next.porttest'" badging.txt
-            grep -q "versionName='1.2.11-port-test'" badging.txt
+            grep -q "versionName='1.2.11-port-message-test'" badging.txt
           done
 
       - uses: actions/upload-artifact@v5
         with:
-          name: UralVPN-Xray-1.2.11-port-test
+          name: UralVPN-Xray-1.2.11-port-message-test
           path: xray/V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
           if-no-files-found: error
 
@@ -137,10 +137,10 @@ jobs:
           cp "$D"/*arm64-v8a*.apk UralVPN-Port-Test-arm64.apk
           cp "$D"/*universal*.apk UralVPN-Port-Test-universal.apk
           sha256sum UralVPN-Port-Test-*.apk > SHA256SUMS.txt
-          TAG=test-xray-1211-port
+          TAG=test-xray-1211-port-message
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             test "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
             gh release upload "$TAG" UralVPN-Port-Test-arm64.apk UralVPN-Port-Test-universal.apk SHA256SUMS.txt -R "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" UralVPN-Port-Test-arm64.apk UralVPN-Port-Test-universal.apk SHA256SUMS.txt               -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA"               --title 'UralVPN 1.2.11 — тест настройки порта'               --notes 'Настройка локального HTTP-порта на базе публичной 1.2.11. Устанавливается рядом с рабочим приложением.'
+            gh release create "$TAG" UralVPN-Port-Test-arm64.apk UralVPN-Port-Test-universal.apk SHA256SUMS.txt               -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA"               --title 'UralVPN 1.2.11 — тест настройки порта'               --notes 'Настройка локального HTTP-порта и сообщение о занятом порте на базе публичной 1.2.11. Устанавливается рядом с рабочим приложением.'
           fi
