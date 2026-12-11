@@ -1,0 +1,316 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index edd9505b..5b9e159b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -62,6 +62,8 @@ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.semantics.stateDescription
+ import androidx.compose.ui.text.style.LineBreak
+@@ -148,9 +150,11 @@ fun GroupPagerPage(
+         onMoreServer,
+         onDetailsServer,
+         onRemoveServer,
++        groupId,
+     ) {
+         ServerRowActions(
+             select = onSelectServer,
++            ping = { guid -> mainViewModel.testServerRealPing(groupId, guid) },
+             edit = onEditServer,
+             share = onShareServer,
+             more = onMoreServer,
+@@ -201,6 +205,7 @@ fun GroupPagerPage(
+ 
+ internal class ServerRowActions(
+     val select: (String) -> Unit,
++    val ping: (String) -> Unit,
+     val edit: (String, ProfileItem) -> Unit,
+     val share: (String, ProfileItem) -> Unit,
+     val more: (String, ProfileItem) -> Unit,
+@@ -606,6 +611,7 @@ private fun AutopilotCard(
+     stackDetails: Boolean,
+     onClick: () -> Unit,
+     onLongClick: () -> Unit,
++    onPingClick: () -> Unit,
+     dragHandleModifier: Modifier? = null,
+ ) {
+     val shape = RoundedCornerShape(18.dp)
+@@ -683,12 +689,12 @@ private fun AutopilotCard(
+             }
+             if (stackDetails) {
+                 Spacer(Modifier.height(4.dp))
+-                ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.bodySmall)
++                ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.bodySmall, onClick = onPingClick)
+             }
+         }
+         if (!stackDetails) {
+             Spacer(Modifier.width(8.dp))
+-            ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.bodySmall)
++            ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.bodySmall, onClick = onPingClick)
+         }
+     }
+ }
+@@ -725,6 +731,7 @@ internal fun ServerListItem(
+             stackDetails = stackDetails,
+             onClick = { actions.select(row.guid) },
+             onLongClick = { actions.details(row.guid, row.profile) },
++            onPingClick = { actions.ping(row.guid) },
+             dragHandleModifier = dragHandleModifier,
+         )
+         return
+@@ -840,12 +847,12 @@ internal fun ServerListItem(
+             }
+             if (stackDetails) {
+                 Spacer(Modifier.height(4.dp))
+-                ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.labelLarge)
++                ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.labelLarge, onClick = { actions.ping(row.guid) })
+             }
+         }
+         if (!stackDetails) {
+             Spacer(Modifier.width(8.dp))
+-            ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.labelLarge)
++            ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.labelLarge, onClick = { actions.ping(row.guid) })
+         }
+     }
+ }
+@@ -857,25 +864,36 @@ private fun ServerLatencyLabel(
+     result: String,
+     isTesting: Boolean,
+     textStyle: TextStyle,
++    onClick: () -> Unit,
+ ) {
+-    if (ServerPingDisplay.showSpinner(isTesting, delayMillis)) {
+-        CircularProgressIndicator(
+-            modifier = Modifier.size(16.dp),
+-            strokeWidth = 1.5.dp,
+-            color = MaterialTheme.colorScheme.primary,
+-        )
+-    } else {
+-        Text(
+-            text = result.ifEmpty { "—" },
+-            style = textStyle,
+-            maxLines = 1,
+-            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = textStyle.fontSize),
+-            color = when {
+-                delayMillis < 0L -> colorPingRed
+-                delayMillis > 0L -> pingGoodColor()
+-                else -> MaterialTheme.colorScheme.onSurfaceVariant
+-            },
+-        )
++    val pingThis = stringResource(R.string.server_ping_this)
++    Box(
++        modifier = Modifier
++            .clip(RoundedCornerShape(8.dp))
++            .clickable(onClick = onClick, role = Role.Button)
++            .semantics { contentDescription = pingThis }
++            .padding(horizontal = 4.dp, vertical = 4.dp),
++        contentAlignment = Alignment.Center,
++    ) {
++        if (ServerPingDisplay.showSpinner(isTesting, delayMillis)) {
++            CircularProgressIndicator(
++                modifier = Modifier.size(16.dp),
++                strokeWidth = 1.5.dp,
++                color = MaterialTheme.colorScheme.primary,
++            )
++        } else {
++            Text(
++                text = result.ifEmpty { "—" },
++                style = textStyle,
++                maxLines = 1,
++                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = textStyle.fontSize),
++                color = when {
++                    delayMillis < 0L -> colorPingRed
++                    delayMillis > 0L -> pingGoodColor()
++                    else -> MaterialTheme.colorScheme.onSurfaceVariant
++                },
++            )
++        }
+     }
+ }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 5211b83f..03dd5fb9 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -1134,6 +1134,57 @@ class MainViewModel(
+         }
+     }
+ 
++    /**
++     * Tests one location of the group without touching the results of the others.
++     * Only the tapped row shows a spinner while its single probe runs.
++     */
++    fun testServerRealPing(groupId: String, guid: String) {
++        if (groupId.isEmpty()) return
++        if (uiState.value.selectedGroupId != groupId) return
++        if (currentServers().none { it.guid == guid }) return
++        cancelAllPingInternal()
++        mutableServerGroupState(groupId).update { current ->
++            current.copy(
++                servers = current.servers.map { srv ->
++                    if (srv.guid != guid || srv.testDelayMillis == 0L) srv
++                    else srv.copy(testDelayMillis = 0L)
++                },
++                rows = current.rows.map { row ->
++                    if (row.guid != guid || row.testDelayMillis == 0L) row
++                    else row.copy(testDelayMillis = 0L)
++                }
++            )
++        }
++        val pingScope = AutoPingPolicy.Scope(groupId, setOf(guid), pingNetworkVersion)
++        val request = testRequests.beginBulk(groupId, pingScope)
++        lastCompletedPing = null
++        val message = TestServiceMessage(
++            key = AppConfig.MSG_MEASURE_CONFIG_START,
++            subscriptionId = groupId,
++            serverGuids = listOf(guid),
++        )
++        _uiState.update {
++            it.copy(
++                isTesting = true,
++                status = MainStatus.Testing
++            )
++        }
++        bulkTestJob = viewModelScope.launch {
++            withContext(ioDispatcher) {
++                dataSource.clearAllTestDelayResults(listOf(guid))
++                cacheMutex.withLock {
++                    groupDataCache[groupId]?.let { cached ->
++                        groupDataCache[groupId] = cached.map { srv ->
++                            if (srv.guid != guid || srv.testDelayMillis == 0L) srv
++                            else srv.copy(testDelayMillis = 0L)
++                        }
++                    }
++                }
++            }
++            dataSource.sendMsg2TestService(message, request.id)
++        }
++    }
++
+     private fun cancelPendingTestResults() {
+         testResultFlushJob?.cancel()
+         testResultFlushJob = null
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 7ee4bfa5..2daae617 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -419,6 +419,7 @@
+     <string name="connection_test_testing_count">جارٍ اختبار %d من التكوينات…</string>
+     <string name="connection_test_available">تم الاتصال بنجاح خلال %1$s</string>
+     <string name="server_test_delay_value">%1$d ملي ثانية</string>
++    <string name="server_ping_this">اختبار زمن استجابة هذا الموقع</string>
+     <string name="connection_test_error">فشل اختبار الاتصال: %s</string>
+     <string name="connection_test_fail">الإنترنت غير متاح</string>
+     <string name="connection_test_error_status_code">رمز الخطأ: #%d</string>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index a3a32e68..a6f1a79a 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -415,6 +415,7 @@
+     <string name="connection_test_testing_count">%d konfiqurasiya yoxlanılır…</string>
+     <string name="connection_test_available">Bağlantı %1$s ərzində uğurla quruldu</string>
+     <string name="server_test_delay_value">%1$d ms</string>
++    <string name="server_ping_this">Bu məkanın gecikməsini yoxla</string>
+     <string name="connection_test_error">Bağlantı sınağı uğursuz oldu: %s</string>
+     <string name="connection_test_fail">İnternet əlçatmazdır</string>
+     <string name="connection_test_error_status_code">Xəta kodu: #%d</string>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index b80171b3..15d06377 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -415,6 +415,7 @@
+     <string name="connection_test_testing_count">%dটি কনফিগারেশন পরীক্ষা করা হচ্ছে…</string>
+     <string name="connection_test_available">সংযোগ সফল হয়েছে; সময় লেগেছে %1$s</string>
+     <string name="server_test_delay_value">%1$d মিলিসেকেন্ড</string>
++    <string name="server_ping_this">এই অবস্থানের বিলম্ব পরীক্ষা করুন</string>
+     <string name="connection_test_error">সংযোগ পরীক্ষা ব্যর্থ: %s</string>
+     <string name="connection_test_fail">ইন্টারনেট উপলব্ধ নয়</string>
+     <string name="connection_test_error_status_code">ত্রুটি কোড: #%d</string>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 3a90a472..0ecf4eee 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -415,6 +415,7 @@
+     <string name="connection_test_testing_count">%d کانفیگ هونی آزمایش ابۊ…</string>
+     <string name="connection_test_available">مووفق بی: منپیز %1$s تۊل کشی</string>
+     <string name="server_test_delay_value">%1$d میلی‌سانیه</string>
++    <string name="server_ping_this">تأخیر این موقعیت را آزمایش کن</string>
+     <string name="connection_test_error">منپیز و اینترنتن نجوست: %s</string>
+     <string name="connection_test_fail">اینترنت من دسرس نؽ</string>
+     <string name="connection_test_error_status_code">کود ختا: #%d</string>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 32324130..fce455ca 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -415,6 +415,7 @@
+     <string name="connection_test_testing_count">تست کردن %d کانفیگ…</string>
+     <string name="connection_test_available">اتصال در %1$s با موفقیت برقرار شد</string>
+     <string name="server_test_delay_value">%1$d میلی‌ثانیه</string>
++    <string name="server_ping_this">تأخیر این موقعیت را آزمایش کن</string>
+     <string name="connection_test_error">آزمایش اتصال ناموفق بود: %s</string>
+     <string name="connection_test_fail">اینترنت در دسترس نیست</string>
+     <string name="connection_test_error_status_code">کد خطا: #%d</string>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 76d23029..9de2a4c9 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -420,6 +420,7 @@
+     <string name="connection_test_testing_count">Проверка профилей (%d)…</string>
+     <string name="connection_test_available">Соединение установлено за %1$s</string>
+     <string name="server_test_delay_value">%1$d мс</string>
++    <string name="server_ping_this">Проверить задержку этой локации</string>
+     <string name="server_test_delay_na">н/д</string>
+     <string name="connection_test_error">Ошибка проверки соединения: %s</string>
+     <string name="connection_test_fail">Интернет недоступен</string>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 25771166..5792761e 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -413,6 +413,7 @@
+     <string name="connection_test_testing_count">Đang kiểm tra %d cấu hình…</string>
+     <string name="connection_test_available">Kết nối thành công sau %1$s</string>
+     <string name="server_test_delay_value">%1$d mili giây</string>
++    <string name="server_ping_this">Kiểm tra độ trễ của vị trí này</string>
+     <string name="connection_test_error">Kiểm tra kết nối thất bại: %s</string>
+     <string name="connection_test_fail">Không thể truy cập Internet</string>
+     <string name="connection_test_error_status_code">Mã lỗi: #%d</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 13f87449..22a770fb 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -413,6 +413,7 @@
+     <string name="connection_test_testing_count">测试 %d 个配置中…</string>
+     <string name="connection_test_available">"连接成功：延时 %1$s"</string>
+     <string name="server_test_delay_value">%1$d ms</string>
++    <string name="server_ping_this">测试此位置的延迟</string>
+     <string name="connection_test_error">连接测试失败：%s</string>
+     <string name="connection_test_fail">无法访问互联网</string>
+     <string name="connection_test_error_status_code">错误码：#%d</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index e8d6e33d..375ac8c8 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -413,6 +413,7 @@
+     <string name="connection_test_testing_count">正在測試 %d 個設定…</string>
+     <string name="connection_test_available">"連線成功：延遲 %1$s"</string>
+     <string name="server_test_delay_value">%1$d ms</string>
++    <string name="server_ping_this">測試此位置的延遲</string>
+     <string name="connection_test_error">連線測試失敗：%s</string>
+     <string name="connection_test_fail">"無法使用網際網路"</string>
+     <string name="connection_test_error_status_code">錯誤碼：#%d</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 6af13326..1f41943b 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -416,6 +416,7 @@
+     <string name="connection_test_testing_count">Testing %d configs…</string>
+     <string name="connection_test_available">Connection succeeded in %1$s</string>
+     <string name="server_test_delay_value">%1$d ms</string>
++    <string name="server_ping_this">Test this location</string>
+     <string name="server_test_delay_na">n/a</string>
+     <string name="connection_test_error">Connection test failed: %s</string>
+     <string name="connection_test_fail">Internet unavailable</string>
