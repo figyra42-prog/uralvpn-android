@@ -100,10 +100,10 @@ index 00000000..fc201014
 +}
 diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
 new file mode 100644
-index 00000000..aebc4172
+index 00000000..ca259a3d
 --- /dev/null
 +++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,210 @@
 +package com.v2ray.ang.ui.server
 +
 +import android.net.VpnService
@@ -114,6 +114,8 @@ index 00000000..aebc4172
 +import androidx.core.content.ContextCompat
 +import androidx.compose.ui.test.hasSetTextAction
 +import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
++import androidx.compose.ui.test.onNodeWithText
++import androidx.compose.ui.test.assertIsDisplayed
 +import androidx.compose.ui.test.onNodeWithContentDescription
 +import androidx.compose.ui.test.performClick
 +import androidx.compose.ui.test.performScrollTo
@@ -149,6 +151,7 @@ index 00000000..aebc4172
 +
 +    @Test
 +    fun editorSavesBothHopsAndRuntimeRejectsChainAfterRemoval() {
++        verifyRoutingNavigation()
 +        val entry = "Standalone test entry"
 +        val exit = "Standalone test exit"
 +        val name = "Standalone test chain"
@@ -197,6 +200,32 @@ index 00000000..aebc4172
 +        } finally {
 +            MmkvManager.removeServer(entryGuid)
 +            MmkvManager.removeServer(exitGuid)
++        }
++    }
++
++    private fun verifyRoutingNavigation() {
++        val instrumentation = InstrumentationRegistry.getInstrumentation()
++        val monitor = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
++        fun resumedActivity(): android.app.Activity? {
++            var activity: android.app.Activity? = null
++            instrumentation.runOnMainSync {
++                activity = monitor.getActivitiesInStage(
++                    androidx.test.runner.lifecycle.Stage.RESUMED
++                ).singleOrNull()
++            }
++            return activity
++        }
++        ActivityScenario.launch(com.v2ray.ang.ui.routing.UralRoutingActivity::class.java).use {
++            compose.onNodeWithText(context.getString(R.string.routing_apps_title)).performClick()
++            compose.waitUntil(10000) {
++                resumedActivity() is com.v2ray.ang.ui.perappproxy.PerAppProxyActivity
++            }
++            androidx.test.espresso.Espresso.pressBack()
++            compose.onNodeWithText(context.getString(R.string.routing_chain_title)).performClick()
++            compose.waitUntil(10000) { resumedActivity() is ServerProxyChainActivity }
++            compose.onNodeWithText(context.getString(R.string.routing_chain_help)).assertIsDisplayed()
++            androidx.test.espresso.Espresso.pressBack()
++            compose.onNodeWithText(context.getString(R.string.routing_sites_title)).assertIsDisplayed()
 +        }
 +    }
 +
