@@ -3,7 +3,8 @@ set -euo pipefail
 
 cd "$GITHUB_WORKSPACE"
 package=app.uralvpn.next
-gh release download v1.2.12 -R "$GITHUB_REPOSITORY" -p UralVPN-universal.apk -D baseline
+mkdir -p baseline
+curl -fsSL --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.2.12/UralVPN-universal.apk" -o baseline/UralVPN-universal.apk
 adb install baseline/UralVPN-universal.apk
 before=$(adb shell dumpsys package "$package" | tr -d '\r')
 grep -Fq 'versionCode=4001177 ' <<<"$before"
