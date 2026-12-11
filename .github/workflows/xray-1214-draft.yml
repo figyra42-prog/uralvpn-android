@@ -36,6 +36,12 @@ jobs:
           git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
 
+      - name: Remove the duplicate routing entry from settings
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-settings.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-settings.patch"
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:

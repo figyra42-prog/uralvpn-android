@@ -1,0 +1,41 @@
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -56,7 +56,6 @@
+ import com.v2ray.ang.ui.compose.SettingsSwitchItem
+ import com.v2ray.ang.ui.compose.ThemeManager
+ import com.v2ray.ang.ui.compose.verticalScrollbar
+-import com.v2ray.ang.ui.routing.UralRoutingActivity
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+ import kotlinx.coroutines.launch
+@@ -133,9 +132,6 @@
+             onModeHelpClicked = { Utils.openUri(this, AppConfig.APP_WIKI_MODE) },
+             onSystemVpnSettingsClicked = ::openSystemVpnSettings,
+             onBatteryOptimizationClicked = ::openBatteryOptimizationSettings,
+-            onRoutingClicked = {
+-                startActivity(Intent(this, UralRoutingActivity::class.java))
+-            }
+         )
+     }
+ }
+@@ -150,7 +146,6 @@
+     onModeHelpClicked: () -> Unit,
+     onSystemVpnSettingsClicked: () -> Unit,
+     onBatteryOptimizationClicked: () -> Unit,
+-    onRoutingClicked: () -> Unit
+ ) {
+     val scrollState = rememberScrollState()
+     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+@@ -414,12 +409,6 @@
+                     checked = ipv6Enabled,
+                     onCheckedChange = { ipv6Enabled = it }
+                 )
+-                SettingsMenuItem(
+-                    icon = painterResource(R.drawable.ic_outline_filter_alt_24),
+-                    title = stringResource(R.string.title_ural_routing),
+-                    subtitle = stringResource(R.string.summary_ural_routing),
+-                    onClick = onRoutingClicked
+-                )
+                 SettingsSwitchItem(
+                     title = stringResource(R.string.title_pref_use_hev_tunnel),
+                     summary = stringResource(R.string.summary_pref_use_hev_tunnel),
