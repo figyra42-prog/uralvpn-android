@@ -12,6 +12,6 @@ install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
 test -n "$install_time"
 adb install -r delivery/UralVPN-universal.apk
 after=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001192 ' <<<"$after"
+grep -Fq 'versionCode=4001193 ' <<<"$after"
 grep -Fq "firstInstallTime=$install_time" <<<"$after"
 echo 'Android accepted the autopilot test build as an in-place update of 1.2.15.'

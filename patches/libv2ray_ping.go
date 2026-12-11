@@ -116,7 +116,7 @@ func MeasureConfigRoutingDelay(ConfigureFileContent string, url string, timeoutM
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
 	var minDur int64 = -1
 	var lastErr error
-	for attempt := 0; attempt < 4 && time.Now().Before(deadline); attempt++ {
+	for attempt := 0; attempt < 10 && time.Now().Before(deadline); attempt++ {
 		req, reqErr := http.NewRequest("GET", url, nil)
 		if reqErr != nil {
 			return -1, reqErr
@@ -137,7 +137,7 @@ func MeasureConfigRoutingDelay(ConfigureFileContent string, url string, timeoutM
 		} else {
 			lastErr = doErr
 		}
-		if minDur >= 0 && attempt >= 1 {
+		if minDur >= 0 && attempt >= 2 {
 			break
 		}
 		// The burst observatory needs a moment to probe the balancer members.
@@ -208,6 +208,14 @@ func rewriteInboundsForProbe(configJSON string) (string, int, error) {
 		})
 		root["inbounds"] = raw
 		socksPort = port
+	}
+	// Speed up the balancer warm-up on this probe-only core: the default 10s
+	// sampling would leave leastLoad without health data for the first probes.
+	if burst, ok := root["burstObservatory"].(map[string]interface{}); ok {
+		if pingCfg, ok := burst["pingConfig"].(map[string]interface{}); ok {
+			pingCfg["interval"] = "2s"
+			pingCfg["sampling"] = 1
+		}
 	}
 	out, err := json.Marshal(root)
 	if err != nil {

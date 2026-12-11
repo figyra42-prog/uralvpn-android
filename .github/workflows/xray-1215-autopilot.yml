@@ -8,9 +8,9 @@ concurrency:
 permissions:
   contents: write
 env:
-  BUILD_NUMBER: '192'
+  BUILD_NUMBER: '193'
   VERSION_NAME: '1.2.15'
-  RELEASE_TAG: v1.2.15-test192
+  RELEASE_TAG: v1.2.15-test193
 jobs:
   build:
     runs-on: ubuntu-latest
