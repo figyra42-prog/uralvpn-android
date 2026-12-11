@@ -1,0 +1,54 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+index cac74033..d96c4d63 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+@@ -87,6 +87,19 @@ object CoreNativeManager {
+         }
+     }
+ 
++    /**
++     * Measure latency through the config's own routing rules (inbounds, balancers)
++     * instead of the first outbound. Used for full-JSON profiles such as «Автопилот».
++     */
++    fun measureConfigRoutingDelay(config: String, testUrl: String): Long {
++        return try {
++            Libv2ray.measureConfigRoutingDelay(config, testUrl, 20000L)
++        } catch (e: Exception) {
++            LogUtil.e(AppConfig.TAG, "Failed to measure config routing delay", e)
++            -1L
++        }
++    }
++
+     /**
+      * Create a new core controller instance.
+      *
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
+index 91267a8f..6423e46d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
+@@ -199,10 +199,21 @@ class RealPingWorkerService(
+         if (!configResult.status) {
+             return ProbeResult(-1L)
+         }
+-        val totalMillis = CoreNativeManager.measureOutboundDelay(
+-            configResult.content,
+-            SettingsManager.getDelayTestUrl(),
+-        )
++        val testUrl = SettingsManager.getDelayTestUrl()
++        val profile = MmkvManager.decodeServerConfig(guid)
++        val rawConfig = if (profile?.configType == EConfigType.CUSTOM) {
++            MmkvManager.decodeServerRaw(guid).orEmpty()
++        } else {
++            ""
++        }
++        val totalMillis = if (rawConfig.contains("\"balancers\"")) {
++            // A full Xray JSON with balancers (e.g. «Автопилот»): measure through the
++            // config's routing so the probe follows the same path as real traffic and
++            // does not depend on the first outbound.
++            CoreNativeManager.measureConfigRoutingDelay(configResult.content, testUrl)
++        } else {
++            CoreNativeManager.measureOutboundDelay(configResult.content, testUrl)
++        }
+         if (totalMillis <= 0L) return ProbeResult(-1L)
+         return ProbeResult(totalMillis, connectMillis)
+     }

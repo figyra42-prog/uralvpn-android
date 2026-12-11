@@ -5,8 +5,12 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	neturl "net/url"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +82,226 @@ func MeasureOutboundDelayEx(ConfigureFileContent string, mode string, addr strin
 		defer defaultCancel()
 		return measureInstDelay(defaultCtx, inst, url)
 	}
+}
+
+// MeasureConfigRoutingDelay measures an HTTP request through the config's own inbounds,
+// so the request follows the config's routing rules and balancers instead of the
+// default (first) outbound that core.Dial uses. It is used for full-JSON profiles such
+// as «Автопилот», whose displayed ping must not depend on a single fallback location.
+//
+// Local inbound ports are replaced with free ports on 127.0.0.1; the built instance is
+// cached by the rewritten config so later probes reuse a warm burst observatory.
+func MeasureConfigRoutingDelay(ConfigureFileContent string, url string, timeoutMs int64) (int64, error) {
+	if timeoutMs <= 0 {
+		timeoutMs = 20000
+	}
+	rewritten, socksPort, err := rewriteInboundsForProbe(ConfigureFileContent)
+	if err != nil {
+		return -1, err
+	}
+	inst, release, err := acquireRoutingCore(rewritten)
+	if err != nil {
+		return -1, err
+	}
+	defer release()
+
+	proxyURL := neturl.URL{Scheme: "socks5", Host: fmt.Sprintf("127.0.0.1:%d", socksPort)}
+	tr := &http.Transport{
+		Proxy:               http.ProxyURL(&proxyURL),
+		TLSHandshakeTimeout: 6 * time.Second,
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 6 * time.Second}
+
+	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
+	var minDur int64 = -1
+	var lastErr error
+	for attempt := 0; attempt < 4 && time.Now().Before(deadline); attempt++ {
+		req, reqErr := http.NewRequest("GET", url, nil)
+		if reqErr != nil {
+			return -1, reqErr
+		}
+		start := time.Now()
+		resp, doErr := client.Do(req)
+		if doErr == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+				d := time.Since(start).Milliseconds()
+				if minDur < 0 || d < minDur {
+					minDur = d
+				}
+			} else {
+				lastErr = fmt.Errorf("invalid status: %s", resp.Status)
+			}
+		} else {
+			lastErr = doErr
+		}
+		if minDur >= 0 && attempt >= 1 {
+			break
+		}
+		// The burst observatory needs a moment to probe the balancer members.
+		time.Sleep(800 * time.Millisecond)
+	}
+	if minDur >= 0 {
+		return minDur, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no probe attempts left")
+	}
+	return -1, lastErr
+}
+
+// rewriteInboundsForProbe rebinds every local inbound to a free 127.0.0.1 port and
+// returns the rewritten config plus the port of the socks inbound used for probing.
+func rewriteInboundsForProbe(configJSON string) (string, int, error) {
+	var root map[string]interface{}
+	if err := json.Unmarshal([]byte(configJSON), &root); err != nil {
+		return "", 0, fmt.Errorf("config parse error: %w", err)
+	}
+	used := map[int]bool{}
+	freePort := func() int {
+		for port := 20000; port < 20500; port++ {
+			if used[port] {
+				continue
+			}
+			l, lerr := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+			if lerr != nil {
+				continue
+			}
+			l.Close()
+			used[port] = true
+			return port
+		}
+		return 0
+	}
+	socksPort := 0
+	if raw, ok := root["inbounds"].([]interface{}); ok {
+		for _, item := range raw {
+			ib, ok := item.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			port := freePort()
+			if port == 0 {
+				return "", 0, fmt.Errorf("no free local port for probe inbound")
+			}
+			ib["listen"] = "127.0.0.1"
+			ib["port"] = port
+			if proto, _ := ib["protocol"].(string); proto == "socks" && socksPort == 0 {
+				socksPort = port
+			}
+		}
+	}
+	if socksPort == 0 {
+		port := freePort()
+		if port == 0 {
+			return "", 0, fmt.Errorf("no free local port for probe inbound")
+		}
+		raw, _ := root["inbounds"].([]interface{})
+		raw = append(raw, map[string]interface{}{
+			"tag":      "ping-socks",
+			"listen":   "127.0.0.1",
+			"port":     port,
+			"protocol": "socks",
+			"settings": map[string]interface{}{"udp": false, "auth": "noauth"},
+		})
+		root["inbounds"] = raw
+		socksPort = port
+	}
+	out, err := json.Marshal(root)
+	if err != nil {
+		return "", 0, fmt.Errorf("config rebuild error: %w", err)
+	}
+	return string(out), socksPort, nil
+}
+
+var (
+	routingCoreMu    sync.Mutex
+	routingCoreCache = map[string]*coreCacheEntry{}
+)
+
+func acquireRoutingCore(configJSON string) (*core.Instance, func(), error) {
+	startCoreJanitor()
+	key := coreKey(configJSON)
+	routingCoreMu.Lock()
+	now := time.Now()
+	for k, entry := range routingCoreCache {
+		if entry.refs == 0 && now.Sub(entry.last) > coreIdleTimeout {
+			entry.inst.Close()
+			delete(routingCoreCache, k)
+		}
+	}
+	if entry, ok := routingCoreCache[key]; ok {
+		entry.refs++
+		entry.last = now
+		routingCoreMu.Unlock()
+		return entry.inst, func() { releaseRoutingCore(entry) }, nil
+	}
+	routingCoreMu.Unlock()
+
+	inst, err := buildRoutingCoreBounded(configJSON)
+	if err != nil {
+		return nil, func() {}, err
+	}
+
+	routingCoreMu.Lock()
+	if entry, ok := routingCoreCache[key]; ok {
+		entry.refs++
+		entry.last = time.Now()
+		routingCoreMu.Unlock()
+		inst.Close()
+		return entry.inst, func() { releaseRoutingCore(entry) }, nil
+	}
+	entry := &coreCacheEntry{inst: inst, last: time.Now(), refs: 1}
+	routingCoreCache[key] = entry
+	routingCoreMu.Unlock()
+	return inst, func() { releaseRoutingCore(entry) }, nil
+}
+
+func releaseRoutingCore(entry *coreCacheEntry) {
+	routingCoreMu.Lock()
+	entry.refs--
+	entry.last = time.Now()
+	routingCoreMu.Unlock()
+}
+
+func buildRoutingCoreBounded(configJSON string) (*core.Instance, error) {
+	buildSem <- struct{}{}
+	defer func() { <-buildSem }()
+
+	type buildResult struct {
+		inst *core.Instance
+		err  error
+	}
+	done := make(chan buildResult, 1)
+	go func() {
+		inst, err := buildRoutingCore(configJSON)
+		done <- buildResult{inst: inst, err: err}
+	}()
+	select {
+	case res := <-done:
+		return res.inst, res.err
+	case <-time.After(buildDeadline):
+		return nil, fmt.Errorf("core build timed out")
+	}
+}
+
+// buildRoutingCore keeps the inbounds and every app (router, observatory) so the
+// probe follows the same routing and balancer selection as real traffic.
+func buildRoutingCore(configJSON string) (*core.Instance, error) {
+	config, err := coreserial.LoadJSONConfig(strings.NewReader(configJSON))
+	if err != nil {
+		return nil, fmt.Errorf("config load error: %w", err)
+	}
+	inst, err := core.New(config)
+	if err != nil {
+		return nil, fmt.Errorf("instance creation failed: %w", err)
+	}
+	if err := inst.Start(); err != nil {
+		return nil, fmt.Errorf("startup failed: %w", err)
+	}
+	return inst, nil
 }
 
 func measureDialDelay(ctx context.Context, inst *core.Instance, mode, addr, sni string) (int64, error) {
