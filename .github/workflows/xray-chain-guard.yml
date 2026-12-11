@@ -1,7 +1,7 @@
 name: UralVPN Xray proxy chain Android VPN test
 on:
   push:
-    branches: [test/xray-chain-android-vpn]
+    branches: [test/routing-menu]
 permissions:
   contents: read
 jobs:
@@ -26,8 +26,8 @@ jobs:
       - name: Apply incomplete proxy chain guard
         working-directory: xray
         run: |
-          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-chain-guard.patch"
-          git apply "$GITHUB_WORKSPACE/build/patches/xray-chain-guard.patch"
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
           sed -i 's/applicationId = "app.uralvpn.next"/applicationId = "app.uralvpn.next.chaintest"/' V2rayNG/app/build.gradle.kts
           sed -i '/getByName("debug") {/,/^        }/d' V2rayNG/app/build.gradle.kts
 
