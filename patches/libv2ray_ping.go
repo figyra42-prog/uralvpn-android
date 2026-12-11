@@ -99,7 +99,7 @@ func MeasureConfigRoutingDelay(ConfigureFileContent string, url string, timeoutM
 	if err != nil {
 		return -1, err
 	}
-	inst, release, err := acquireRoutingCore(rewritten)
+	_, release, err := acquireRoutingCore(rewritten)
 	if err != nil {
 		return -1, err
 	}
