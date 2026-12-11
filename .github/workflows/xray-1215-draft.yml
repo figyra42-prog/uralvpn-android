@@ -9,8 +9,8 @@ permissions:
   contents: write
 env:
   BUILD_NUMBER: '190'
-  VERSION_NAME: '1.2.15'
-  RELEASE_TAG: v1.2.15
+  VERSION_NAME: '1.2.14'
+  RELEASE_TAG: v1.2.14-test190
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -198,7 +198,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" delivery/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "UralVPN $VERSION_NAME" --notes-file build/release-notes/1.2.15.md
+            --title "UralVPN $VERSION_NAME тест" --notes-file build/release-notes/1.2.15.md
           gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
 
       - name: Enable KVM
