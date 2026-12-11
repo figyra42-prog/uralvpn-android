@@ -1196,7 +1196,7 @@ index 00000000..7bc58387
 +    return port?.takeIf { it in 1..65535 }
 +}
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
-index 86b4b98b..b7be612c 100644
+index 86b4b98b..7ac89d88 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
 @@ -1,6 +1,11 @@
@@ -1211,16 +1211,32 @@ index 86b4b98b..b7be612c 100644
  import androidx.activity.viewModels
  import androidx.compose.foundation.layout.Column
  import androidx.compose.foundation.layout.Spacer
-@@ -43,6 +48,8 @@ class UralRoutingActivity : BaseComponentActivity() {
+@@ -24,6 +29,8 @@ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.FormTextField
+@@ -43,6 +50,15 @@ class UralRoutingActivity : BaseComponentActivity() {
                  if (viewModel.save()) finish()
              },
              onBackClick = { finish() },
 +            onAppsClick = { startActivity(Intent(this, PerAppProxyActivity::class.java)) },
-+            onChainClick = { startActivity(Intent(this, ServerProxyChainActivity::class.java)) },
++            onChainClick = {
++                startActivity(
++                    Intent(this, ServerProxyChainActivity::class.java).putExtra(
++                        "subscriptionId",
++                        MmkvManager.decodeSettingsString(AppConfig.CACHE_SUBSCRIPTION_ID).orEmpty()
++                    )
++                )
++            },
          )
      }
  }
-@@ -54,6 +61,8 @@ fun UralRoutingScreen(
+@@ -54,6 +70,8 @@ fun UralRoutingScreen(
      onProxyChange: (String) -> Unit,
      onSave: () -> Unit,
      onBackClick: () -> Unit,
@@ -1229,7 +1245,7 @@ index 86b4b98b..b7be612c 100644
  ) {
      Scaffold(
          contentWindowInsets = WindowInsets(0),
-@@ -73,6 +82,23 @@ fun UralRoutingScreen(
+@@ -73,6 +91,23 @@ fun UralRoutingScreen(
                  .verticalScroll(rememberScrollState())
                  .padding(vertical = 8.dp)
          ) {
