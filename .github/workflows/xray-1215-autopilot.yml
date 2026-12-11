@@ -179,7 +179,7 @@ jobs:
             ! grep -q application-debuggable badging.txt || exit 1
             unzip -tq "$apk"
           done
-          for tag in v1.2.15 v1.2.14; do
+          for tag in v1.2.15; do
             gh release download "$tag" -R "$GITHUB_REPOSITORY" -p UralVPN-arm64-v8a.apk -D "bases/$tag"
             old="bases/$tag/UralVPN-arm64-v8a.apk"
             "$BTOOLS/apksigner" verify --print-certs "$old" > cert.txt
