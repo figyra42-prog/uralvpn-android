@@ -1,0 +1,28 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+index 4325c45..37e4aaa 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+@@ -495,7 +495,9 @@ object AngConfigManager {
+ 
+             // Account info (traffic, expiry, support link) the panel sends in the response headers.
+             var usageInfo: SubscriptionUsageInfo? = null
++            var routingHeader: String? = null
+             val captureUsageInfo: (Headers) -> Unit = { headers ->
++                routingHeader = headers["routing"]
+                 usageInfo = SubscriptionInfoParser.parse(
+                     userInfo = headers["Subscription-Userinfo"],
+                     profileTitle = headers["Profile-Title"],
+@@ -545,6 +547,13 @@ object AngConfigManager {
+                 return SubscriptionUpdateResult(failureCount = 1)
+             }
+ 
++            com.v2ray.ang.handler.UralProfileAutoImport.apply(
++                com.v2ray.ang.AngApplication.application,
++                configText,
++                routingHeader,
++                it.guid,
++            )
++
+             val count = parseConfigViaSub(configText, it.guid, false)
+             if (count > 0) {
+                 it.subscription.lastUpdated = System.currentTimeMillis()
