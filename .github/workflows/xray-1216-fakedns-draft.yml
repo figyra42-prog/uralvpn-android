@@ -163,7 +163,7 @@ jobs:
           chmod 755 gradlew
           ./gradlew assemblePlaystoreRelease -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
 
-      - name: Prepare and verify full APKs and OTA deltas
+      - name: Prepare and verify full APKs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -185,24 +185,7 @@ jobs:
             ! grep -q application-debuggable badging.txt || exit 1
             unzip -tq "$apk"
           done
-          for tag in v1.2.15; do
-            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p UralVPN-arm64-v8a.apk -D "bases/$tag"
-            old="bases/$tag/UralVPN-arm64-v8a.apk"
-            "$BTOOLS/apksigner" verify --print-certs "$old" > cert.txt
-            grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' cert.txt
-            "$BTOOLS/aapt2" dump badging "$old" > badging.txt
-            code=$(sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
-            test -n "$code" && test "$code" -lt "$EXPECTED_CODE"
-            case "$tag" in
-              v1.2.15) want=4001191 ;;
-              *) want=0 ;;
-            esac
-            test "$code" = "$want"
-            delta="delivery/UralVPN-arm64-v8a-delta-from-$code.apkdelta"
-            python3 xray/scripts/build_apk_delta.py --base "$old" --target delivery/UralVPN-arm64-v8a.apk --out "$delta"
-            python3 build/patches/verify-release-delta.py "$old" "$delta" delivery/UralVPN-arm64-v8a.apk
-          done
-          (cd delivery && sha256sum *.apk *.apkdelta SFA-version-metadata.json > SHA256SUMS.txt)
+          (cd delivery && sha256sum *.apk SFA-version-metadata.json > SHA256SUMS.txt)
 
       - name: Save verified files in an unpublished draft
         env:
