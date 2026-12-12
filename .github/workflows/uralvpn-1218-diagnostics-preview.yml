@@ -1,0 +1,251 @@
+name: UralVPN diagnostics preview
+on:
+  push:
+    branches: [test/connection-diagnostics-1218]
+concurrency:
+  group: test-connection-diagnostics-1218
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  BUILD_NUMBER: '198'
+  VERSION_NAME: '1.2.18-diagnostics-test'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 42
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v7
+        with:
+          path: build
+          persist-credentials: false
+
+      - name: Checkout Xray source
+        uses: actions/checkout@v7
+        with:
+          repository: figyra42-prog/uralvpn-xray-proto
+          ref: 3cbf4b59aa5631d966625539e153bbbff70fe0c8
+          token: ${{ secrets.XRAY_REPO_PAT }}
+          path: xray
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply the tested routing menu changes
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
+
+      - name: Remove the duplicate routing entry from settings
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-settings.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-settings.patch"
+
+      - name: Ping a single location from the server row
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-single-ping.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-single-ping.patch"
+
+      - name: Measure the autopilot ping through its routing
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-autopilot-ping.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-autopilot-ping.patch"
+
+      - name: Add the FakeDNS switch to the routing menu
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-fakedns-toggle.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-fakedns-toggle.patch"
+
+      - name: Apply private preview changes after release overlays
+        working-directory: xray
+        run: |
+          git apply --check preview-patches/connection-diagnostics.patch
+          git apply preview-patches/connection-diagnostics.patch
+          cd AndroidLibXrayLite
+          git apply --check ../preview-patches/manual-route-native.patch
+          git apply ../preview-patches/manual-route-native.patch
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          sed -i 's/^    compileSdk = 37$/    compileSdk = 37\n    ndkVersion = "30.0.16248370"/' "$GITHUB_WORKSPACE/xray/V2rayNG/app/build.gradle.kts"
+
+      - name: Build libhevtun
+        working-directory: xray
+        run: bash compile-hevtun.sh
+
+      - name: Copy libhevtun
+        run: cp -r "$GITHUB_WORKSPACE/xray/libs" "$GITHUB_WORKSPACE/xray/V2rayNG/app"
+
+      - name: Setup Go for AndroidLibXrayLite
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: xray/AndroidLibXrayLite/go.mod
+          cache-dependency-path: xray/AndroidLibXrayLite/go.sum
+
+      - name: Verify the real outbound, TLS rejection, and cancellation on local fixtures
+        working-directory: xray/AndroidLibXrayLite
+        run: |
+          gofmt -w libv2ray_main.go libv2ray_manual_route.go libv2ray_manual_route_test.go
+          go test -race -count=1 -timeout=120s -run '^TestManualRoute' -v .
+
+      - name: Build libv2ray (patched)
+        run: |
+          set -e
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_ping.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/libv2ray_ping.go"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate_test.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cd "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
+          go test -v libv2ray_validate.go libv2ray_validate_test.go
+          mkdir -p assets data
+          bash gen_assets.sh download
+          cp data/*.dat assets/
+          gomobile init
+          go mod tidy
+          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          mkdir -p "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs"
+          cp libv2ray.aar "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs/libv2ray.aar"
+
+      - name: Setup Java
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Provide network rule assets for offline startup
+        run: |
+          DST=xray/V2rayNG/app/src/main/assets
+          mkdir -p "$DST"
+          cp xray/AndroidLibXrayLite/data/*.dat "$DST/"
+
+      - name: Run unit tests
+        working-directory: xray/V2rayNG
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.WireguardConfTest
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
+
+      - name: Download flag assets
+        run: |
+          FLAGS=$(mktemp -d)
+          git -C "$FLAGS" init -q
+          git -C "$FLAGS" remote add origin https://github.com/googlefonts/noto-emoji
+          git -C "$FLAGS" fetch -q --depth 1 --filter=blob:none origin 99701e07d3d1fe1bdbcdb14964547f0fd592966f
+          git -C "$FLAGS" checkout -q FETCH_HEAD -- third_party/region-flags/png
+          DST="$GITHUB_WORKSPACE/xray/V2rayNG/app/src/main/res/drawable-nodpi"
+          mkdir -p "$DST"
+          for file in "$FLAGS"/third_party/region-flags/png/*.png; do
+            name=$(basename "$file" .png)
+            case "$name" in
+              [A-Z][A-Z]) cp "$file" "$DST/flag_$(echo "$name" | tr 'A-Z' 'a-z').png" ;;
+            esac
+          done
+          test "$(find "$DST" -name 'flag_*.png' | wc -l)" -gt 200
+
+      - name: Build signed APK
+        working-directory: xray/V2rayNG
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          test -n "$KS_B64"
+          echo "$KS_B64" | base64 -d > app/release.keystore
+          {
+            echo "KEYSTORE_PASS=$KS_PASS"
+            echo "ALIAS_NAME=$KS_ALIAS"
+            echo "ALIAS_PASS=$KS_KEY_PASS"
+          } >> local.properties
+          chmod 755 gradlew
+          ./gradlew assemblePlaystoreRelease -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
+
+      - name: Verify release signature and build metadata
+        run: |
+          set -euo pipefail
+          mkdir -p delivery
+          D=xray/V2rayNG/app/build/outputs/apk/playstore/release
+          cp "$D"/*arm64-v8a*.apk delivery/UralVPN-1.2.18-diagnostics-test-arm64.apk
+          cp "$D"/*universal*.apk delivery/UralVPN-1.2.18-diagnostics-test-universal.apk
+          BTOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          for apk in delivery/*.apk; do
+            "$BTOOLS/apksigner" verify --print-certs "$apk" > cert.txt
+            grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' cert.txt
+            "$BTOOLS/aapt2" dump badging "$apk" > badging.txt
+            grep -q "package: name='app.uralvpn.next'" badging.txt
+            grep -q "versionCode='4001198'" badging.txt
+            grep -q "versionName='$VERSION_NAME'" badging.txt
+            ! grep -q application-debuggable badging.txt || exit 1
+            unzip -tq "$apk"
+          done
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Open diagnostics and copy a report on Android 15
+        timeout-minutes: 8
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1218-diagnostics-preview.sh"
+
+      - name: Encrypt the test APK for private delivery
+        run: |
+          set -euo pipefail
+          cat > preview-certificate.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDLTCCAhWgAwIBAgIULSZacEUHKiDG8jO96WdPvGE7oK4wDQYJKoZIhvcNAQEL
+          BQAwJjEkMCIGA1UEAwwbVXJhbFZQTiBkaWFnbm9zdGljcyBwcmV2aWV3MB4XDTI2
+          MTIxMjE2MDYwNFoXDTI2MTIxNzE2MDYwNFowJjEkMCIGA1UEAwwbVXJhbFZQTiBk
+          aWFnbm9zdGljcyBwcmV2aWV3MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+          AQEAgjLXRGMBnYg/qUbtG0QfYjMJGyIBL7/UCPfKPgm7b9iZRrx/mnW7xWxi1YIP
+          apGL07vSciZP5S3fQmuwXkmvdxUQWYkdLAYRDJJHaeEHjucK8GF8i0KH3dDNNesh
+          leuexAYcBvea/oBogV85TceqVlKQNIQx2rPJqQMKkjga+PFM59Slxg/5D2Chtp8m
+          6B6SrPvy0Y+ps3ZmlBz0g2Q/ylUlEMg/ua2Ep1FDvPB2NCjRbfruMWXYe3GUGbyQ
+          dkDCY+b0Gqj67McFPPZsXxoR+VVjMxL8rrxG3vmMu04nPyDKgFwByfrHrltQZt+r
+          Er03ouyndxNX7fHCWbt/Ixf7UwIDAQABo1MwUTAdBgNVHQ4EFgQUglET1/fLilfY
+          Prqvrua7laGPvckwHwYDVR0jBBgwFoAUglET1/fLilfYPrqvrua7laGPvckwDwYD
+          VR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAIqB5ywvmP26464i3iex2
+          mL6BWAhwssa7/kNTGj26uM0hJR2CIy2E89tE4dq5Xv/OPBsJP2FqlLKJC65BQf2e
+          DkVE3+UtpXgXCwvViNBzM2gyzRPv3/KRNBdYsQUWdZhDQgcb2eeyP3iGuEOsavf1
+          tCeU1/b8Ab13GeKU2jmhQuAn/swtw7LJnO4Artf26VUJNqIz2Kq1vliwN/wKqsEM
+          UHYrk98K8N/7S1uku+/qKlxjKcMEKxP6e6AZdasBtoI/Q6EHqlNzGOzIGX09Po5c
+          lijYWdL3lC6RQ5JCC5RyembH1JXSisDw2p580qE+nZ4tAM6Jbk1ZzD3Po02hiVYi
+          dQ==
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-cbc -in delivery/UralVPN-1.2.18-diagnostics-test-arm64.apk -outform DER -out UralVPN-diagnostics-preview.der preview-certificate.pem
+
+      - name: Store the encrypted preview
+        uses: actions/upload-artifact@v6
+        with:
+          name: UralVPN-diagnostics-preview-encrypted
+          path: UralVPN-diagnostics-preview.der
+          if-no-files-found: error
+          retention-days: 2
