@@ -191,7 +191,7 @@ index 1f41943..9318670 100644
 +    <string name="summary_ural_fakedns">Instant DNS answers. Turn it off if some app misbehaves.</string>
  </resources>
 diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralFastDnsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralFastDnsTest.kt
-index 957e1be..66c1e66 100644
+index 957e1be..6c79141 100644
 --- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralFastDnsTest.kt
 +++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralFastDnsTest.kt
 @@ -78,4 +78,17 @@ class UralFastDnsTest {
@@ -209,6 +209,6 @@ index 957e1be..66c1e66 100644
 +
 +        assertTrue(!root.has("fakedns"))
 +        assertEquals(1, root.getAsJsonObject("dns").getAsJsonArray("servers").size())
-+        assertTrue(!root.getAsJsonObject("inbounds").first().asJsonObject.has("sniffing"))
++        assertTrue(!root.getAsJsonArray("inbounds").first().asJsonObject.has("sniffing"))
 +    }
  }
