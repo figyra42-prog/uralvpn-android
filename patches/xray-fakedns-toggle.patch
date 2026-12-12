@@ -1,0 +1,214 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 48e2961..6054220 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -44,6 +44,7 @@ object AppConfig {
+     const val PREF_ROUTING_RULESET = "pref_routing_ruleset"
+     const val PREF_URALVPN_DIRECT_DOMAINS = "pref_uralvpn_direct_domains"
+     const val PREF_URALVPN_PROXY_DOMAINS = "pref_uralvpn_proxy_domains"
++    const val PREF_URALVPN_FAKE_DNS_ENABLED = "pref_uralvpn_fake_dns_enabled"
+     const val PREF_MUX_ENABLED = "pref_mux_enabled"
+     const val PREF_MUX_CONCURRENCY = "pref_mux_concurrency"
+     const val PREF_MUX_XUDP_CONCURRENCY = "pref_mux_xudp_concurrency"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index f59c4b4..6e5fcd7 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -126,7 +126,7 @@ object CoreConfigManager {
+             directText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_DIRECT_DOMAINS).orEmpty(),
+             proxyText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty(),
+         )
+-        UralFastDns.apply(json)
++        UralFastDns.apply(json, UralFastDns.isEnabled())
+ 
+         // Keep traffic statistics for the live speed display. The notification has its own
+         // preference; the counters are cheap and are needed by the main screen.
+@@ -178,7 +178,7 @@ object CoreConfigManager {
+                 inboundTun.settings?.mtu = SettingsManager.getVpnMtu()
+                 inboundsJson.add(JsonUtil.parseString(JsonUtil.toJson(inboundTun)))
+             }
+-            UralFastDns.apply(json)
++            UralFastDns.apply(json, UralFastDns.isEnabled())
+         }
+ 
+         return JsonUtil.toJsonPretty(json)?.let { ConfigResult(true, configContext.guid, it) } ?: result
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralFastDns.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralFastDns.kt
+index f708209..efdcfdb 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralFastDns.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralFastDns.kt
+@@ -2,6 +2,7 @@ package com.v2ray.ang.handler
+ 
+ import com.google.gson.JsonArray
+ import com.google.gson.JsonObject
++import com.v2ray.ang.AppConfig
+ 
+ /**
+  * UralVPN: FakeDNS for custom Xray profiles.
+@@ -18,7 +19,12 @@ object UralFastDns {
+     private const val POOL_SIZE = 10000
+     private const val SLOW_DNS_HOST = "yandex.net"
+ 
+-    fun apply(root: JsonObject) {
++    /** True unless the owner disabled virtual DNS in the routing menu. */
++    fun isEnabled(): Boolean =
++        MmkvManager.decodeSettingsBool(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, true)
++
++    fun apply(root: JsonObject, enabled: Boolean = true) {
++        if (!enabled) return
+         ensurePool(root)
+         ensureDnsServer(root)
+         ensureSniffing(root)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index 7ac89d8..8451e51 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -34,6 +34,7 @@ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.FormTextField
++import com.v2ray.ang.ui.compose.SettingsSwitchItem
+ import com.v2ray.ang.ui.compose.NavigationBarsSpacer
+ 
+ class UralRoutingActivity : BaseComponentActivity() {
+@@ -46,6 +47,7 @@ class UralRoutingActivity : BaseComponentActivity() {
+             uiState = uiState,
+             onDirectChange = viewModel::setDirectDomains,
+             onProxyChange = viewModel::setProxyDomains,
++            onFakeDnsChange = viewModel::setFakeDnsEnabled,
+             onSave = {
+                 if (viewModel.save()) finish()
+             },
+@@ -68,6 +70,7 @@ fun UralRoutingScreen(
+     uiState: UralRoutingUiState,
+     onDirectChange: (String) -> Unit,
+     onProxyChange: (String) -> Unit,
++    onFakeDnsChange: (Boolean) -> Unit,
+     onSave: () -> Unit,
+     onBackClick: () -> Unit,
+     onAppsClick: () -> Unit = {},
+@@ -128,6 +131,17 @@ fun UralRoutingScreen(
+                 minLines = 6,
+                 maxLines = 10
+             )
++            Text(
++                text = stringResource(R.string.routing_dns_title),
++                style = MaterialTheme.typography.titleMedium,
++                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
++            )
++            SettingsSwitchItem(
++                title = stringResource(R.string.title_ural_fakedns),
++                summary = stringResource(R.string.summary_ural_fakedns),
++                checked = uiState.fakeDnsEnabled,
++                onCheckedChange = onFakeDnsChange
++            )
+             Text(
+                 text = stringResource(R.string.summary_ural_routing_priority),
+                 style = MaterialTheme.typography.bodySmall,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+index 36596df..fedfe86 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
+ data class UralRoutingUiState(
+     val directDomains: String = "",
+     val proxyDomains: String = "",
++    val fakeDnsEnabled: Boolean = true,
+ )
+ 
+ class UralRoutingViewModel(application: Application) : BaseViewModel(application) {
+@@ -21,6 +22,7 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+         UralRoutingUiState(
+             directDomains = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_DIRECT_DOMAINS).orEmpty(),
+             proxyDomains = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty(),
++            fakeDnsEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, true),
+         )
+     )
+     val uiState: StateFlow<UralRoutingUiState> = _uiState.asStateFlow()
+@@ -33,6 +35,10 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+         _uiState.value = _uiState.value.copy(proxyDomains = value)
+     }
+ 
++    fun setFakeDnsEnabled(value: Boolean) {
++        _uiState.value = _uiState.value.copy(fakeDnsEnabled = value)
++    }
++
+     fun save(): Boolean {
+         val state = _uiState.value
+         val previousDirect = MmkvManager.decodeSettingsString(
+@@ -41,15 +47,29 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+         val previousProxy = MmkvManager.decodeSettingsString(
+             AppConfig.PREF_URALVPN_PROXY_DOMAINS,
+         ).orEmpty()
+-        if (state.directDomains == previousDirect && state.proxyDomains == previousProxy) {
++        val previousFakeDns = MmkvManager.decodeSettingsBool(
++            AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED,
++            true,
++        )
++        if (state.directDomains == previousDirect && state.proxyDomains == previousProxy &&
++            state.fakeDnsEnabled == previousFakeDns
++        ) {
+             return true
+         }
+         val directSaved = writeSetting(AppConfig.PREF_URALVPN_DIRECT_DOMAINS, state.directDomains)
+         val proxySaved = writeSetting(AppConfig.PREF_URALVPN_PROXY_DOMAINS, state.proxyDomains)
+-        if (!directSaved || !proxySaved) {
+-            // Keep the two lists consistent if one of the two writes failed.
++        val fakeDnsSaved = runCatching {
++            MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, state.fakeDnsEnabled)
++        }.onFailure {
++            LogUtil.e(AppConfig.TAG, "Failed to save UralVPN FakeDNS setting", it)
++        }.getOrDefault(false)
++        if (!directSaved || !proxySaved || !fakeDnsSaved) {
++            // Keep the settings consistent if one of the writes failed.
+             writeSetting(AppConfig.PREF_URALVPN_DIRECT_DOMAINS, previousDirect)
+             writeSetting(AppConfig.PREF_URALVPN_PROXY_DOMAINS, previousProxy)
++            runCatching {
++                MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, previousFakeDns)
++            }
+             toastError(R.string.toast_failure)
+             return false
+         }
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 9de2a4c..2772ea9 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -639,4 +639,6 @@
+     <string name="routing_chain_profile">Выберите профиль</string>
+     <string name="routing_sites_title">Правила для сайтов</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="title_ural_fakedns">Виртуальный DNS (FakeDNS)</string>
++    <string name="summary_ural_fakedns">Мгновенные ответы DNS. Если какое-то приложение работает некорректно, выключите.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 1f41943..9318670 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -633,4 +633,6 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="title_ural_fakedns">Virtual DNS (FakeDNS)</string>
++    <string name="summary_ural_fakedns">Instant DNS answers. Turn it off if some app misbehaves.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralFastDnsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralFastDnsTest.kt
+index 957e1be..66c1e66 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralFastDnsTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralFastDnsTest.kt
+@@ -78,4 +78,17 @@ class UralFastDnsTest {
+                 .any { it.asString == "fakedns" }
+         )
+     }
++
++    @Test
++    fun doesNothingWhenDisabled() {
++        val root = JsonParser.parseString(
++            """{"dns":{"servers":[{"address":"1.1.1.1"}]},"inbounds":[{}]}"""
++        ).asJsonObject
++
++        UralFastDns.apply(root, enabled = false)
++
++        assertTrue(!root.has("fakedns"))
++        assertEquals(1, root.getAsJsonObject("dns").getAsJsonArray("servers").size())
++        assertTrue(!root.getAsJsonObject("inbounds").first().asJsonObject.has("sniffing"))
++    }
+ }
