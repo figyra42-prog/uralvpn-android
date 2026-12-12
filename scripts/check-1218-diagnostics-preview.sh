@@ -15,7 +15,7 @@ install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
 test -n "$install_time"
 adb install -r -g delivery/UralVPN-1.2.18-diagnostics-test-universal.apk
 after=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionName=1.2.18-diagnostics-test' <<<"$after"
+grep -Fq 'versionName=1.2.18-diagnostics-test2' <<<"$after"
 grep -Fq "firstInstallTime=$install_time" <<<"$after"
 adb shell am start -W -n "$package/com.v2ray.ang.ui.main.MainActivity" | tee /tmp/diagnostics-activity.txt
 grep -Fq 'Status: ok' /tmp/diagnostics-activity.txt
@@ -63,6 +63,6 @@ if [ "$restore" = true ]; then
   adb install -r stock.apk
   restored=$(adb shell dumpsys package "$package" | tr -d '\r')
   grep -Fq 'versionName=1.2.18' <<<"$restored"
-  ! grep -Fq 'versionName=1.2.18-diagnostics-test' <<<"$restored" || exit 1
+  ! grep -Fq 'versionName=1.2.18-diagnostics-test2' <<<"$restored" || exit 1
   grep -Fq "firstInstallTime=$install_time" <<<"$restored"
 fi

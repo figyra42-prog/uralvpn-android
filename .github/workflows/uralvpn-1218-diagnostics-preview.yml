@@ -9,7 +9,7 @@ permissions:
   contents: read
 env:
   BUILD_NUMBER: '198'
-  VERSION_NAME: '1.2.18-diagnostics-test'
+  VERSION_NAME: '1.2.18-diagnostics-test2'
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: 3cbf4b59aa5631d966625539e153bbbff70fe0c8
+          ref: 4f8bda9002e6462a4288275826374aa559d61773
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           persist-credentials: false
@@ -67,6 +67,8 @@ jobs:
         run: |
           git apply --check preview-patches/connection-diagnostics.patch
           git apply preview-patches/connection-diagnostics.patch
+          git apply --check preview-patches/autopilot-route-reasons.patch
+          git apply preview-patches/autopilot-route-reasons.patch
           cd AndroidLibXrayLite
           git apply --check ../preview-patches/manual-route-native.patch
           git apply ../preview-patches/manual-route-native.patch
