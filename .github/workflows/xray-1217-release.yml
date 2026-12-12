@@ -1,0 +1,229 @@
+name: UralVPN Xray 1.2.17 release
+on:
+  push:
+    branches: [release/1.2.17-release]
+concurrency:
+  group: release-1-2-17-release
+  cancel-in-progress: true
+permissions:
+  contents: write
+env:
+  BUILD_NUMBER: '197'
+  VERSION_NAME: '1.2.17'
+  RELEASE_TAG: v1.2.17
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v7
+        with:
+          path: build
+
+      - name: Checkout Xray source
+        uses: actions/checkout@v7
+        with:
+          repository: figyra42-prog/uralvpn-xray-proto
+          ref: 5165c25283fe8fd95fbf8e6854f079f9acc29991
+          token: ${{ secrets.XRAY_REPO_PAT }}
+          path: xray
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply the tested routing menu changes
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
+
+      - name: Remove the duplicate routing entry from settings
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-settings.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-settings.patch"
+
+      - name: Ping a single location from the server row
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-single-ping.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-single-ping.patch"
+
+      - name: Measure the autopilot ping through its routing
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-autopilot-ping.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-autopilot-ping.patch"
+
+      - name: Add the FakeDNS switch to the routing menu
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-fakedns-toggle.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-fakedns-toggle.patch"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          sed -i 's/^    compileSdk = 37$/    compileSdk = 37\n    ndkVersion = "30.0.16248370"/' "$GITHUB_WORKSPACE/xray/V2rayNG/app/build.gradle.kts"
+
+      - name: Build libhevtun
+        working-directory: xray
+        run: bash compile-hevtun.sh
+
+      - name: Copy libhevtun
+        run: cp -r "$GITHUB_WORKSPACE/xray/libs" "$GITHUB_WORKSPACE/xray/V2rayNG/app"
+
+      - name: Setup Go for AndroidLibXrayLite
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: xray/AndroidLibXrayLite/go.mod
+          cache-dependency-path: xray/AndroidLibXrayLite/go.sum
+
+      - name: Build libv2ray (patched)
+        run: |
+          set -e
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_ping.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/libv2ray_ping.go"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate_test.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cd "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
+          go test -v libv2ray_validate.go libv2ray_validate_test.go
+          mkdir -p assets data
+          bash gen_assets.sh download
+          cp data/*.dat assets/
+          gomobile init
+          go mod tidy
+          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          mkdir -p "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs"
+          cp libv2ray.aar "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs/libv2ray.aar"
+
+      - name: Setup Java
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Provide network rule assets for offline startup
+        run: |
+          DST=xray/V2rayNG/app/src/main/assets
+          mkdir -p "$DST"
+          cp xray/AndroidLibXrayLite/data/*.dat "$DST/"
+
+      - name: Run unit tests
+        working-directory: xray/V2rayNG
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.WireguardConfTest
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
+
+      - name: Download flag assets
+        run: |
+          FLAGS=$(mktemp -d)
+          git -C "$FLAGS" init -q
+          git -C "$FLAGS" remote add origin https://github.com/googlefonts/noto-emoji
+          git -C "$FLAGS" fetch -q --depth 1 --filter=blob:none origin 99701e07d3d1fe1bdbcdb14964547f0fd592966f
+          git -C "$FLAGS" checkout -q FETCH_HEAD -- third_party/region-flags/png
+          DST="$GITHUB_WORKSPACE/xray/V2rayNG/app/src/main/res/drawable-nodpi"
+          mkdir -p "$DST"
+          for file in "$FLAGS"/third_party/region-flags/png/*.png; do
+            name=$(basename "$file" .png)
+            case "$name" in
+              [A-Z][A-Z]) cp "$file" "$DST/flag_$(echo "$name" | tr 'A-Z' 'a-z').png" ;;
+            esac
+          done
+          test "$(find "$DST" -name 'flag_*.png' | wc -l)" -gt 200
+
+      - name: Build signed APK
+        working-directory: xray/V2rayNG
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          test -n "$KS_B64"
+          echo "$KS_B64" | base64 -d > app/release.keystore
+          {
+            echo "KEYSTORE_PASS=$KS_PASS"
+            echo "ALIAS_NAME=$KS_ALIAS"
+            echo "ALIAS_PASS=$KS_KEY_PASS"
+          } >> local.properties
+          chmod 755 gradlew
+          ./gradlew assemblePlaystoreRelease -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
+
+      - name: Prepare and verify full APKs and OTA deltas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p delivery bases
+          D=xray/V2rayNG/app/build/outputs/apk/playstore/release
+          cp "$D"/*arm64-v8a*.apk delivery/UralVPN-arm64-v8a.apk
+          cp "$D"/*universal*.apk delivery/UralVPN-universal.apk
+          BTOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          EXPECTED_CODE=$((4000000 + 1000 + BUILD_NUMBER))
+          printf '{"version_code":%d}\n' "$EXPECTED_CODE" > delivery/SFA-version-metadata.json
+          for apk in delivery/*.apk; do
+            "$BTOOLS/apksigner" verify --print-certs "$apk" > cert.txt
+            grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' cert.txt
+            "$BTOOLS/aapt2" dump badging "$apk" > badging.txt
+            grep -q "package: name='app.uralvpn.next'" badging.txt
+            grep -q "versionCode='$EXPECTED_CODE'" badging.txt
+            grep -q "versionName='$VERSION_NAME'" badging.txt
+            ! grep -q application-debuggable badging.txt || exit 1
+            unzip -tq "$apk"
+          done
+          for tag in v1.2.16; do
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p UralVPN-arm64-v8a.apk -D "bases/$tag"
+            old="bases/$tag/UralVPN-arm64-v8a.apk"
+            "$BTOOLS/apksigner" verify --print-certs "$old" > cert.txt
+            grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' cert.txt
+            "$BTOOLS/aapt2" dump badging "$old" > badging.txt
+            code=$(sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
+            test -n "$code" && test "$code" -lt "$EXPECTED_CODE"
+            case "$tag" in
+              v1.2.16) want=4001194 ;;
+              *) want=0 ;;
+            esac
+            test "$code" = "$want"
+            delta="delivery/UralVPN-arm64-v8a-delta-from-$code.apkdelta"
+            python3 xray/scripts/build_apk_delta.py --base "$old" --target delivery/UralVPN-arm64-v8a.apk --out "$delta"
+            python3 build/patches/verify-release-delta.py "$old" "$delta" delivery/UralVPN-arm64-v8a.apk
+          done
+          (cd delivery && sha256sum *.apk *.apkdelta SFA-version-metadata.json > SHA256SUMS.txt)
+
+      - name: Save verified files in an unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" delivery/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "UralVPN $VERSION_NAME" --notes-file build/release-notes/1.2.17.md
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Check that Android accepts an in-place update
+        timeout-minutes: 7
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1217-release.sh"
