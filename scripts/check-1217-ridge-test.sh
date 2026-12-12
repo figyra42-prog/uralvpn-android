@@ -14,6 +14,8 @@ grep -Fq 'versionName=1.2.17-ridge-test' <<<"$after"
 grep -Fq "firstInstallTime=$install_time" <<<"$after"
 adb shell am start -W -n "$package/com.v2ray.ang.ui.main.MainActivity" | tee /tmp/ridge-start.txt
 grep -Fq 'Status: ok' /tmp/ridge-start.txt
+sleep 3
+adb shell pidof "$package"
 adb shell am force-stop "$package"
 adb install -r stock.apk
 after=$(adb shell dumpsys package "$package" | tr -d '\r')
