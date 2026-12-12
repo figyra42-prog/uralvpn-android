@@ -8,7 +8,7 @@ concurrency:
 permissions:
   contents: write
 env:
-  BUILD_NUMBER: '198'
+  BUILD_NUMBER: '204'
   VERSION_NAME: '1.2.18'
   RELEASE_TAG: v1.2.18
 jobs:
@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: a10b87e2ba3688f340c1fa1eafa236fb3081dd76
+          ref: 360cd95e61cdd1d1443b5b3992c65f02d687ab87
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
@@ -59,6 +59,24 @@ jobs:
         run: |
           git apply --check "$GITHUB_WORKSPACE/build/patches/xray-fakedns-toggle.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-fakedns-toggle.patch"
+
+      - name: Add the routing rules screen entry
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-rules-entry.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-rules-entry.patch"
+
+      - name: Add the routing profiles screen entry
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-profiles-entry.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-profiles-entry.patch"
+
+      - name: Import routing profiles from third-party subscriptions
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-auto-profile.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-auto-profile.patch"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
