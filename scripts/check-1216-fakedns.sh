@@ -12,6 +12,6 @@ install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
 test -n "$install_time"
 adb install -r delivery/UralVPN-universal.apk
 after=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001195 ' <<<"$after"
+grep -Fq 'versionCode=4001196 ' <<<"$after"
 grep -Fq "firstInstallTime=$install_time" <<<"$after"
 echo 'Android accepted the 1.2.16 FakeDNS test build as an in-place update of 1.2.15.'

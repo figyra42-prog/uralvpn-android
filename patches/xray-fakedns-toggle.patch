@@ -59,7 +59,7 @@ index f708209..efdcfdb 100644
          ensureDnsServer(root)
          ensureSniffing(root)
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
-index 7ac89d8..8451e51 100644
+index 7ac89d8..4714833 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
 @@ -34,6 +34,7 @@ import com.v2ray.ang.handler.MmkvManager
@@ -86,9 +86,9 @@ index 7ac89d8..8451e51 100644
      onSave: () -> Unit,
      onBackClick: () -> Unit,
      onAppsClick: () -> Unit = {},
-@@ -128,6 +131,17 @@ fun UralRoutingScreen(
-                 minLines = 6,
-                 maxLines = 10
+@@ -103,6 +106,17 @@ fun UralRoutingScreen(
+                 subtitle = stringResource(R.string.routing_chain_summary),
+                 onClick = onChainClick
              )
 +            Text(
 +                text = stringResource(R.string.routing_dns_title),
@@ -102,8 +102,8 @@ index 7ac89d8..8451e51 100644
 +                onCheckedChange = onFakeDnsChange
 +            )
              Text(
-                 text = stringResource(R.string.summary_ural_routing_priority),
-                 style = MaterialTheme.typography.bodySmall,
+                 text = stringResource(R.string.routing_sites_title),
+                 style = MaterialTheme.typography.titleMedium,
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
 index 36596df..fedfe86 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
