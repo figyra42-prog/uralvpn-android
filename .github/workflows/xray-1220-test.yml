@@ -1,4 +1,4 @@
-name: UralVPN Xray 1.2.17 test200 rules UI
+name: UralVPN Xray 1.2.17 test201 rules UI
 on:
   push:
     branches: [release/1.2.20-test]
@@ -8,9 +8,9 @@ concurrency:
 permissions:
   contents: write
 env:
-  BUILD_NUMBER: '200'
+  BUILD_NUMBER: '201'
   VERSION_NAME: '1.2.17'
-  RELEASE_TAG: v1.2.17-test200
+  RELEASE_TAG: v1.2.17-test201
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: 1213cdb69be3289df1bfa619b46f4261eeb40d56
+          ref: 4496030383a8ba898e8ea4b61fbee28f3dcda4db
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
@@ -198,7 +198,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" delivery/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "UralVPN $VERSION_NAME тест правил" --notes-file build/release-notes/1.2.17-test200.md
+            --title "UralVPN $VERSION_NAME тест правил" --notes-file build/release-notes/1.2.17-test201.md
           gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
 
       - name: Enable KVM
@@ -215,4 +215,4 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
-          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1219-test200.sh"
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1219-test201.sh"
