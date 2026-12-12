@@ -1,0 +1,33 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index 4714833..40fe829 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -61,6 +61,7 @@ class UralRoutingActivity : BaseComponentActivity() {
+                     )
+                 )
+             },
++            onRulesClick = { startActivity(Intent(this, UralRulesActivity::class.java)) },
+         )
+     }
+ }
+@@ -75,6 +76,7 @@ fun UralRoutingScreen(
+     onBackClick: () -> Unit,
+     onAppsClick: () -> Unit = {},
+     onChainClick: () -> Unit = {},
++    onRulesClick: () -> Unit = {},
+ ) {
+     Scaffold(
+         contentWindowInsets = WindowInsets(0),
+@@ -106,6 +108,12 @@ fun UralRoutingScreen(
+                 subtitle = stringResource(R.string.routing_chain_summary),
+                 onClick = onChainClick
+             )
++            SettingsMenuItem(
++                icon = painterResource(R.drawable.ic_edit_24dp),
++                title = stringResource(R.string.routing_rules_title),
++                subtitle = stringResource(R.string.routing_rules_summary),
++                onClick = onRulesClick
++            )
+             Text(
+                 text = stringResource(R.string.routing_dns_title),
+                 style = MaterialTheme.typography.titleMedium,
