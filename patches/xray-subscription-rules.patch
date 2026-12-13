@@ -1,0 +1,11 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+@@ -555,6 +555,7 @@
+                 routingHeader,
+                 it.guid,
+             )
++            UralSubscriptionRules.importSubscription(it.guid, configText)
+ 
+             val count = parseConfigViaSub(configText, it.guid, false)
+             if (count > 0) {
