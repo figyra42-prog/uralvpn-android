@@ -7,7 +7,7 @@ mkdir -p baseline
 curl -fsSL --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.2.18/UralVPN-universal.apk" -o baseline/UralVPN-universal.apk
 adb install baseline/UralVPN-universal.apk
 before=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001198 ' <<<"$before"
+grep -Fq 'versionCode=4001204 ' <<<"$before"
 install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
 test -n "$install_time"
 adb install -r delivery/UralVPN-universal.apk
