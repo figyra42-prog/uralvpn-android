@@ -1,4 +1,4 @@
-name: UralVPN Xray 1.2.18 test221 subscription action switches
+name: UralVPN Xray 1.2.18 test221 proxy groups
 on:
   push:
     branches: [release/1.2.39-test]
@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: figyra42-prog/uralvpn-xray-proto
-          ref: da2d816a90ab5082fef6590b6ed5ba9d19791f23
+          ref: 2dede597b77f42c9feac799f4c536d94e73e857e
           token: ${{ secrets.XRAY_REPO_PAT }}
           path: xray
           submodules: recursive
