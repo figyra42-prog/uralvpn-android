@@ -1,0 +1,166 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/SubscriptionUpdateResult.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/SubscriptionUpdateResult.kt
+index 9ccf94c..be3826a 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/SubscriptionUpdateResult.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/SubscriptionUpdateResult.kt
+@@ -7,7 +7,8 @@ data class SubscriptionUpdateResult(
+     val configCount: Int = 0,      // Total configs updated
+     val successCount: Int = 0,     // Subscriptions updated successfully
+     val failureCount: Int = 0,     // Subscriptions failed to update
+-    val skipCount: Int = 0         // Subscriptions skipped (disabled)
++    val skipCount: Int = 0,        // Subscriptions skipped (disabled)
++    val hwidRequiredCount: Int = 0 // Subscriptions that require HWID
+ ) {
+     /**
+      * Combine two results by adding their counts
+@@ -17,7 +18,8 @@ data class SubscriptionUpdateResult(
+             configCount = this.configCount + other.configCount,
+             successCount = this.successCount + other.successCount,
+             failureCount = this.failureCount + other.failureCount,
+-            skipCount = this.skipCount + other.skipCount
++            skipCount = this.skipCount + other.skipCount,
++            hwidRequiredCount = this.hwidRequiredCount + other.hwidRequiredCount
+         )
+     }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+index 761ed8b..b7762aa 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+@@ -554,6 +554,10 @@ object AngConfigManager {
+             if (configText.isEmpty()) {
+                 return SubscriptionUpdateResult(failureCount = 1)
+             }
++            if (UralSubscriptionPrivacy.isHwidRequiredStub(configText)) {
++                LogUtil.w(AppConfig.TAG, "Subscription requires HWID; enable Send HWID")
++                return SubscriptionUpdateResult(failureCount = 1, hwidRequiredCount = 1)
++            }
+ 
+             com.v2ray.ang.handler.UralProfileAutoImport.apply(
+                 com.v2ray.ang.AngApplication.application,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 17b3724..9ea01e0 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -713,6 +713,8 @@ class MainViewModel(
+ 
+     private fun showSubscriptionUpdateResult(result: SubscriptionUpdateResult) {
+         when {
++            result.hwidRequiredCount > 0 -> toastError(R.string.subscription_hwid_required)
++
+             result.successCount + result.failureCount + result.skipCount == 0 ->
+                 toast(R.string.title_update_subscription_no_subscription)
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
+index 0ef95d7..76af1f6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
+@@ -107,6 +107,9 @@ class SubscriptionsViewModel(application: Application) : BaseViewModel(applicati
+                 }
+ 
+                 when {
++                    result.hwidRequiredCount > 0 ->
++                        toastError(R.string.subscription_hwid_required)
++
+                     result.successCount + result.failureCount + result.skipCount == 0 ->
+                         toast(R.string.title_update_subscription_no_subscription)
+ 
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 13e930e..2dc5fcc 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -647,4 +647,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 9733177..2de7b65 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -639,4 +639,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 1ffb1e6..19e1509 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -639,4 +639,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 025de24..a042d57 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -639,4 +639,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 5c6b84b..77d38b4 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -639,4 +639,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 8504368..2e4476f 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -744,4 +744,5 @@
+     <string name="service_check_latency">%1$d мс</string>
+     <string name="title_pref_sub_send_hwid">Отправлять HWID в подписки</string>
+     <string name="summary_pref_sub_send_hwid">Передавать ID устройства провайдерам подписок для учёта лимита устройств. Только по HTTPS.</string>
++    <string name="subscription_hwid_required">Провайдер подписки требует HWID: включите «Отправлять HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 19b093c..73b0ffe 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -636,4 +636,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index e8bb15d..be184c9 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -636,4 +636,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index bba8dda..3e06593 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -636,4 +636,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 7999795..c32b357 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -738,4 +738,5 @@
+     <string name="service_check_latency">%1$d ms</string>
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
++    <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
+ </resources>
