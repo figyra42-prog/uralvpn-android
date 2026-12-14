@@ -1,0 +1,167 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+index a7f4b25..5585a21 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+@@ -26,6 +26,7 @@ data class MainUiState(
+     val uplink: Long = 0,
+     val downlink: Long = 0,
+     val isTesting: Boolean = false,
++    val testingGroupId: String? = null,
+     val status: MainStatus = MainStatus.Disconnected,
+     val locateTarget: LocateTarget? = null,
+     val confirmRemove: Boolean = false,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupConnection.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupConnection.kt
+index f3dccc1..ca456bd 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupConnection.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupConnection.kt
+@@ -9,3 +9,10 @@ internal fun isServiceRunningInGroup(
+     selectedServerGroupId: String?,
+     selectedGroupId: String?,
+ ): Boolean = serviceRunning && (selectedGroupId == null || selectedServerGroupId == selectedGroupId)
++
++/** A ping in progress is shown only on the subscription tab that started it. */
++internal fun isTestingInGroup(
++    isTesting: Boolean,
++    testingGroupId: String?,
++    selectedGroupId: String?,
++): Boolean = isTesting && (selectedGroupId == null || testingGroupId == selectedGroupId)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index 0ba6667..35bb69e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -71,6 +71,11 @@ fun MainScreen(
+         selectedServerGroupId = uiState.selectedServerGroupId,
+         selectedGroupId = selectedGroup?.id,
+     )
++    val isTesting = isTestingInGroup(
++        isTesting = uiState.isTesting,
++        testingGroupId = uiState.testingGroupId,
++        selectedGroupId = selectedGroup?.id,
++    )
+     val selectedGroupServersFlow: StateFlow<List<ServersCache>> =
+         remember(selectedGroup?.id, mainViewModel) {
+             selectedGroup?.let { mainViewModel.serversForGroup(it.id) }
+@@ -183,7 +188,7 @@ fun MainScreen(
+             Spacer(modifier = Modifier.height(2.dp))
+             val statusText = when (
+                 mainStatusTextKind(
+-                    isTesting = uiState.isTesting,
++                    isTesting = isTesting,
+                     isRunning = isRunning,
+                     hasGroups = groups.isNotEmpty(),
+                     selectedServerName = selectedServerName,
+@@ -338,7 +343,7 @@ fun MainScreen(
+                         onOpenLink = { url -> onAction(MainAction.OpenSubscriptionLink(url)) },
+                         sortByPing = sortByPing,
+                         onToggleSortByPing = { onAction(MainAction.ToggleSortByPing) },
+-                        isTesting = uiState.isTesting,
++                        isTesting = isTesting,
+                         updatedBannerText = updatedBannerText,
+                         connectionHeader = connectionHeader,
+                         contentPadding = PaddingValues(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 4a5009b..6513220 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -264,7 +264,14 @@ class MainViewModel(
+             }
+             is MainServiceEvent.MeasureDelayResult -> {
+                 if (!uiState.value.isRunning || !testRequests.completeCurrent(event.requestId)) return
+-                _uiState.update { it.copy(isTesting = testRequests.isTesting, status = MainStatus.ConnectionTest(event.result)) }
++                val testing = testRequests.isTesting
++                _uiState.update {
++                    it.copy(
++                        isTesting = testing,
++                        testingGroupId = if (testing) it.testingGroupId else null,
++                        status = MainStatus.ConnectionTest(event.result),
++                    )
++                }
+             }
+ 
+             is MainServiceEvent.MeasureConfigSuccess -> {
+@@ -1078,8 +1085,10 @@ class MainViewModel(
+         autoPingJob = viewModelScope.launch {
+             kotlinx.coroutines.delay(delayMillis)
+             autoPingJob = null
++            val groupId = uiState.value.selectedGroupId
++            if (groupId != uiState.value.selectedServerGroupId) return@launch
+             val scope = AutoPingPolicy.Scope(
+-                uiState.value.selectedGroupId,
++                groupId,
+                 currentServers().map { it.guid }.toSet(),
+                 pingNetworkVersion,
+             )
+@@ -1113,10 +1122,12 @@ class MainViewModel(
+     }
+ 
+     private fun resetTestStatus() {
++        val testing = testRequests.isTesting
+         _uiState.update {
+             it.copy(
+-                isTesting = testRequests.isTesting,
+-                status = if (testRequests.isTesting) MainStatus.Testing
++                isTesting = testing,
++                testingGroupId = if (testing) (testRequests.bulk?.groupId ?: it.testingGroupId) else null,
++                status = if (testing) MainStatus.Testing
+                 else if (it.isRunning) MainStatus.Connected else MainStatus.Disconnected
+             )
+         }
+@@ -1154,6 +1165,7 @@ class MainViewModel(
+         _uiState.update {
+             it.copy(
+                 isTesting = true,
++                testingGroupId = groupId,
+                 status = MainStatus.Testing
+             )
+         }
+@@ -1206,6 +1218,7 @@ class MainViewModel(
+         _uiState.update {
+             it.copy(
+                 isTesting = true,
++                testingGroupId = groupId,
+                 status = MainStatus.Testing
+             )
+         }
+@@ -1234,7 +1247,10 @@ class MainViewModel(
+     fun testCurrentServerRealPing() {
+         if (!uiState.value.isRunning) return
+         val requestId = testRequests.beginCurrent()
+-        _uiState.update { it.copy(isTesting = true, status = MainStatus.Testing) }
++        val groupId = uiState.value.selectedServerGroupId ?: uiState.value.selectedGroupId
++        _uiState.update {
++            it.copy(isTesting = true, testingGroupId = groupId, status = MainStatus.Testing)
++        }
+         dataSource.testCurrentServerRealPing(requestId)
+     }
+ 
+@@ -1287,10 +1303,12 @@ class MainViewModel(
+                 reported = reportedStartTime,
+                 now = System.currentTimeMillis(),
+             )
++            val testing = testRequests.isTesting
+             state.copy(
+                 isRunning = running,
+                 serviceStartTime = startTime,
+-                isTesting = testRequests.isTesting,
++                isTesting = testing,
++                testingGroupId = if (testing) (testRequests.bulk?.groupId ?: state.testingGroupId) else null,
+                 status = if (!clearTestingText && state.isRunning == running) state.status
+                 else if (running) MainStatus.Connected else MainStatus.Disconnected
+             )
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainGroupConnectionTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainGroupConnectionTest.kt
+index e624af2..c4a2d70 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainGroupConnectionTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainGroupConnectionTest.kt
+@@ -23,4 +23,12 @@ class MainGroupConnectionTest {
+     fun noGroupsKeepsTheGlobalState() {
+         assertTrue(isServiceRunningInGroup(true, "ural", null))
+     }
++
++    @Test
++    fun testingIsShownOnlyInItsGroup() {
++        assertTrue(isTestingInGroup(true, "ural", "ural"))
++        assertFalse(isTestingInGroup(true, "ural", "zis"))
++        assertFalse(isTestingInGroup(true, null, "zis"))
++        assertFalse(isTestingInGroup(false, "ural", "ural"))
++    }
+ }
