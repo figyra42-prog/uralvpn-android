@@ -1,0 +1,12 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 9ea01e0..20387f5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -942,7 +942,6 @@ class MainViewModel(
+         selectedGroupLoadJob = viewModelScope.launch(ioDispatcher) {
+             try {
+                 updateGroupUi(id, loadGroup(id, forceRefresh = true))
+-                if (uiState.value.isRunning) scheduleAutoPing(AUTO_PING_AFTER_REFRESH_DELAY_MS)
+             } catch (cancelled: CancellationException) {
+                 throw cancelled
+             } catch (error: Exception) {
