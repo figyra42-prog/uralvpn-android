@@ -8,7 +8,7 @@ concurrency:
 permissions:
   contents: write
 env:
-  BUILD_NUMBER: '230'
+  BUILD_NUMBER: '231'
   VERSION_NAME: '1.2.20'
   RELEASE_TAG: v1.2.20
 jobs:
@@ -131,6 +131,12 @@ jobs:
         run: |
           git apply --check "$GITHUB_WORKSPACE/build/patches/xray-group-testing-state.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-group-testing-state.patch"
+
+      - name: Keep collapsed locations separate for each subscription
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-per-group-collapse.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-per-group-collapse.patch"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
