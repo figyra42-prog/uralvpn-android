@@ -18,7 +18,7 @@ Android-клиент на базе ядра **Xray** для работы с пр
 
 * **GitHub Releases:** [последний стабильный релиз](https://github.com/figyra42-prog/uralvpn-android/releases/latest) — `UralVPN-universal.apk` или `UralVPN-arm64-v8a.apk`.
 * **Appteka:** [UralVPN](https://appteka.store/app/cd5r348252) — стороннее зеркало APK.
-* **Обсуждение:** [4PDA](https://4pda.to) | [DimonVideo](https://dimonvideo.ru/uploader/506110)
+* **Обсуждение:** [4PDA](https://4pda.to/forum/index.php?showtopic=1131214) | [DimonVideo](https://dimonvideo.ru/uploader/506110)
 
 Автоматические архивы **Source code** на странице релиза не содержат исходный код опубликованной сборки UralVPN на Xray.
 
