@@ -1,0 +1,41 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index 969cf37..30e8ac1 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -39,7 +39,7 @@ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.mutableStateMapOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
+ import androidx.compose.foundation.shape.RoundedCornerShape
+@@ -124,7 +124,8 @@ fun GroupPagerPage(
+         mainViewModel.serverGroupState(groupId)
+     }
+     val groupState by groupStateFlow.collectAsStateWithLifecycle()
+-    var collapsed by remember { mutableStateOf(false) }
++    val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
++    val collapsed = collapsedGroups[groupId] == true
+     val autopilotGuid = groupState.servers
+         .firstOrNull { ProfileReplacement.isAutopilotProfile(it.profile) }
+         ?.guid
+@@ -143,7 +144,7 @@ fun GroupPagerPage(
+     LaunchedEffect(locateTarget?.serverGuid) {
+         val target = locateTarget
+         if (target != null && target.groupId == groupId && target.serverGuid != pinnedGuid) {
+-            collapsed = false
++            collapsedGroups[groupId] = false
+         }
+     }
+     // Manual drag reordering is disabled so a long press always opens server details.
+@@ -199,7 +200,7 @@ fun GroupPagerPage(
+                     sortByPing = sortByPing,
+                     onToggleSortByPing = onToggleSortByPing,
+                     collapsed = collapsed,
+-                    onToggleCollapse = { collapsed = !collapsed },
++                    onToggleCollapse = { collapsedGroups[groupId] = !collapsed },
+                     lastUpdated = lastUpdated,
+                 )
+             }
