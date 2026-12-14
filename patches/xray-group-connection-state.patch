@@ -1,0 +1,223 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 68b8d88..1d7f566 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -183,10 +183,44 @@ class MainActivity : HelperBaseComponentActivity() {
+     }
+ 
+     private fun handleFabAction() {
+-        if (mainViewModel.uiState.value.isRunning) {
++        val state = mainViewModel.uiState.value
++        val selectedInGroup = !state.selectedGuid.isNullOrEmpty() &&
++                state.selectedServerGroupId == state.selectedGroupId
++        if (state.isRunning && selectedInGroup) {
+             LauncherManager.stopService(this)
+-        } else {
++            return
++        }
++        if (selectedInGroup) {
+             requestServiceStart()
++            return
++        }
++        startPreferredServerForGroup(state.selectedGroupId)
++    }
++
++    private fun startPreferredServerForGroup(groupId: String) {
++        val guid = mainViewModel.preferredServerGuidForGroup(groupId)
++        if (guid.isNullOrEmpty()) {
++            toastError(R.string.service_check_no_server)
++            return
++        }
++        val request = ++profileSelectionRequest
++        LauncherManager.validateProfileBeforeSwitch(this, guid) { result ->
++            if (request != profileSelectionRequest || isFinishing || isDestroyed) {
++                return@validateProfileBeforeSwitch
++            }
++            val error = profileValidationMessage(result)
++            if (error != null) {
++                toastError(error)
++                return@validateProfileBeforeSwitch
++            }
++            if (!mainViewModel.updateSelectedGuid(guid)) {
++                return@validateProfileBeforeSwitch
++            }
++            if (mainViewModel.uiState.value.isRunning) {
++                if (result == "valid") LauncherManager.restartService(this)
++            } else {
++                requestServiceStart()
++            }
+         }
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+index ebdc2cf..a7f4b25 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+@@ -20,6 +20,7 @@ data class MainUiState(
+     val groups: List<GroupMapItem> = emptyList(),
+     val selectedGroupId: String = "",
+     val selectedGuid: String? = null,
++    val selectedServerGroupId: String? = null,
+     val isRunning: Boolean = false,
+     val serviceStartTime: Long? = null,
+     val uplink: Long = 0,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupConnection.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupConnection.kt
+new file mode 100644
+index 0000000..f3dccc1
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupConnection.kt
+@@ -0,0 +1,11 @@
++package com.v2ray.ang.ui.main
++
++/**
++ * The VPN service is shared by all subscriptions, but each tab shows its own connection header.
++ * A running service belongs only to the tab whose subscription owns the selected server.
++ */
++internal fun isServiceRunningInGroup(
++    serviceRunning: Boolean,
++    selectedServerGroupId: String?,
++    selectedGroupId: String?,
++): Boolean = serviceRunning && (selectedGroupId == null || selectedServerGroupId == selectedGroupId)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index 186841c..0ba6667 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -62,10 +62,15 @@ fun MainScreen(
+     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
+     val groups = uiState.groups
+     val isLoading by mainViewModel.isLoading.collectAsStateWithLifecycle()
+-    val isRunning = uiState.isRunning
++    val serviceRunning = uiState.isRunning
+     val selectedGuid = uiState.selectedGuid
+     val selectedGroup = groups.firstOrNull { it.id == uiState.selectedGroupId }
+         ?: groups.firstOrNull()
++    val isRunning = isServiceRunningInGroup(
++        serviceRunning = serviceRunning,
++        selectedServerGroupId = uiState.selectedServerGroupId,
++        selectedGroupId = selectedGroup?.id,
++    )
+     val selectedGroupServersFlow: StateFlow<List<ServersCache>> =
+         remember(selectedGroup?.id, mainViewModel) {
+             selectedGroup?.let { mainViewModel.serversForGroup(it.id) }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 20387f5..4a5009b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -24,6 +24,7 @@ import com.v2ray.ang.extension.isComplexType
+ import com.v2ray.ang.extension.matchesPattern
+ import com.v2ray.ang.extension.moveItem
+ import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.handler.SubscriptionInfoParser
+ import com.v2ray.ang.handler.UralRusApps
+ import com.v2ray.ang.handler.UralSfaMigration
+@@ -90,10 +91,12 @@ class MainViewModel(
+     private val preloadDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+ 
+     // ---------- UI state ----------
++    private val initialSelectedGuid = dataSource.getSelectServer()
+     private val _uiState = MutableStateFlow(
+         MainUiState(
+             selectedGroupId = dataSource.getSelectedSubscriptionId(),
+-            selectedGuid = dataSource.getSelectServer(),
++            selectedGuid = initialSelectedGuid,
++            selectedServerGroupId = selectedServerGroupIdOf(initialSelectedGuid, emptyList()),
+             confirmRemove = dataSource.getConfirmRemove(),
+             doubleColumnDisplay = dataSource.getDoubleColumnDisplay(),
+             killSwitch = dataSource.getKillSwitch(),
+@@ -605,11 +608,13 @@ class MainViewModel(
+                 groupServerFlows.keys.removeAll { it !in validIds }
+                 groupLoadMutexes.keys.removeAll { it !in validIds }
+ 
++                val selectedGuid = dataSource.getSelectServer()
+                 _uiState.update {
+                     it.copy(
+                         groups = groups,
+                         selectedGroupId = selectedGroup,
+-                        selectedGuid = dataSource.getSelectServer(),
++                        selectedGuid = selectedGuid,
++                        selectedServerGroupId = selectedServerGroupIdOf(selectedGuid, groups),
+                     )
+                 }
+                 groups.forEach { mutableServerGroupState(it.id) }
+@@ -997,12 +1002,46 @@ class MainViewModel(
+             return false
+         }
+         dataSource.setSelectServer(guid)
+-        _uiState.update { it.copy(selectedGuid = guid) }
++        _uiState.update {
++            it.copy(
++                selectedGuid = guid,
++                selectedServerGroupId = selectedServerGroupIdOf(guid, it.groups),
++            )
++        }
+         return true
+     }
+ 
+     fun refreshSelectedGuid() {
+-        _uiState.update { it.copy(selectedGuid = dataSource.getSelectServer()) }
++        val guid = dataSource.getSelectServer()
++        _uiState.update {
++            it.copy(
++                selectedGuid = guid,
++                selectedServerGroupId = selectedServerGroupIdOf(guid, it.groups),
++            )
++        }
++    }
++
++    private fun selectedServerGroupIdOf(guid: String?, groups: List<GroupMapItem>): String? {
++        if (guid.isNullOrBlank()) return null
++        dataSource.decodeServerConfig(guid)?.subscriptionId
++            ?.takeIf { it.isNotBlank() }
++            ?.let { return it }
++        return groups.firstOrNull { group ->
++            dataSource.getServerGuidList(group.id).contains(guid)
++        }?.id
++    }
++
++    /** The autopilot profile of the group, or its first location, is used when the big button starts a new subscription. */
++    fun preferredServerGuidForGroup(groupId: String): String? {
++        val servers = mutableServerGroupState(groupId).value.servers
++        if (servers.isNotEmpty()) {
++            return servers.firstOrNull { ProfileReplacement.isAutopilotProfile(it.profile) }?.guid
++                ?: servers.first().guid
++        }
++        val guids = dataSource.getServerGuidList(groupId)
++        return guids.firstOrNull { guid ->
++            dataSource.decodeServerConfig(guid)?.let(ProfileReplacement::isAutopilotProfile) == true
++        } ?: guids.firstOrNull()
+     }
+ 
+     fun removeServerAndRefresh(guid: String) {
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainGroupConnectionTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainGroupConnectionTest.kt
+new file mode 100644
+index 0000000..e624af2
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainGroupConnectionTest.kt
+@@ -0,0 +1,26 @@
++package com.v2ray.ang.ui.main
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class MainGroupConnectionTest {
++
++    @Test
++    fun connectedOnlyInTheGroupOwningTheSelectedServer() {
++        assertTrue(isServiceRunningInGroup(true, "ural", "ural"))
++        assertFalse(isServiceRunningInGroup(true, "ural", "zis"))
++        assertFalse(isServiceRunningInGroup(true, null, "zis"))
++    }
++
++    @Test
++    fun stoppedServiceIsDisconnectedEverywhere() {
++        assertFalse(isServiceRunningInGroup(false, "ural", "ural"))
++        assertFalse(isServiceRunningInGroup(false, null, null))
++    }
++
++    @Test
++    fun noGroupsKeepsTheGlobalState() {
++        assertTrue(isServiceRunningInGroup(true, "ural", null))
++    }
++}

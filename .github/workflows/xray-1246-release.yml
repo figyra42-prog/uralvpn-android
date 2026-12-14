@@ -8,7 +8,7 @@ concurrency:
 permissions:
   contents: write
 env:
-  BUILD_NUMBER: '228'
+  BUILD_NUMBER: '230'
   VERSION_NAME: '1.2.20'
   RELEASE_TAG: v1.2.20
 jobs:
@@ -120,6 +120,18 @@ jobs:
           git apply --check "$GITHUB_WORKSPACE/build/patches/xray-autopilot-pin.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-autopilot-pin.patch"
 
+      - name: Show the connected state only on the active subscription tab
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-group-connection-state.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-group-connection-state.patch"
+
+      - name: Show ping progress only on the subscription that started it
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-group-testing-state.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-group-testing-state.patch"
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -184,7 +196,7 @@ jobs:
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
           chmod 755 gradlew
-          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.ClashFmtTest --tests com.v2ray.ang.fmt.SingBoxFmtTest --tests com.v2ray.ang.fmt.WireguardConfTest --tests com.v2ray.ang.handler.UralRemoteRuleParserTest --tests com.v2ray.ang.handler.UralProfileDnsTest --tests com.v2ray.ang.handler.UralBinaryRuleParserTest --tests com.v2ray.ang.handler.UralSubscriptionRulesTest --tests com.v2ray.ang.handler.UralSubscriptionPrivacyTest --tests com.v2ray.ang.service.PingQueuePolicyTest --tests com.v2ray.ang.handler.UralRefreshSchedulerTest
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainGroupConnectionTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.ClashFmtTest --tests com.v2ray.ang.fmt.SingBoxFmtTest --tests com.v2ray.ang.fmt.WireguardConfTest --tests com.v2ray.ang.handler.UralRemoteRuleParserTest --tests com.v2ray.ang.handler.UralProfileDnsTest --tests com.v2ray.ang.handler.UralBinaryRuleParserTest --tests com.v2ray.ang.handler.UralSubscriptionRulesTest --tests com.v2ray.ang.handler.UralSubscriptionPrivacyTest --tests com.v2ray.ang.service.PingQueuePolicyTest --tests com.v2ray.ang.handler.UralRefreshSchedulerTest
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
 
       - name: Download flag assets
