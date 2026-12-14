@@ -1,0 +1,309 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index d79140e..dbda88e 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -148,6 +148,9 @@
+             android:name=".ui.routing.UralSubscriptionRulesActivity"
+             android:windowSoftInputMode="stateUnchanged|adjustResize"
+             android:exported="false" />
++        <activity
++            android:name=".ui.main.UralServiceCheckActivity"
++            android:exported="false" />
+         <activity
+             android:name=".ui.perappproxy.PerAppProxyActivity"
+             android:exported="false" />
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 0311263..68b8d88 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -156,6 +156,7 @@ class MainActivity : HelperBaseComponentActivity() {
+             MainDestination.AddSubscription -> return
+             MainDestination.Subscriptions -> Intent(this, SubSettingActivity::class.java)
+             MainDestination.Routing -> Intent(this, com.v2ray.ang.ui.routing.UralRoutingActivity::class.java)
++            MainDestination.ServiceCheck -> Intent(this, UralServiceCheckActivity::class.java)
+             MainDestination.PerAppProxy -> Intent(this, PerAppProxyActivity::class.java)
+             MainDestination.Settings -> Intent(this, SettingsActivity::class.java)
+             MainDestination.Logcat -> Intent(this, LogcatActivity::class.java)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+index 6df4662..751a7ca 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+@@ -30,6 +30,7 @@ enum class MainDestination(@DrawableRes val iconRes: Int, @StringRes val labelRe
+     Home(R.drawable.ic_home_24dp, R.string.menu_home),
+     AddSubscription(R.drawable.ic_add_24dp, R.string.menu_add_subscription),
+     Routing(R.drawable.ic_outline_filter_alt_24, R.string.title_ural_routing),
++    ServiceCheck(R.drawable.ic_globe_24dp, R.string.menu_service_check),
+     PerAppProxy(R.drawable.ic_per_apps_24dp, R.string.menu_apps),
+     Logcat(R.drawable.ic_logcat_24dp, R.string.menu_logs),
+     Settings(R.drawable.ic_settings_24dp, R.string.title_settings),
+@@ -46,6 +47,7 @@ private val topItems = listOf(
+     MainDestination.AddSubscription,
+     MainDestination.Subscriptions,
+     MainDestination.Routing,
++    MainDestination.ServiceCheck,
+     MainDestination.Logcat,
+     MainDestination.Settings
+ )
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 500b6e9..9e54012 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -48,6 +48,7 @@ import com.v2ray.ang.handler.MmkvManager.rememberMmkvBool
+ import com.v2ray.ang.handler.MmkvManager.rememberMmkvString
+ import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.handler.SettingsManager
++import com.v2ray.ang.handler.UralSubscriptionPrivacy
+ import com.v2ray.ang.root.RootManager
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+@@ -218,6 +219,7 @@ fun SettingsScreen(
+     var uiModeNight by rememberMmkvString(AppConfig.PREF_UI_MODE_NIGHT, "0")
+ 
+     var ipv6Enabled by rememberMmkvBool(AppConfig.PREF_IPV6_ENABLED, false)
++    var sendHwid by rememberMmkvBool(UralSubscriptionPrivacy.PREF_SEND_HWID, true)
+     var preferIpv6 by rememberMmkvBool(AppConfig.PREF_PREFER_IPV6, false)
+     var sniffingEnabled by rememberMmkvBool(AppConfig.PREF_SNIFFING_ENABLED, true)
+     var routeOnlyEnabled by rememberMmkvBool(AppConfig.PREF_ROUTE_ONLY_ENABLED, false)
+@@ -412,6 +414,12 @@ fun SettingsScreen(
+                     checked = ipv6Enabled,
+                     onCheckedChange = { ipv6Enabled = it }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_sub_send_hwid),
++                    summary = stringResource(R.string.summary_pref_sub_send_hwid),
++                    checked = sendHwid,
++                    onCheckedChange = { sendHwid = it }
++                )
+                 SettingsSwitchItem(
+                     title = stringResource(R.string.title_pref_use_hev_tunnel),
+                     summary = stringResource(R.string.summary_pref_use_hev_tunnel),
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 2daae61..13e930e 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -633,4 +633,18 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index a6f1a79..9733177 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -625,4 +625,18 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 15d0637..1ffb1e6 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -625,4 +625,18 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 0ecf4ee..025de24 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -625,4 +625,18 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index fce455c..5c6b84b 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -625,4 +625,18 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index e84d40a..8504368 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -730,4 +730,18 @@
+     <string name="routing_dns_title">DNS</string>
+     <string name="title_ural_fakedns">Виртуальный DNS (FakeDNS)</string>
+     <string name="summary_ural_fakedns">Мгновенные ответы DNS. Если какое-то приложение работает некорректно, выключите.</string>
++    <string name="menu_service_check">Проверка сервисов</string>
++    <string name="service_check_title">Проверка сервисов</string>
++    <string name="service_check_intro">Проверяет ChatGPT, Claude и Gemini через выбранный сервер.</string>
++    <string name="service_check_server">Сервер: %1$s</string>
++    <string name="service_check_unknown_server">Выбранный сервер</string>
++    <string name="service_check_no_server">Сначала выберите сервер</string>
++    <string name="service_check_checking">Проверка…</string>
++    <string name="service_check_available">Доступен</string>
++    <string name="service_check_unavailable">Недоступен</string>
++    <string name="service_check_error">Не удалось проверить</string>
++    <string name="service_check_retry">Проверить снова</string>
++    <string name="service_check_latency">%1$d мс</string>
++    <string name="title_pref_sub_send_hwid">Отправлять HWID в подписки</string>
++    <string name="summary_pref_sub_send_hwid">Передавать ID устройства провайдерам подписок для учёта лимита устройств. Только по HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 5792761..19b093c 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -622,4 +622,18 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 22a770f..e8bb15d 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -622,4 +622,18 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index 375ac8c..bba8dda 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -622,4 +622,18 @@
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
+     <string name="routing_dns_title">DNS</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 02e42fa..7999795 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -724,4 +724,18 @@
+     <string name="routing_dns_title">DNS</string>
+     <string name="title_ural_fakedns">Virtual DNS (FakeDNS)</string>
+     <string name="summary_ural_fakedns">Instant DNS answers. Turn it off if some app misbehaves.</string>
++    <string name="menu_service_check">Service check</string>
++    <string name="service_check_title">Service check</string>
++    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Selected server</string>
++    <string name="service_check_no_server">Select a server first</string>
++    <string name="service_check_checking">Checking…</string>
++    <string name="service_check_available">Available</string>
++    <string name="service_check_unavailable">Unavailable</string>
++    <string name="service_check_error">Could not check</string>
++    <string name="service_check_retry">Check again</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
++    <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+ </resources>
