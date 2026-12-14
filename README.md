@@ -1,16 +1,48 @@
-# UralVPN для Android
+# UralVPN (`app.uralvpn.next`)
 
-UralVPN — VPN-клиент для Android на базе Xray. В этом репозитории публикуются APK и заметки к релизам.
+Android-клиент на базе ядра **Xray** для работы с прокси-профилями и подписками.
 
-## Скачать
+[English version below](#english)
 
-Откройте [последний стабильный релиз](https://github.com/figyra42-prog/uralvpn-android/releases/latest) и скачайте `UralVPN-universal.apk` из раздела **Assets**.
+---
+
+## Основные возможности
+
+* **Протоколы:** VLESS, VMess, Trojan, Shadowsocks, SOCKS, HTTP, WireGuard и Hysteria2.
+* **Подписки и импорт:** Xray JSON (Happ, INCY), Clash/Mihomo YAML, sing-box JSON, ссылки и QR-коды; автоматическое и ручное обновление.
+* **Маршрутизация:** правила по доменам и IP-адресам, российский пресет, профили Happ/INCY, внешние списки правил (включая MRS и SRS), правила и группы подписок Clash/sing-box.
+* **DNS и контроль:** FakeDNS, настройка DNS, прокси по приложениям (Per-App Proxy), проверка задержки и автовыбор сервера «Автопилот».
+* **Платформы:** Android 7.0+ и Android TV.
+
+## Скачать и обсудить
+
+* **GitHub Releases:** [последний стабильный релиз](https://github.com/figyra42-prog/uralvpn-android/releases/latest) — `UralVPN-universal.apk` или `UralVPN-arm64-v8a.apk`.
+* **Appteka:** [UralVPN](https://appteka.store/app/cd5r348252) — стороннее зеркало APK.
+* **Обсуждение:** [4PDA](https://4pda.to) | [DimonVideo](https://dimonvideo.ru)
 
 Автоматические архивы **Source code** на странице релиза не содержат исходный код опубликованной сборки UralVPN на Xray.
 
 ## Исходный проект SFA
 
 Репозиторий унаследован от SFA (sing-box for Android). [Документация SFA](https://sing-box.sagernet.org/installation/clients/sfa/) относится к исходному проекту, а не к текущему UralVPN.
+
+---
+
+<a name="english"></a>
+## About UralVPN (English)
+
+**UralVPN** (`app.uralvpn.next`) is an Android **Xray client** for proxy profiles and subscriptions.
+
+### Key Features
+* **Protocols:** VLESS, VMess, Trojan, Shadowsocks, SOCKS, HTTP, WireGuard and Hysteria2.
+* **Subscriptions & Import:** Xray JSON (Happ, INCY), Clash/Mihomo YAML, sing-box JSON, URI links and QR codes; automatic and manual updates.
+* **Routing:** domain/IP rules, Russia preset, Happ/INCY profiles, external rule lists (including MRS and SRS), Clash/sing-box subscription rules and groups.
+* **DNS & Control:** FakeDNS, DNS settings, Per-App Proxy, latency testing and Autopilot server selection.
+* **Platforms:** Android 7.0+ and Android TV.
+
+### Download
+* **GitHub Releases:** [latest stable release](https://github.com/figyra42-prog/uralvpn-android/releases/latest)
+* **Appteka:** [UralVPN](https://appteka.store/app/cd5r348252) — third-party APK mirror.
 
 ## License
 
