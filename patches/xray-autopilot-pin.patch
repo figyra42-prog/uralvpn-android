@@ -1,0 +1,21 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index f305b1d..969cf37 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -131,9 +131,13 @@ fun GroupPagerPage(
+     val pinnedGuid = autopilotGuid
+         ?: selectedGuid?.takeIf { guid -> groupState.rows.any { it.guid == guid } }
+     val visibleRows = when {
+-        !collapsed -> groupState.rows
+-        pinnedGuid == null -> emptyList()
+-        else -> groupState.rows.filter { it.guid == pinnedGuid }
++        collapsed && pinnedGuid == null -> emptyList()
++        collapsed -> groupState.rows.filter { it.guid == pinnedGuid }
++        autopilotGuid == null -> groupState.rows
++        else -> {
++            val (autopilotRows, otherRows) = groupState.rows.partition { it.guid == autopilotGuid }
++            autopilotRows + otherRows
++        }
+     }
+     // A row we are asked to locate can be hidden while the subscription card is collapsed.
+     LaunchedEffect(locateTarget?.serverGuid) {
