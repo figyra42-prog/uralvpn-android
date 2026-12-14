@@ -1,0 +1,794 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index dbda88e..f0092d1 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -140,6 +140,10 @@
+             android:name=".ui.routing.UralProfilesActivity"
+             android:windowSoftInputMode="stateUnchanged|adjustResize"
+             android:exported="false" />
++        <activity
++            android:name=".ui.routing.UralSubscriptionDnsActivity"
++            android:windowSoftInputMode="stateUnchanged|adjustResize"
++            android:exported="false" />
+         <activity
+             android:name=".ui.routing.UralRemoteRulesActivity"
+             android:windowSoftInputMode="stateUnchanged|adjustResize"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 6054220..2ad4300 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -45,6 +45,7 @@ object AppConfig {
+     const val PREF_URALVPN_DIRECT_DOMAINS = "pref_uralvpn_direct_domains"
+     const val PREF_URALVPN_PROXY_DOMAINS = "pref_uralvpn_proxy_domains"
+     const val PREF_URALVPN_FAKE_DNS_ENABLED = "pref_uralvpn_fake_dns_enabled"
++    const val PREF_URALVPN_SUBSCRIPTION_DNS_PREFIX = "pref_uralvpn_subscription_dns_"
+     const val PREF_MUX_ENABLED = "pref_mux_enabled"
+     const val PREF_MUX_CONCURRENCY = "pref_mux_concurrency"
+     const val PREF_MUX_XUDP_CONCURRENCY = "pref_mux_xudp_concurrency"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index 9f276be..8067d09 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -21,6 +21,7 @@ import com.v2ray.ang.handler.UralFastDns
+ import com.v2ray.ang.handler.UralProfileDns
+ import com.v2ray.ang.handler.UralRouting
+ import com.v2ray.ang.handler.UralSimulation
++import com.v2ray.ang.handler.UralSubscriptionDns
+ import com.v2ray.ang.handler.UralUserRouting
+ import com.v2ray.ang.util.HttpUtil
+ import com.v2ray.ang.util.JsonUtil
+@@ -116,7 +117,8 @@ object CoreConfigManager {
+                 guid = configContext.guid,
+                 errorMessage = "Failed to build config context, config is empty"
+             )
+-        val remark = MmkvManager.decodeServerConfig(configContext.guid)?.remarks.orEmpty()
++        val profile = MmkvManager.decodeServerConfig(configContext.guid)
++        val remark = profile?.remarks.orEmpty()
+         val effectiveRaw = UralSimulation.applyToCustomConfig(raw, remark)
+         val result = ConfigResult(true, configContext.guid, effectiveRaw)
+ 
+@@ -129,6 +131,7 @@ object CoreConfigManager {
+             proxyText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty(),
+         )
+         UralFastDns.apply(json, UralFastDns.isEnabled())
++        UralSubscriptionDns.applyCustom(json, profile?.subscriptionId)
+ 
+         // Keep traffic statistics for the live speed display. The notification has its own
+         // preference; the counters are cheap and are needed by the main screen.
+@@ -225,8 +228,9 @@ object CoreConfigManager {
+         // User routing rules (policyGroupBalancerTags rewrites TAG_PROXY→balancer when main is POLICYGROUP).
+         configureRouting(configContext, v2rayConfig, policyGroupBalancerTags)
+         configureFakeDns(v2rayConfig)
+-        configureDns(configContext, v2rayConfig, policyGroupBalancerTags)
+-        UralProfileDns.applyUnified(v2rayConfig)
++        val subscriptionDns = UralSubscriptionDns.servers(primaryResolvedOutbound.profile.subscriptionId)
++        configureDns(configContext, v2rayConfig, policyGroupBalancerTags, subscriptionDns)
++        UralProfileDns.applyUnified(v2rayConfig, allowRemoteOverride = subscriptionDns == null)
+         configureLocalDns(configContext, v2rayConfig)
+         configureRootModeDns(v2rayConfig)
+ 
+@@ -904,9 +908,10 @@ object CoreConfigManager {
+         configContext: CoreConfigContext,
+         v2rayConfig: V2rayConfig,
+         policyGroupBalancerTags: Map<String, String>,
++        subscriptionRemoteDns: List<String>? = null,
+     ) {
+         val servers = ArrayList<Any>()
+-        val remoteDns = SettingsManager.getRemoteDnsServers()
++        val remoteDns = subscriptionRemoteDns ?: SettingsManager.getRemoteDnsServers()
+         val domesticDns = SettingsManager.getDomesticDnsServers()
+ 
+         val hosts = buildDnsHostsFromRoutingRules(configContext)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralProfileDns.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralProfileDns.kt
+index 3048a45..56a1177 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralProfileDns.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralProfileDns.kt
+@@ -26,14 +26,14 @@ object UralProfileDns {
+         }
+     }
+ 
+-    fun applyUnified(config: V2rayConfig) {
++    fun applyUnified(config: V2rayConfig, allowRemoteOverride: Boolean = true) {
+         val profile = active() ?: return
+         applyUnified(
+             config = config,
+             profile = profile,
+             appRemote = SettingsManager.getRemoteDnsServers(),
+             appDomestic = SettingsManager.getDomesticDnsServers(),
+-            remote = remoteServers(profile),
++            remote = if (allowRemoteOverride) remoteServers(profile) else null,
+             domestic = domesticServers(profile),
+         )
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSubscriptionDns.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSubscriptionDns.kt
+new file mode 100644
+index 0000000..9c1742b
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSubscriptionDns.kt
+@@ -0,0 +1,88 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonArray
++import com.google.gson.JsonElement
++import com.google.gson.JsonObject
++import com.google.gson.JsonPrimitive
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.util.Utils
++
++/** UralVPN: optional DNS server override for a single subscription. */
++object UralSubscriptionDns {
++    private const val FAKE_DNS = "fakedns"
++    private const val LOCALHOST = "localhost"
++
++    fun get(subscriptionId: String): String {
++        if (subscriptionId.isBlank()) return ""
++        return MmkvManager.decodeSettingsString(key(subscriptionId)).orEmpty().trim()
++    }
++
++    /** Stores [value] for [subscriptionId]; an empty value falls back to the subscription's DNS. */
++    fun set(subscriptionId: String, value: String): Boolean {
++        if (subscriptionId.isBlank()) return false
++        val normalized = value.trim()
++        if (normalized.isNotEmpty() && !isValid(normalized)) return false
++        return runCatching {
++            MmkvManager.encodeSettings(key(subscriptionId), normalized)
++        }.getOrDefault(false)
++    }
++
++    fun isValid(value: String): Boolean = parse(value).isNotEmpty()
++
++    /** Resolvers configured for the subscription, or null when the default DNS should stay. */
++    fun servers(subscriptionId: String?): List<String>? {
++        if (subscriptionId.isNullOrBlank()) return null
++        return parse(get(subscriptionId)).ifEmpty { null }
++    }
++
++    /** Replaces the subscription's default remote resolvers in a raw Xray config. */
++    fun applyCustom(root: JsonObject, subscriptionId: String?) {
++        applyServers(root, servers(subscriptionId))
++    }
++
++    internal fun applyServers(root: JsonObject, override: List<String>?) {
++        if (override.isNullOrEmpty()) return
++        val dns = root.get("dns") as? JsonObject ?: JsonObject().also { root.add("dns", it) }
++        val existing = dns.get("servers") as? JsonArray ?: JsonArray()
++        val result = JsonArray()
++        var replaced = false
++        for (element in existing) {
++            if (isDefaultRemoteServer(element)) {
++                if (!replaced) {
++                    override.forEach { result.add(JsonPrimitive(it)) }
++                    replaced = true
++                }
++                continue
++            }
++            result.add(element)
++        }
++        if (!replaced) {
++            override.forEach { result.add(JsonPrimitive(it)) }
++        }
++        dns.add("servers", result)
++    }
++
++    private fun isDefaultRemoteServer(element: JsonElement): Boolean {
++        if (element.isJsonPrimitive && element.asJsonPrimitive.isString) {
++            val address = element.asString.trim()
++            return address.isNotEmpty() && address != FAKE_DNS && address != LOCALHOST
++        }
++        if (!element.isJsonObject) return false
++        val obj = element.asJsonObject
++        val address = obj.get("address")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
++        if (address == FAKE_DNS || address == LOCALHOST) return false
++        val domains = obj.get("domains") as? JsonArray
++        return domains == null || domains.size() == 0
++    }
++
++    private fun parse(value: String): List<String> {
++        val servers = value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
++        if (servers.isEmpty()) return emptyList()
++        return servers.takeIf { list ->
++            list.all { Utils.isPureIpAddress(it) || Utils.isCoreDNSAddress(it) }
++        }.orEmpty()
++    }
++
++    private fun key(subscriptionId: String): String =
++        AppConfig.PREF_URALVPN_SUBSCRIPTION_DNS_PREFIX + subscriptionId
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index d100470..f5bf023 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -63,6 +63,9 @@ class UralRoutingActivity : BaseComponentActivity() {
+             },
+             onRulesClick = { startActivity(Intent(this, UralRulesActivity::class.java)) },
+             onProfilesClick = { startActivity(Intent(this, UralProfilesActivity::class.java)) },
++            onSubscriptionDnsClick = {
++                startActivity(Intent(this, UralSubscriptionDnsActivity::class.java))
++            },
+         )
+     }
+ }
+@@ -79,6 +82,7 @@ fun UralRoutingScreen(
+     onChainClick: () -> Unit = {},
+     onRulesClick: () -> Unit = {},
+     onProfilesClick: () -> Unit = {},
++    onSubscriptionDnsClick: () -> Unit = {},
+ ) {
+     Scaffold(
+         contentWindowInsets = WindowInsets(0),
+@@ -127,6 +131,12 @@ fun UralRoutingScreen(
+                 style = MaterialTheme.typography.titleMedium,
+                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+             )
++            SettingsMenuItem(
++                icon = painterResource(R.drawable.ic_globe_24dp),
++                title = stringResource(R.string.routing_subscription_dns_title),
++                subtitle = stringResource(R.string.routing_subscription_dns_summary),
++                onClick = onSubscriptionDnsClick
++            )
+             SettingsSwitchItem(
+                 title = stringResource(R.string.title_ural_fakedns),
+                 summary = stringResource(R.string.summary_ural_fakedns),
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSubscriptionDnsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSubscriptionDnsActivity.kt
+new file mode 100644
+index 0000000..bbc292a
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSubscriptionDnsActivity.kt
+@@ -0,0 +1,231 @@
++package com.v2ray.ang.ui.routing
++
++import android.os.Bundle
++import androidx.activity.viewModels
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import com.v2ray.ang.R
++import com.v2ray.ang.handler.DnsPreset
++import com.v2ray.ang.handler.UralSubscriptionDns
++import com.v2ray.ang.ui.base.BaseComponentActivity
++import com.v2ray.ang.ui.compose.AppTopBar
++import com.v2ray.ang.ui.compose.FormTextField
++import com.v2ray.ang.ui.compose.ItemDivider
++import com.v2ray.ang.ui.compose.NavigationBarsBottomPadding
++import com.v2ray.ang.ui.compose.SelectListDialog
++
++class UralSubscriptionDnsActivity : BaseComponentActivity() {
++    private val viewModel: UralSubscriptionDnsViewModel by viewModels()
++
++    @Composable
++    override fun ScreenContent() {
++        val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
++        UralSubscriptionDnsScreen(
++            subscriptions = subscriptions,
++            onBackClick = { finish() },
++            onSelectDns = viewModel::setSubscriptionDns,
++        )
++    }
++}
++
++@Composable
++fun UralSubscriptionDnsScreen(
++    subscriptions: List<SubscriptionDnsItem>,
++    onBackClick: () -> Unit,
++    onSelectDns: (String, String) -> Unit,
++) {
++    var editing by remember { mutableStateOf<SubscriptionDnsItem?>(null) }
++    var customTarget by remember { mutableStateOf<SubscriptionDnsItem?>(null) }
++    var customText by remember { mutableStateOf("") }
++    var customInvalid by remember { mutableStateOf(false) }
++
++    val choices = listOf(
++        "",
++        DnsPreset.CLOUDFLARE,
++        DnsPreset.GOOGLE,
++        DnsPreset.QUAD9,
++        DnsPreset.ADGUARD,
++        DnsPreset.CUSTOM,
++    )
++
++    Scaffold(
++        contentWindowInsets = WindowInsets(0),
++        topBar = {
++            AppTopBar(
++                title = stringResource(R.string.routing_subscription_dns_title),
++                onBackClick = onBackClick,
++            )
++        }
++    ) { innerPadding ->
++        LazyColumn(
++            modifier = Modifier
++                .fillMaxSize()
++                .padding(innerPadding),
++            contentPadding = NavigationBarsBottomPadding(),
++        ) {
++            item(key = "intro") {
++                Text(
++                    text = stringResource(R.string.subscription_dns_intro),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                )
++            }
++            if (subscriptions.isEmpty()) {
++                item(key = "empty") {
++                    Text(
++                        text = stringResource(R.string.subscription_dns_empty),
++                        style = MaterialTheme.typography.bodyMedium,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.padding(24.dp),
++                    )
++                }
++            }
++            items(items = subscriptions, key = { it.subscriptionId }) { item ->
++                Column {
++                    Column(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .clickable { editing = item }
++                            .padding(horizontal = 16.dp, vertical = 14.dp),
++                    ) {
++                        Text(
++                            text = item.title,
++                            style = MaterialTheme.typography.bodyLarge,
++                            color = MaterialTheme.colorScheme.onSurface,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                        Spacer(Modifier.height(4.dp))
++                        Text(
++                            text = dnsSummary(item.dns),
++                            style = MaterialTheme.typography.bodyMedium,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            maxLines = 2,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                    }
++                    ItemDivider()
++                }
++            }
++        }
++    }
++
++    editing?.let { item ->
++        val currentKey = when {
++            item.dns.isBlank() -> ""
++            DnsPreset.keyFor(item.dns) != DnsPreset.CUSTOM -> DnsPreset.keyFor(item.dns)
++            else -> DnsPreset.CUSTOM
++        }
++        SelectListDialog(
++            options = choices,
++            optionText = { choice ->
++                when (choice) {
++                    "" -> stringResource(R.string.subscription_dns_default)
++                    DnsPreset.CUSTOM -> stringResource(R.string.subscription_dns_custom)
++                    else -> presetLabel(choice)
++                }
++            },
++            selectedOption = currentKey,
++            showRadio = true,
++            title = stringResource(R.string.subscription_dns_dialog_title, item.title),
++            onSelected = { choice ->
++                editing = null
++                if (choice == DnsPreset.CUSTOM) {
++                    customText = if (item.dns.isNotBlank() && DnsPreset.keyFor(item.dns) == DnsPreset.CUSTOM) {
++                        item.dns
++                    } else {
++                        ""
++                    }
++                    customInvalid = false
++                    customTarget = item
++                } else {
++                    onSelectDns(item.subscriptionId, choice)
++                }
++            },
++            onDismiss = { editing = null },
++        )
++    }
++
++    customTarget?.let { item ->
++        AlertDialog(
++            onDismissRequest = { customTarget = null },
++            title = { Text(stringResource(R.string.subscription_dns_dialog_title, item.title)) },
++            text = {
++                FormTextField(
++                    label = stringResource(R.string.subscription_dns_custom_label),
++                    value = customText,
++                    onValueChange = {
++                        customText = it
++                        customInvalid = false
++                    },
++                    placeholder = stringResource(R.string.subscription_dns_custom_hint),
++                    isError = customInvalid,
++                    supportingText = if (customInvalid) stringResource(R.string.subscription_dns_invalid) else null,
++                    minLines = 1,
++                    maxLines = 3,
++                )
++            },
++            confirmButton = {
++                TextButton(onClick = {
++                    val value = customText.trim()
++                    if (value.isEmpty() || !UralSubscriptionDns.isValid(value)) {
++                        customInvalid = true
++                    } else {
++                        onSelectDns(item.subscriptionId, value)
++                        customTarget = null
++                    }
++                }) {
++                    Text(stringResource(R.string.action_ok))
++                }
++            },
++            dismissButton = {
++                TextButton(onClick = { customTarget = null }) {
++                    Text(stringResource(R.string.action_cancel))
++                }
++            },
++            containerColor = MaterialTheme.colorScheme.surface,
++        )
++    }
++}
++
++@Composable
++private fun dnsSummary(dns: String): String {
++    if (dns.isBlank()) return stringResource(R.string.subscription_dns_default_summary)
++    return when (DnsPreset.keyFor(dns)) {
++        DnsPreset.CUSTOM -> dns
++        else -> presetLabel(dns)
++    }
++}
++
++@Composable
++private fun presetLabel(key: String): String = when (DnsPreset.keyFor(key)) {
++    DnsPreset.CLOUDFLARE -> stringResource(R.string.dns_preset_cloudflare)
++    DnsPreset.GOOGLE -> stringResource(R.string.dns_preset_google)
++    DnsPreset.QUAD9 -> stringResource(R.string.dns_preset_quad9)
++    DnsPreset.ADGUARD -> stringResource(R.string.dns_preset_adguard)
++    else -> stringResource(R.string.subscription_dns_custom)
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSubscriptionDnsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSubscriptionDnsViewModel.kt
+new file mode 100644
+index 0000000..bc1dcc3
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSubscriptionDnsViewModel.kt
+@@ -0,0 +1,53 @@
++package com.v2ray.ang.ui.routing
++
++import android.app.Application
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.R
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.SettingsChangeManager
++import com.v2ray.ang.handler.UralSubscriptionDns
++import com.v2ray.ang.ui.base.BaseViewModel
++import com.v2ray.ang.ui.main.visibleSubscriptions
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++
++data class SubscriptionDnsItem(
++    val subscriptionId: String,
++    val title: String,
++    val dns: String,
++)
++
++class UralSubscriptionDnsViewModel(application: Application) : BaseViewModel(application) {
++    private val _subscriptions = MutableStateFlow<List<SubscriptionDnsItem>>(emptyList())
++    val subscriptions: StateFlow<List<SubscriptionDnsItem>> = _subscriptions.asStateFlow()
++
++    init {
++        reload()
++    }
++
++    private fun reload() {
++        _subscriptions.value = visibleSubscriptions(MmkvManager.decodeSubscriptions()).map {
++            SubscriptionDnsItem(
++                subscriptionId = it.guid,
++                title = it.subscription.remarks.ifBlank { it.guid },
++                dns = UralSubscriptionDns.get(it.guid),
++            )
++        }
++    }
++
++    fun setSubscriptionDns(subscriptionId: String, value: String) {
++        val normalized = value.trim()
++        if (normalized == UralSubscriptionDns.get(subscriptionId)) return
++        if (!UralSubscriptionDns.set(subscriptionId, normalized)) {
++            toastError(R.string.subscription_dns_invalid)
++            return
++        }
++        if (normalized.isNotEmpty()) {
++            MmkvManager.encodeSettings(AppConfig.PREF_LOCAL_DNS_ENABLED, true)
++        }
++        SettingsChangeManager.makeRestartService()
++        reload()
++        toastSuccess(R.string.toast_success)
++    }
++}
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 2dc5fcc..43ef2f6 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -648,4 +648,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 2de7b65..335734e 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -640,4 +640,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 19e1509..0c06b85 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -640,4 +640,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index a042d57..a713635 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -640,4 +640,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 77d38b4..bf6c473 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -640,4 +640,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 2e4476f..71b9a7d 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -745,4 +745,15 @@
+     <string name="title_pref_sub_send_hwid">Отправлять HWID в подписки</string>
+     <string name="summary_pref_sub_send_hwid">Передавать ID устройства провайдерам подписок для учёта лимита устройств. Только по HTTPS.</string>
+     <string name="subscription_hwid_required">Провайдер подписки требует HWID: включите «Отправлять HWID»</string>
++    <string name="routing_subscription_dns_title">DNS подписок</string>
++    <string name="routing_subscription_dns_summary">Свой DNS-сервер для каждой подписки</string>
++    <string name="subscription_dns_intro">Выберите DNS для подписки. «По умолчанию» оставляет DNS из подписки или общие настройки приложения.</string>
++    <string name="subscription_dns_default">По умолчанию</string>
++    <string name="subscription_dns_default_summary">Как сейчас (DNS подписки или общий)</string>
++    <string name="subscription_dns_custom">Свой сервер</string>
++    <string name="subscription_dns_dialog_title">DNS для «%1$s»</string>
++    <string name="subscription_dns_custom_label">DNS-сервер</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 или https://...</string>
++    <string name="subscription_dns_invalid">Некорректный адрес DNS</string>
++    <string name="subscription_dns_empty">Подписок пока нет</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 73b0ffe..4fde583 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -637,4 +637,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index be184c9..66626a5 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -637,4 +637,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index 3e06593..471afea 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -637,4 +637,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index c32b357..863aa43 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -739,4 +739,15 @@
+     <string name="title_pref_sub_send_hwid">Send HWID to subscriptions</string>
+     <string name="summary_pref_sub_send_hwid">Send device ID to subscription providers for device-limit tracking. Only over HTTPS.</string>
+     <string name="subscription_hwid_required">Subscription provider requires HWID: enable «Send HWID»</string>
++    <string name="routing_subscription_dns_title">Subscription DNS</string>
++    <string name="routing_subscription_dns_summary">Choose a DNS server per subscription</string>
++    <string name="subscription_dns_intro">Choose DNS for a subscription. Default keeps the subscription DNS or the app-wide settings.</string>
++    <string name="subscription_dns_default">Default</string>
++    <string name="subscription_dns_default_summary">Current (subscription or app DNS)</string>
++    <string name="subscription_dns_custom">Custom server</string>
++    <string name="subscription_dns_dialog_title">DNS for %1$s</string>
++    <string name="subscription_dns_custom_label">DNS server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
++    <string name="subscription_dns_invalid">Invalid DNS address</string>
++    <string name="subscription_dns_empty">No subscriptions yet</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSubscriptionDnsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSubscriptionDnsTest.kt
+new file mode 100644
+index 0000000..0d8130f
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSubscriptionDnsTest.kt
+@@ -0,0 +1,61 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonParser
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralSubscriptionDnsTest {
++    private fun servers(json: String): List<String> {
++        val root = JsonParser.parseString(json).asJsonObject
++        UralSubscriptionDns.applyServers(root, listOf("94.140.14.14"))
++        return root.getAsJsonObject("dns").getAsJsonArray("servers").map { element ->
++            if (element.isJsonObject) {
++                element.asJsonObject.get("address").asString
++            } else {
++                element.asString
++            }
++        }
++    }
++
++    @Test
++    fun replacesOnlyDefaultRemoteServers() {
++        val result = servers(
++            """{"dns":{"servers":[
++                {"address":"https://common.dot.dns.yandex.net/dns-query","domains":["domain:vk.com"]},
++                "1.1.1.1",
++                "1.0.0.1"
++            ]}}"""
++        )
++        assertEquals(
++            listOf("https://common.dot.dns.yandex.net/dns-query", "94.140.14.14"),
++            result,
++        )
++    }
++
++    @Test
++    fun keepsFakeDnsFirst() {
++        val result = servers(
++            """{"dns":{"servers":[{"address":"fakedns"},"1.1.1.1","1.0.0.1"]}}"""
++        )
++        assertEquals(listOf("fakedns", "94.140.14.14"), result)
++    }
++
++    @Test
++    fun appendsOverrideWhenConfigHasNoRemoteDefault() {
++        val result = servers(
++            """{"dns":{"servers":[{"address":"fakedns"},{"address":"https://dns.example/q","domains":["domain:vk.com"]}]}}"""
++        )
++        assertEquals(listOf("fakedns", "https://dns.example/q", "94.140.14.14"), result)
++    }
++
++    @Test
++    fun validatesDnsAddresses() {
++        assertTrue(UralSubscriptionDns.isValid("1.1.1.1"))
++        assertTrue(UralSubscriptionDns.isValid("94.140.14.14, https://dns.quad9.net/dns-query"))
++        assertTrue(UralSubscriptionDns.isValid("tcp://8.8.8.8"))
++        assertFalse(UralSubscriptionDns.isValid(""))
++        assertFalse(UralSubscriptionDns.isValid("not a dns"))
++    }
++}
