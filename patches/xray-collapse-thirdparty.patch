@@ -1,0 +1,29 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index bbd1795..f305b1d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -128,16 +128,17 @@ fun GroupPagerPage(
+     val autopilotGuid = groupState.servers
+         .firstOrNull { ProfileReplacement.isAutopilotProfile(it.profile) }
+         ?.guid
+-    val visibleRows = if (autopilotGuid == null) {
+-        groupState.rows
+-    } else {
+-        val (autopilotRows, otherRows) = groupState.rows.partition { it.guid == autopilotGuid }
+-        if (collapsed) autopilotRows else autopilotRows + otherRows
++    val pinnedGuid = autopilotGuid
++        ?: selectedGuid?.takeIf { guid -> groupState.rows.any { it.guid == guid } }
++    val visibleRows = when {
++        !collapsed -> groupState.rows
++        pinnedGuid == null -> emptyList()
++        else -> groupState.rows.filter { it.guid == pinnedGuid }
+     }
+-    // A row we are asked to locate can be hidden while the autopilot card is collapsed.
++    // A row we are asked to locate can be hidden while the subscription card is collapsed.
+     LaunchedEffect(locateTarget?.serverGuid) {
+         val target = locateTarget
+-        if (target != null && target.groupId == groupId && target.serverGuid != autopilotGuid) {
++        if (target != null && target.groupId == groupId && target.serverGuid != pinnedGuid) {
+             collapsed = false
+         }
+     }
