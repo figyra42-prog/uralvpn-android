@@ -1,0 +1,1202 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
+index 1b919a3..b352bcb 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
+@@ -17,12 +17,14 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableLongStateOf
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.draw.shadow
++import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.lerp
+@@ -31,9 +33,11 @@ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+ import com.v2ray.ang.R
+ import kotlinx.coroutines.delay
++import kotlin.math.roundToInt
+ 
+ @Composable
+ fun ConnectButton(
+@@ -41,6 +45,7 @@ fun ConnectButton(
+     startTime: Long?,
+     onClick: () -> Unit,
+     modifier: Modifier = Modifier,
++    diameter: Dp = 196.dp,
+ ) {
+     val innerBrush = if (isRunning) {
+         Brush.radialGradient(
+@@ -94,11 +99,15 @@ fun ConnectButton(
+         else String.format("%02d:%02d", minutes, seconds)
+     }
+     val description = stringResource(if (isRunning) R.string.acc_stop else R.string.acc_start)
++    val innerSize = diameter * (172f / 196f)
++    val powerSizeDp = (diameter.value * 0.367f).roundToInt()
++    val connectedPowerSizeDp = (diameter.value * 0.224f).roundToInt()
++    var focused by remember { mutableStateOf(false) }
+ 
+-    Box(modifier = modifier.size(196.dp), contentAlignment = Alignment.Center) {
++    Box(modifier = modifier.size(diameter), contentAlignment = Alignment.Center) {
+         Box(
+             Modifier
+-                .size(196.dp)
++                .size(diameter)
+                 .shadow(
+                     elevation = 14.dp,
+                     shape = CircleShape,
+@@ -120,7 +129,7 @@ fun ConnectButton(
+         )
+         Box(
+             Modifier
+-                .size(172.dp)
++                .size(innerSize)
+                 .shadow(
+                     elevation = if (isRunning) 22.dp else 16.dp,
+                     shape = CircleShape,
+@@ -129,11 +138,12 @@ fun ConnectButton(
+                 )
+                 .clip(CircleShape)
+                 .background(innerBrush)
++                .onFocusChanged { focused = it.isFocused }
+                 .then(
+-                    if (isRunning) {
+-                        Modifier
+-                    } else {
+-                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
++                    when {
++                        focused -> Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
++                        !isRunning -> Modifier.border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
++                        else -> Modifier
+                     }
+                 )
+                 .semantics { contentDescription = description }
+@@ -142,7 +152,7 @@ fun ConnectButton(
+         ) {
+             if (isRunning) {
+                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+-                    DeepPowerIcon(tint = textColor, sizeDp = 44)
++                    DeepPowerIcon(tint = textColor, sizeDp = connectedPowerSizeDp)
+                     Spacer(Modifier.height(4.dp))
+                     Text(
+                         text = stringResource(R.string.connect_button_connected),
+@@ -160,7 +170,7 @@ fun ConnectButton(
+                     }
+                 }
+             } else {
+-                DeepPowerIcon(tint = textColor, sizeDp = 72)
++                DeepPowerIcon(tint = textColor, sizeDp = powerSizeDp)
+             }
+         }
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+index 9e90c1a..6d560ad 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+@@ -2,12 +2,14 @@ package com.v2ray.ang.ui.main
+ 
+ import androidx.annotation.DrawableRes
+ import androidx.annotation.StringRes
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.DrawerState
+ import androidx.compose.material3.Icon
+@@ -18,9 +20,14 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
+ import androidx.compose.material3.Switch
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.focus.FocusRequester
+ import androidx.compose.ui.focus.focusRequester
++import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+@@ -109,23 +116,9 @@ fun MainDrawerContent(
+                 )
+             }
+ 
+-            NavigationDrawerItem(
+-                label = { Text(stringResource(R.string.menu_autostart)) },
+-                selected = false,
+-                onClick = { onStartOnBootChange(!startOnBoot) },
+-                icon = {
+-                    Icon(
+-                        painterResource(R.drawable.ic_power_24dp),
+-                        contentDescription = null
+-                    )
+-                },
+-                badge = {
+-                    Switch(
+-                        checked = startOnBoot,
+-                        onCheckedChange = onStartOnBootChange
+-                    )
+-                },
+-                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
++            DrawerAutostartItem(
++                startOnBoot = startOnBoot,
++                onStartOnBootChange = onStartOnBootChange
+             )
+ 
+             bottomItems.forEach { item ->
+@@ -154,6 +147,7 @@ private fun DrawerItem(
+     onNavigate: (MainDestination) -> Unit,
+     extraModifier: Modifier = Modifier,
+ ) {
++    var focused by remember(item) { mutableStateOf(false) }
+     NavigationDrawerItem(
+         label = { Text(stringResource(item.labelRes)) },
+         selected = false,
+@@ -165,5 +159,56 @@ private fun DrawerItem(
+         modifier = Modifier
+             .padding(NavigationDrawerItemDefaults.ItemPadding)
+             .then(extraModifier)
++            .onFocusChanged { focused = it.isFocused }
++            .then(
++                if (focused) {
++                    Modifier.border(
++                        2.dp,
++                        MaterialTheme.colorScheme.primary,
++                        RoundedCornerShape(28.dp)
++                    )
++                } else {
++                    Modifier
++                }
++            )
++    )
++}
++
++@Composable
++private fun DrawerAutostartItem(
++    startOnBoot: Boolean,
++    onStartOnBootChange: (Boolean) -> Unit,
++) {
++    var focused by remember { mutableStateOf(false) }
++    NavigationDrawerItem(
++        label = { Text(stringResource(R.string.menu_autostart)) },
++        selected = false,
++        onClick = { onStartOnBootChange(!startOnBoot) },
++        icon = {
++            Icon(
++                painterResource(R.drawable.ic_power_24dp),
++                contentDescription = null
++            )
++        },
++        badge = {
++            Switch(
++                checked = startOnBoot,
++                onCheckedChange = onStartOnBootChange
++            )
++        },
++        modifier = Modifier
++            .padding(NavigationDrawerItemDefaults.ItemPadding)
++            .onFocusChanged { focused = it.isFocused }
++            .then(
++                if (focused) {
++                    Modifier.border(
++                        2.dp,
++                        MaterialTheme.colorScheme.primary,
++                        RoundedCornerShape(28.dp)
++                    )
++                } else {
++                    Modifier
++                }
++            )
+     )
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupTab.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupTab.kt
+index 947834c..9eb809d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupTab.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainGroupTab.kt
+@@ -3,6 +3,7 @@ package com.v2ray.ang.ui.main
+ import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.ExperimentalFoundationApi
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.horizontalScroll
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -32,6 +33,7 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.geometry.Rect
+ import androidx.compose.ui.graphics.luminance
+@@ -69,10 +71,12 @@ fun GroupTabBar(
+     selectedTabIndex: Int,
+     mainViewModel: MainViewModel,
+     onTabClick: (Int) -> Unit,
+-    modifier: Modifier = Modifier
++    modifier: Modifier = Modifier,
++    largeTargets: Boolean = false
+ ) {
+     val selectedIndex = selectedTabIndex.coerceIn(0, groups.lastIndex)
+     val colors = MaterialTheme.colorScheme
++    val tabHeight = if (largeTargets) 40.dp else TAB_HEIGHT
+     // The plain surface color equals the screen background in dark mode, so the bar needs its own tone there.
+     val dark = colors.surface.luminance() < 0.5f
+ 
+@@ -87,13 +91,14 @@ fun GroupTabBar(
+     ) {
+         BoxWithConstraints {
+             val barPaddingPx = with(LocalDensity.current) { TAB_BAR_PADDING.roundToPx() }
++            val tabHeightPx = with(LocalDensity.current) { tabHeight.roundToPx() }
+             val availablePx = constraints.maxWidth - 2 * barPaddingPx
+             Row(
+                 Modifier
+                     .horizontalScroll(rememberScrollState())
+                     .padding(TAB_BAR_PADDING)
+             ) {
+-                EqualOrNaturalTabsLayout(availablePx = availablePx) {
++                EqualOrNaturalTabsLayout(availablePx = availablePx, tabHeightPx = tabHeightPx) {
+                     groups.forEachIndexed { index, group ->
+                         key(group.id) {
+                             val serverFlow = remember(group.id, mainViewModel) {
+@@ -103,7 +108,8 @@ fun GroupTabBar(
+                                 group = group,
+                                 selected = index == selectedIndex,
+                                 serverFlow = serverFlow,
+-                                onClick = { onTabClick(index) }
++                                onClick = { onTabClick(index) },
++                                largeTargets = largeTargets
+                             )
+                         }
+                     }
+@@ -121,13 +127,14 @@ fun GroupTabBar(
+ @Composable
+ private fun EqualOrNaturalTabsLayout(
+     availablePx: Int,
++    tabHeightPx: Int,
+     content: @Composable () -> Unit
+ ) {
+     Layout(content = content) { measurables, _ ->
+         if (measurables.isEmpty()) return@Layout layout(0, 0) {}
+ 
+         val spacing = TAB_SPACING.roundToPx()
+-        val tabHeight = TAB_HEIGHT.roundToPx()
++        val tabHeight = tabHeightPx
+         val count = measurables.size
+         val gaps = spacing * (count - 1)
+         val natural = measurables.map { it.maxIntrinsicWidth(tabHeight) }
+@@ -162,9 +169,11 @@ private fun GroupTabItem(
+     group: GroupMapItem,
+     selected: Boolean,
+     serverFlow: StateFlow<List<ServersCache>>,
+-    onClick: () -> Unit
++    onClick: () -> Unit,
++    largeTargets: Boolean = false,
+ ) {
+     val servers by serverFlow.collectAsStateWithLifecycle()
++    var focused by remember { mutableStateOf(false) }
+     // The default group (empty id) never showed a count.
+     val count = if (group.id.isEmpty()) 0 else servers.size
+     val colors = MaterialTheme.colorScheme
+@@ -187,16 +196,21 @@ private fun GroupTabItem(
+         modifier = Modifier
+             .bringIntoViewRequester(bringIntoView)
+             .onSizeChanged { size = it }
++            .onFocusChanged { focused = it.isFocused }
+             .clip(CircleShape)
+             .background(if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
++            .then(
++                if (focused) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier
++            )
+             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+-            .padding(horizontal = 12.dp),
++            .padding(horizontal = if (largeTargets) 16.dp else 12.dp),
+         horizontalArrangement = Arrangement.Center,
+         verticalAlignment = Alignment.CenterVertically
+     ) {
+         Text(
+             text = group.remarks,
+-            style = MaterialTheme.typography.bodySmall,
++            style = if (largeTargets) MaterialTheme.typography.bodyMedium
++            else MaterialTheme.typography.bodySmall,
+             fontWeight = FontWeight.Medium,
+             color = if (selected) colors.primary else colors.onSurfaceVariant,
+             maxLines = 1,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainHintButton.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainHintButton.kt
+index 1fa5eb7..a177354 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainHintButton.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainHintButton.kt
+@@ -1,5 +1,6 @@
+ package com.v2ray.ang.ui.main
+ 
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.combinedClickable
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.padding
+@@ -51,6 +52,7 @@ internal fun MainHintButton(
+     content: @Composable () -> Unit,
+ ) {
+     var showHint by remember(label) { mutableStateOf(false) }
++    var focused by remember { mutableStateOf(false) }
+     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+     val positionProvider = remember(gap) {
+         object : PopupPositionProvider {
+@@ -74,8 +76,15 @@ internal fun MainHintButton(
+     }
+     Box(
+         modifier = modifier
++            .onFocusChanged {
++                focused = it.isFocused
++                showHint = it.isFocused
++            }
+             .clip(CircleShape)
+-            .onFocusChanged { showHint = it.isFocused }
++            .then(
++                if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
++                else Modifier
++            )
+             .onPreviewKeyEvent { event ->
+                 // Space uses the same activation as touch, Enter and D-pad center.
+                 if (event.key == Key.Spacebar) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index 3a41a92..cfa522b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -1,9 +1,15 @@
+ package com.v2ray.ang.ui.main
+ 
++import android.content.pm.PackageManager
++import android.content.res.Configuration
+ import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxHeight
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+@@ -11,6 +17,8 @@ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.lazy.LazyListState
+ import androidx.compose.foundation.lazy.grid.LazyGridState
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.DrawerValue
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.ModalNavigationDrawer
+@@ -39,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.LifecycleEventObserver
+@@ -105,7 +114,13 @@ fun MainScreen(
+ 
+     var showStopConfirm by rememberSaveable { mutableStateOf(false) }
+     var updatedBannerText by remember { mutableStateOf<String?>(null) }
+-    val resources = LocalContext.current.resources
++    val context = LocalContext.current
++    val isTv = remember(context) {
++        context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
++            (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
++            Configuration.UI_MODE_TYPE_TELEVISION
++    }
++    val resources = context.resources
+     LaunchedEffect(uiState.updatedLocationsEvent) {
+         if (uiState.updatedLocationsEvent == 0L) return@LaunchedEffect
+         val count = uiState.updatedLocationsCount
+@@ -126,6 +141,7 @@ fun MainScreen(
+ 
+     val lazyListStates = remember { mutableStateMapOf<String, LazyListState>() }
+     val lazyGridStates = remember { mutableStateMapOf<String, LazyGridState>() }
++    val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
+ 
+     // UralVPN: after the app was backgrounded (back closes it with moveTaskToBack) reopening
+     // starts the location list from the top, so the connect button is visible again.
+@@ -169,11 +185,11 @@ fun MainScreen(
+         if (!isRunning) showStopConfirm = false
+     }
+ 
+-    val connectionHeader: @Composable () -> Unit = {
++    val connectionHeader: @Composable (Dp) -> Unit = { diameter ->
+         Column(
+             modifier = Modifier
+                 .fillMaxWidth()
+-                .padding(top = 16.dp),
++                .padding(top = if (diameter < 160.dp) 8.dp else 16.dp),
+             horizontalAlignment = Alignment.CenterHorizontally
+         ) {
+             ConnectButton(
+@@ -185,7 +201,8 @@ fun MainScreen(
+                     } else {
+                         onAction(MainAction.ToggleService)
+                     }
+-                }
++                },
++                diameter = diameter,
+             )
+             Spacer(modifier = Modifier.height(2.dp))
+             val statusText = when (
+@@ -207,7 +224,7 @@ fun MainScreen(
+                 text = statusText,
+                 style = MaterialTheme.typography.bodyMedium,
+                 color = MaterialTheme.colorScheme.onSurface,
+-                maxLines = 1,
++                maxLines = 2,
+                 overflow = TextOverflow.Ellipsis
+             )
+             Spacer(modifier = Modifier.height(2.dp))
+@@ -305,64 +322,198 @@ fun MainScreen(
+             },
+             floatingActionButton = {},
+         ) { innerPadding ->
+-            Column(
++            BoxWithConstraints(
+                 modifier = Modifier
+                     .fillMaxSize()
+                     .padding(innerPadding)
+             ) {
+-                if (selectedGroup != null) {
+-                    if (groups.size > 1) {
+-                        GroupTabBar(
+-                            groups = groups,
+-                            selectedTabIndex = groups.indexOfFirst { it.id == selectedGroup.id }
+-                                .coerceAtLeast(0),
++                val wideLayout = maxWidth >= 600.dp && maxWidth > maxHeight
++                if (selectedGroup == null) {
++                    Column(
++                        modifier = Modifier.fillMaxSize(),
++                        horizontalAlignment = Alignment.CenterHorizontally
++                    ) {
++                        connectionHeader(196.dp)
++                    }
++                } else if (!wideLayout) {
++                    val collapsed = collapsedGroups[selectedGroup.id] == true
++                    Column(
++                        modifier = Modifier.fillMaxSize()
++                    ) {
++                        if (groups.size > 1) {
++                            GroupTabBar(
++                                groups = groups,
++                                selectedTabIndex = groups.indexOfFirst { it.id == selectedGroup.id }
++                                    .coerceAtLeast(0),
++                                mainViewModel = mainViewModel,
++                                onTabClick = { index ->
++                                    groups.getOrNull(index)?.let { onAction(MainAction.SelectGroup(it.id)) }
++                                },
++                                largeTargets = isTv
++                            )
++                        }
++                        GroupPagerPage(
++                            groupId = selectedGroup.id,
+                             mainViewModel = mainViewModel,
+-                            onTabClick = { index ->
+-                                groups.getOrNull(index)?.let { onAction(MainAction.SelectGroup(it.id)) }
+-                            }
++                            selectedGuid = selectedGuid,
++                            locateTarget = uiState.locateTarget,
++                            doubleColumnDisplay = doubleColumnDisplay,
++                            collapsed = collapsed,
++                            onCollapsedChange = { collapsedGroups[selectedGroup.id] = it },
++                            searchQuery = "",
++                            lazyListStates = lazyListStates,
++                            lazyGridStates = lazyGridStates,
++                            onSelectServer = { guid -> onAction(MainAction.SelectServer(guid)) },
++                            onEditServer = { guid, profile -> onAction(MainAction.EditServer(guid, profile)) },
++                            onShareServer = { guid, profile ->
++                                shareTarget = Triple(guid, profile, false)
++                            },
++                            onMoreServer = { guid, profile ->
++                                shareTarget = Triple(guid, profile, true)
++                            },
++                            onDetailsServer = { guid, profile ->
++                                detailsTarget = guid to profile
++                            },
++                            onRemoveServer = removeServer,
++                            usageInfo = selectedGroup.usageInfo,
++                            lastUpdated = selectedGroup.lastUpdated,
++                            groupTitle = selectedGroup.remarks,
++                            otherGroups = emptyList(),
++                            onSelectGroup = { onAction(MainAction.SelectGroup(it)) },
++                            onOpenLink = { url -> onAction(MainAction.OpenSubscriptionLink(url)) },
++                            sortByPing = sortByPing,
++                            onToggleSortByPing = { onAction(MainAction.ToggleSortByPing) },
++                            isTesting = isTesting,
++                            updatedBannerText = updatedBannerText,
++                            connectionHeader = { connectionHeader(196.dp) },
++                            contentPadding = PaddingValues(
++                                start = 12.dp,
++                                top = 0.dp,
++                                end = 12.dp,
++                                bottom = 80.dp
++                            ),
++                            showMoreButton = isTv,
++                            tvMode = isTv
+                         )
+                     }
+-                    GroupPagerPage(
+-                        groupId = selectedGroup.id,
+-                        mainViewModel = mainViewModel,
+-                        selectedGuid = selectedGuid,
+-                        locateTarget = uiState.locateTarget,
+-                        doubleColumnDisplay = doubleColumnDisplay,
+-                        searchQuery = "",
+-                        lazyListStates = lazyListStates,
+-                        lazyGridStates = lazyGridStates,
+-                        onSelectServer = { guid -> onAction(MainAction.SelectServer(guid)) },
+-                        onEditServer = { guid, profile -> onAction(MainAction.EditServer(guid, profile)) },
+-                        onShareServer = { guid, profile ->
+-                            shareTarget = Triple(guid, profile, false)
+-                        },
+-                        onMoreServer = { guid, profile ->
+-                            shareTarget = Triple(guid, profile, true)
+-                        },
+-                        onDetailsServer = { guid, profile ->
+-                            detailsTarget = guid to profile
+-                        },
+-                        onRemoveServer = removeServer,
+-                        usageInfo = selectedGroup.usageInfo,
+-                        lastUpdated = selectedGroup.lastUpdated,
+-                        groupTitle = selectedGroup.remarks,
+-                        otherGroups = emptyList(),
+-                        onSelectGroup = { onAction(MainAction.SelectGroup(it)) },
+-                        onOpenLink = { url -> onAction(MainAction.OpenSubscriptionLink(url)) },
+-                        sortByPing = sortByPing,
+-                        onToggleSortByPing = { onAction(MainAction.ToggleSortByPing) },
+-                        isTesting = isTesting,
+-                        updatedBannerText = updatedBannerText,
+-                        connectionHeader = connectionHeader,
+-                        contentPadding = PaddingValues(
+-                            start = 12.dp,
+-                            top = 0.dp,
+-                            end = 12.dp,
+-                            bottom = 80.dp
+-                        )
+-                    )
+                 } else {
+-                    connectionHeader()
++                    val collapsed = collapsedGroups[selectedGroup.id] == true
++                    val shortLandscape = maxHeight < 500.dp
++                    val leftPaneWidth = when {
++                        isTv -> 340.dp
++                        shortLandscape -> if (maxWidth < 720.dp) 220.dp else 280.dp
++                        else -> 320.dp
++                    }
++                    val connectDiameter = when {
++                        isTv -> 176.dp
++                        shortLandscape -> 120.dp
++                        else -> 156.dp
++                    }
++                    val rightPaneWidth = maxWidth - leftPaneWidth
++                    val gridColumns = when {
++                        rightPaneWidth >= 960.dp -> 3
++                        rightPaneWidth >= 500.dp -> 2
++                        else -> 1
++                    }
++                    Row(
++                        modifier = Modifier
++                            .fillMaxSize()
++                            .padding(horizontal = if (isTv) 12.dp else 0.dp)
++                    ) {
++                        Column(
++                            modifier = Modifier
++                                .width(leftPaneWidth)
++                                .fillMaxHeight()
++                                .verticalScroll(rememberScrollState())
++                                .padding(
++                                    start = if (isTv) 8.dp else 4.dp,
++                                    end = if (isTv) 8.dp else 4.dp,
++                                    bottom = 24.dp
++                                )
++                        ) {
++                            if (groups.size > 1) {
++                                GroupTabBar(
++                                    groups = groups,
++                                    selectedTabIndex = groups.indexOfFirst { it.id == selectedGroup.id }
++                                        .coerceAtLeast(0),
++                                    mainViewModel = mainViewModel,
++                                    onTabClick = { index ->
++                                        groups.getOrNull(index)?.let { onAction(MainAction.SelectGroup(it.id)) }
++                                    },
++                                    largeTargets = isTv
++                                )
++                            }
++                            connectionHeader(connectDiameter)
++                            selectedGroup.usageInfo?.let { usageInfo ->
++                                SubscriptionInfoCard(
++                                    info = usageInfo,
++                                    fallbackTitle = selectedGroup.remarks,
++                                    onOpenLink = { url -> onAction(MainAction.OpenSubscriptionLink(url)) },
++                                    onRefresh = {
++                                        onAction(MainAction.UpdateGroupSubscription(selectedGroup.id))
++                                    },
++                                    onPing = { onAction(MainAction.TestRealAllServers) },
++                                    sortByPing = sortByPing,
++                                    onToggleSortByPing = { onAction(MainAction.ToggleSortByPing) },
++                                    collapsed = collapsed,
++                                    onToggleCollapse = { collapsedGroups[selectedGroup.id] = !collapsed },
++                                    lastUpdated = selectedGroup.lastUpdated,
++                                )
++                            }
++                        }
++                        Box(
++                            modifier = Modifier
++                                .weight(1f)
++                                .fillMaxHeight()
++                        ) {
++                            GroupPagerPage(
++                                groupId = selectedGroup.id,
++                                mainViewModel = mainViewModel,
++                                selectedGuid = selectedGuid,
++                                locateTarget = uiState.locateTarget,
++                                doubleColumnDisplay = gridColumns > 1,
++                                collapsed = collapsed,
++                                onCollapsedChange = { collapsedGroups[selectedGroup.id] = it },
++                                searchQuery = "",
++                                lazyListStates = lazyListStates,
++                                lazyGridStates = lazyGridStates,
++                                onSelectServer = { guid -> onAction(MainAction.SelectServer(guid)) },
++                                onEditServer = { guid, profile -> onAction(MainAction.EditServer(guid, profile)) },
++                                onShareServer = { guid, profile ->
++                                    shareTarget = Triple(guid, profile, false)
++                                },
++                                onMoreServer = { guid, profile ->
++                                    shareTarget = Triple(guid, profile, true)
++                                },
++                                onDetailsServer = { guid, profile ->
++                                    detailsTarget = guid to profile
++                                },
++                                onRemoveServer = removeServer,
++                                usageInfo = selectedGroup.usageInfo,
++                                lastUpdated = selectedGroup.lastUpdated,
++                                groupTitle = selectedGroup.remarks,
++                                otherGroups = emptyList(),
++                                onSelectGroup = { onAction(MainAction.SelectGroup(it)) },
++                                onOpenLink = { url -> onAction(MainAction.OpenSubscriptionLink(url)) },
++                                sortByPing = sortByPing,
++                                onToggleSortByPing = { onAction(MainAction.ToggleSortByPing) },
++                                isTesting = isTesting,
++                                updatedBannerText = updatedBannerText,
++                                connectionHeader = { connectionHeader(196.dp) },
++                                contentPadding = PaddingValues(
++                                    start = 8.dp,
++                                    top = 8.dp,
++                                    end = if (isTv) 4.dp else 8.dp,
++                                    bottom = 24.dp
++                                ),
++                                showConnectionHeader = false,
++                                showSubscriptionCard = false,
++                                gridColumns = gridColumns,
++                                showMoreButton = true,
++                                tvMode = isTv
++                            )
++                        }
++                    }
+                 }
+             }
+         }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index 30e8ac1..a98cabd 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -40,12 +40,14 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateMapOf
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.draw.shadow
++import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.SolidColor
+@@ -69,6 +71,7 @@ import androidx.compose.ui.semantics.stateDescription
+ import androidx.compose.ui.text.style.LineBreak
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+@@ -98,6 +101,8 @@ fun GroupPagerPage(
+     selectedGuid: String?,
+     locateTarget: LocateTarget?,
+     doubleColumnDisplay: Boolean,
++    collapsed: Boolean,
++    onCollapsedChange: (Boolean) -> Unit,
+     searchQuery: String,
+     lazyListStates: MutableMap<String, LazyListState>,
+     lazyGridStates: MutableMap<String, LazyGridState>,
+@@ -118,14 +123,17 @@ fun GroupPagerPage(
+     onToggleSortByPing: () -> Unit,
+     isTesting: Boolean,
+     updatedBannerText: String?,
+-    contentPadding: PaddingValues
++    contentPadding: PaddingValues,
++    showConnectionHeader: Boolean = true,
++    showSubscriptionCard: Boolean = true,
++    gridColumns: Int = 2,
++    showMoreButton: Boolean = false,
++    tvMode: Boolean = false,
+ ) {
+     val groupStateFlow = remember(groupId) {
+         mainViewModel.serverGroupState(groupId)
+     }
+     val groupState by groupStateFlow.collectAsStateWithLifecycle()
+-    val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
+-    val collapsed = collapsedGroups[groupId] == true
+     val autopilotGuid = groupState.servers
+         .firstOrNull { ProfileReplacement.isAutopilotProfile(it.profile) }
+         ?.guid
+@@ -143,8 +151,8 @@ fun GroupPagerPage(
+     // A row we are asked to locate can be hidden while the subscription card is collapsed.
+     LaunchedEffect(locateTarget?.serverGuid) {
+         val target = locateTarget
+-        if (target != null && target.groupId == groupId && target.serverGuid != pinnedGuid) {
+-            collapsedGroups[groupId] = false
++        if (target != null && target.groupId == groupId && target.serverGuid != pinnedGuid && collapsed) {
++            onCollapsedChange(false)
+         }
+     }
+     // Manual drag reordering is disabled so a long press always opens server details.
+@@ -183,13 +191,13 @@ fun GroupPagerPage(
+         onMoveServer = { fromIndex, toIndex ->
+             mainViewModel.moveServer(groupId, fromIndex, toIndex)
+         },
+-        topHeader = connectionHeader,
++        topHeader = if (showConnectionHeader) connectionHeader else null,
+         isTesting = isTesting,
+         updatedBannerText = updatedBannerText,
+         footer = if (otherGroups.isEmpty()) null else {
+             { OtherSubscriptions(otherGroups, onSelectGroup) }
+         },
+-        header = if (usageInfo != null) {
++        header = if (showSubscriptionCard && usageInfo != null) {
+             {
+                 SubscriptionInfoCard(
+                     info = usageInfo,
+@@ -200,12 +208,15 @@ fun GroupPagerPage(
+                     sortByPing = sortByPing,
+                     onToggleSortByPing = onToggleSortByPing,
+                     collapsed = collapsed,
+-                    onToggleCollapse = { collapsedGroups[groupId] = !collapsed },
++                    onToggleCollapse = { onCollapsedChange(!collapsed) },
+                     lastUpdated = lastUpdated,
+                 )
+             }
+         } else null,
+-        contentPadding = contentPadding
++        contentPadding = contentPadding,
++        gridColumns = gridColumns,
++        showMoreButton = showMoreButton,
++        tvMode = tvMode
+     )
+ }
+ 
+@@ -239,7 +250,10 @@ private fun ServerListPage(
+     footer: (@Composable () -> Unit)? = null,
+     isTesting: Boolean,
+     updatedBannerText: String?,
+-    contentPadding: PaddingValues
++    contentPadding: PaddingValues,
++    gridColumns: Int = 2,
++    showMoreButton: Boolean = false,
++    tvMode: Boolean = false,
+ ) {
+     if (doubleColumnDisplay) {
+         val gridState = remember(groupId) {
+@@ -257,7 +271,7 @@ private fun ServerListPage(
+         LocateTargetEffect(locateTarget, rows, gridState, onLocateHandled)
+ 
+         LazyVerticalGrid(
+-            columns = GridCells.Fixed(2),
++            columns = GridCells.Fixed(gridColumns.coerceAtLeast(1)),
+             state = gridState,
+             modifier = Modifier
+                 .fillMaxSize()
+@@ -288,7 +302,9 @@ private fun ServerListPage(
+                         isTesting = isTesting,
+                         doubleColumnDisplay = true,
+                         actions = actions,
+-                        dragHandleModifier = dragHandle
++                        dragHandleModifier = dragHandle,
++                        showMoreButton = showMoreButton,
++                        tvMode = tvMode
+                     )
+                 }
+                 if (canReorder && reorderableGridState != null) {
+@@ -377,7 +393,9 @@ private fun ServerListPage(
+                                     isAutopilot = row.guid == autopilotGuid,
+                                     isTesting = isTesting,
+                                     actions = actions,
+-                                    dragHandleModifier = dragHandle
++                                    dragHandleModifier = dragHandle,
++                                    showMoreButton = showMoreButton,
++                                    tvMode = tvMode
+                                 )
+                             }
+                         }
+@@ -389,7 +407,9 @@ private fun ServerListPage(
+                             isSelected = row.guid == selectedGuid,
+                             isAutopilot = row.guid == autopilotGuid,
+                             isTesting = isTesting,
+-                            actions = actions
++                            actions = actions,
++                            showMoreButton = showMoreButton,
++                            tvMode = tvMode
+                         )
+                     }
+                 }
+@@ -574,6 +594,8 @@ private fun ServerItemRow(
+     isTesting: Boolean,
+     actions: ServerRowActions,
+     dragHandleModifier: Modifier? = null,
++    showMoreButton: Boolean = false,
++    tvMode: Boolean = false,
+ ) {
+     ServerListItem(
+         row = row,
+@@ -582,7 +604,9 @@ private fun ServerItemRow(
+         isTesting = isTesting,
+         doubleColumnDisplay = false,
+         actions = actions,
+-        dragHandleModifier = dragHandleModifier
++        dragHandleModifier = dragHandleModifier,
++        showMoreButton = showMoreButton,
++        tvMode = tvMode
+     )
+ }
+ 
+@@ -595,6 +619,8 @@ private fun ServerItemColumn(
+     doubleColumnDisplay: Boolean,
+     actions: ServerRowActions,
+     dragHandleModifier: Modifier? = null,
++    showMoreButton: Boolean = false,
++    tvMode: Boolean = false,
+ ) {
+     ServerListItem(
+         row = row,
+@@ -603,7 +629,9 @@ private fun ServerItemColumn(
+         isTesting = isTesting,
+         doubleColumnDisplay = doubleColumnDisplay,
+         actions = actions,
+-        dragHandleModifier = dragHandleModifier
++        dragHandleModifier = dragHandleModifier,
++        showMoreButton = showMoreButton,
++        tvMode = tvMode
+     )
+ }
+ 
+@@ -619,8 +647,12 @@ private fun AutopilotCard(
+     onClick: () -> Unit,
+     onLongClick: () -> Unit,
+     onPingClick: () -> Unit,
++    onMoreClick: () -> Unit,
+     dragHandleModifier: Modifier? = null,
++    showMoreButton: Boolean = false,
++    tvMode: Boolean = false,
+ ) {
++    var focused by remember { mutableStateOf(false) }
+     val shape = RoundedCornerShape(18.dp)
+     val accent = MaterialTheme.colorScheme.primary
+     val cardColor = if (isSelected) {
+@@ -651,8 +683,13 @@ private fun AutopilotCard(
+             .clip(shape)
+             .background(SolidColor(cardColor))
+             .then(
+-                if (isSelected) Modifier.border(1.5.dp, accent.copy(alpha = 0.7f), shape) else Modifier
++                when {
++                    focused -> Modifier.border(2.5.dp, accent, shape)
++                    isSelected -> Modifier.border(1.5.dp, accent.copy(alpha = 0.7f), shape)
++                    else -> Modifier
++                }
+             )
++            .onFocusChanged { focused = it.isFocused }
+             .combinedClickable(
+                 onClick = onClick,
+                 onLongClickLabel = stringResource(R.string.acc_more),
+@@ -663,7 +700,7 @@ private fun AutopilotCard(
+                     stateDescription = selectedStateDescription
+                 }
+             }
+-            .heightIn(min = 48.dp)
++            .heightIn(min = if (tvMode) 56.dp else 48.dp)
+             .padding(horizontal = 12.dp, vertical = 9.dp),
+         verticalAlignment = Alignment.CenterVertically,
+     ) {
+@@ -696,12 +733,29 @@ private fun AutopilotCard(
+             }
+             if (stackDetails) {
+                 Spacer(Modifier.height(4.dp))
+-                ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.bodySmall, onClick = onPingClick)
++                ServerLatencyLabel(
++                    row.testDelayMillis, testResult, isTesting,
++                    MaterialTheme.typography.bodySmall,
++                    onClick = onPingClick,
++                    largeTouchTarget = tvMode
++                )
+             }
+         }
+         if (!stackDetails) {
+             Spacer(Modifier.width(8.dp))
+-            ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.bodySmall, onClick = onPingClick)
++            ServerLatencyLabel(
++                row.testDelayMillis, testResult, isTesting,
++                MaterialTheme.typography.bodySmall,
++                onClick = onPingClick,
++                largeTouchTarget = tvMode
++            )
++        }
++        if (showMoreButton) {
++            Spacer(Modifier.width(2.dp))
++            ServerMoreButton(
++                onClick = onMoreClick,
++                size = if (tvMode) 48.dp else 40.dp
++            )
+         }
+     }
+ }
+@@ -716,7 +770,10 @@ internal fun ServerListItem(
+     doubleColumnDisplay: Boolean,
+     actions: ServerRowActions,
+     dragHandleModifier: Modifier? = null,
++    showMoreButton: Boolean = false,
++    tvMode: Boolean = false,
+ ) {
++    var focused by remember { mutableStateOf(false) }
+     val stackDetails = doubleColumnDisplay || LocalDensity.current.fontScale > 1.3f
+     val testResult = when {
+         row.testDelayMillis > 0L -> stringResource(R.string.server_test_delay_value, row.testDelayMillis)
+@@ -739,7 +796,10 @@ internal fun ServerListItem(
+             onClick = { actions.select(row.guid) },
+             onLongClick = { actions.details(row.guid, row.profile) },
+             onPingClick = { actions.ping(row.guid) },
++            onMoreClick = { actions.more(row.guid, row.profile) },
+             dragHandleModifier = dragHandleModifier,
++            showMoreButton = showMoreButton,
++            tvMode = tvMode,
+         )
+         return
+     }
+@@ -804,12 +864,13 @@ internal fun ServerListItem(
+             .clip(shape)
+             .background(SolidColor(cardColor))
+             .then(
+-                if (isSelected) {
+-                    Modifier.border(1.5.dp, accent.copy(alpha = 0.7f), shape)
+-                } else {
+-                    Modifier
++                when {
++                    focused -> Modifier.border(2.5.dp, accent, shape)
++                    isSelected -> Modifier.border(1.5.dp, accent.copy(alpha = 0.7f), shape)
++                    else -> Modifier
+                 }
+             )
++            .onFocusChanged { focused = it.isFocused }
+             .semantics {
+                 if (selectedStateDescription != null) {
+                     stateDescription = selectedStateDescription
+@@ -820,7 +881,7 @@ internal fun ServerListItem(
+                 onLongClickLabel = stringResource(R.string.acc_more),
+                 onLongClick = { actions.details(row.guid, row.profile) },
+             )
+-            .heightIn(min = 48.dp)
++            .heightIn(min = if (tvMode) 56.dp else 48.dp)
+             .padding(horizontal = 10.dp, vertical = 7.dp),
+         verticalAlignment = Alignment.CenterVertically
+     ) {
+@@ -854,17 +915,68 @@ internal fun ServerListItem(
+             }
+             if (stackDetails) {
+                 Spacer(Modifier.height(4.dp))
+-                ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.labelLarge, onClick = { actions.ping(row.guid) })
++                ServerLatencyLabel(
++                    row.testDelayMillis, testResult, isTesting,
++                    MaterialTheme.typography.labelLarge,
++                    onClick = { actions.ping(row.guid) },
++                    largeTouchTarget = tvMode
++                )
+             }
+         }
+         if (!stackDetails) {
+             Spacer(Modifier.width(8.dp))
+-            ServerLatencyLabel(row.testDelayMillis, testResult, isTesting, MaterialTheme.typography.labelLarge, onClick = { actions.ping(row.guid) })
++            ServerLatencyLabel(
++                row.testDelayMillis, testResult, isTesting,
++                MaterialTheme.typography.labelLarge,
++                onClick = { actions.ping(row.guid) },
++                largeTouchTarget = tvMode
++            )
++        }
++        if (showMoreButton) {
++            Spacer(Modifier.width(2.dp))
++            ServerMoreButton(
++                onClick = { actions.more(row.guid, row.profile) },
++                size = if (tvMode) 48.dp else 40.dp
++            )
+         }
+     }
+ }
+ 
+ /** Shared latency presentation for the side-by-side and large-text card layouts. */
++@Composable
++private fun ServerMoreButton(
++    onClick: () -> Unit,
++    size: Dp = 40.dp,
++) {
++    var focused by remember { mutableStateOf(false) }
++    val shape = RoundedCornerShape(12.dp)
++    val description = stringResource(R.string.acc_more)
++    Box(
++        modifier = Modifier
++            .size(size)
++            .onFocusChanged { focused = it.isFocused }
++            .clip(shape)
++            .background(
++                if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
++                else Color.Transparent
++            )
++            .then(
++                if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
++                else Modifier
++            )
++            .clickable(role = Role.Button, onClick = onClick)
++            .semantics { contentDescription = description },
++        contentAlignment = Alignment.Center,
++    ) {
++        Icon(
++            painter = painterResource(R.drawable.ic_more_vert_24dp),
++            contentDescription = null,
++            tint = MaterialTheme.colorScheme.onSurfaceVariant,
++            modifier = Modifier.size(22.dp),
++        )
++    }
++}
++
+ @Composable
+ private fun ServerLatencyLabel(
+     delayMillis: Long,
+@@ -872,14 +984,26 @@ private fun ServerLatencyLabel(
+     isTesting: Boolean,
+     textStyle: TextStyle,
+     onClick: () -> Unit,
++    largeTouchTarget: Boolean = false,
+ ) {
+     val pingThis = stringResource(R.string.server_ping_this)
++    var focused by remember { mutableStateOf(false) }
++    val shape = RoundedCornerShape(8.dp)
+     Box(
+         modifier = Modifier
+-            .clip(RoundedCornerShape(8.dp))
++            .onFocusChanged { focused = it.isFocused }
++            .clip(shape)
++            .then(
++                if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
++                else Modifier
++            )
+             .clickable(onClick = onClick, role = Role.Button)
+             .semantics { contentDescription = pingThis }
+-            .padding(horizontal = 4.dp, vertical = 4.dp),
++            .heightIn(min = if (largeTouchTarget) 44.dp else 28.dp)
++            .padding(
++                horizontal = if (largeTouchTarget) 8.dp else 4.dp,
++                vertical = if (largeTouchTarget) 8.dp else 4.dp
++            ),
+         contentAlignment = Alignment.Center,
+     ) {
+         if (ServerPingDisplay.showSpinner(isTesting, delayMillis)) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+index acc5304..8a09f2f 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+@@ -1,5 +1,6 @@
+ package com.v2ray.ang.ui.main
+ 
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Row
+@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.layout.wrapContentSize
+ import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.DropdownMenu
+ import androidx.compose.material3.Icon
+@@ -28,6 +30,7 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
+@@ -47,6 +50,8 @@ fun MainTopBar(
+     onAction: (MainAction) -> Unit
+ ) {
+     var showManualProfileTypes by remember { mutableStateOf(false) }
++    var menuFocused by remember { mutableStateOf(false) }
++    var addFocused by remember { mutableStateOf(false) }
+     val importMenuScrollState = rememberScrollState()
+     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+     val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+@@ -64,7 +69,15 @@ fun MainTopBar(
+                 modifier = Modifier
+                     .padding(start = 4.dp)
+                     .heightIn(min = 48.dp)
++                    .onFocusChanged { menuFocused = it.isFocused }
+                     .clip(RoundedCornerShape(24.dp))
++                    .then(
++                        if (menuFocused) {
++                            Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(24.dp))
++                        } else {
++                            Modifier
++                        }
++                    )
+                     .clickable(role = Role.Button, onClick = onMenuClick)
+                     .padding(horizontal = 10.dp, vertical = 8.dp),
+                 verticalAlignment = Alignment.CenterVertically,
+@@ -84,7 +97,16 @@ fun MainTopBar(
+             Box(modifier = Modifier.wrapContentSize(Alignment.TopEnd)) {
+                 IconButton(
+                     onClick = { onImportMenuChange(true) },
+-                    modifier = Modifier.size(48.dp),
++                    modifier = Modifier
++                        .size(48.dp)
++                        .onFocusChanged { addFocused = it.isFocused }
++                        .then(
++                            if (addFocused) {
++                                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
++                            } else {
++                                Modifier
++                            }
++                        ),
+                 ) {
+                     Icon(
+                         painterResource(R.drawable.ic_add_24dp),

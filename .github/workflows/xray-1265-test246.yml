@@ -1,16 +1,16 @@
-name: UralVPN Xray 1.2.20 test245 update checker prerelease
+name: UralVPN Xray 1.2.20 test246 adaptive layout
 on:
   push:
-    branches: [release/1.2.20-test245]
+    branches: [release/1.2.20-test246]
 concurrency:
-  group: release-1-2-20-test245
+  group: release-1-2-20-test246
   cancel-in-progress: true
 permissions:
   contents: write
 env:
-  BUILD_NUMBER: '245'
+  BUILD_NUMBER: '246'
   VERSION_NAME: '1.2.20'
-  RELEASE_TAG: v0.0.0-test245
+  RELEASE_TAG: v0.0.0-test246
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -216,6 +216,12 @@ jobs:
           git apply --check "$GITHUB_WORKSPACE/build/patches/xray-update-checker-prerelease.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-update-checker-prerelease.patch"
 
+      - name: Adaptive layout for TV and landscape phones
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-adaptive-layout.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-adaptive-layout.patch"
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -348,7 +354,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" delivery/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "UralVPN $VERSION_NAME тест проверки обновлений" --notes-file build/release-notes/1.2.20-test245.md
+            --title "UralVPN $VERSION_NAME тест адаптивной вёрстки" --notes-file build/release-notes/1.2.20-test246.md
           gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
 
       - name: Enable KVM
@@ -365,4 +371,4 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
-          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1220-test245.sh"
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1220-test246.sh"
