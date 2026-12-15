@@ -1,0 +1,130 @@
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 09d88d5..32b0190 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -688,7 +688,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 940dc39..359319f 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -680,7 +680,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index f0208db..90e0a22 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -680,7 +680,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index bec37fb..d3ccb76 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -680,7 +680,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 1603d4e..97c47aa 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -680,7 +680,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index c3ab668..27e0b34 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -785,7 +785,7 @@
+     <string name="smart_select_reason_current_down">текущий сервер не отвечает</string>
+     <string name="smart_select_checking">Проверка серверов…</string>
+     <string name="smart_select_targets_title">Участвуют в умном выборе</string>
+-    <string name="smart_select_targets_hint">Галочка слева — локация участвует в автоподборе. Переключатель «Белые списки» отмечает локацию для работы с белыми списками.</string>
++    <string name="smart_select_targets_hint">Галочка слева — локация участвует в умном выборе (снимите её, чтобы исключить). Переключатель справа «Белые списки» включайте, если локация работает через белые списки мобильного оператора; такие локации учитывают переключатели белых списков выше.</string>
+     <string name="smart_select_targets_empty">Нет доступных локаций активной подписки</string>
+     <string name="smart_select_whitelist_badge">Белые списки</string>
+     <string name="smart_select_reason_excluded">текущий сервер исключён</string>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 81b1597..cdc8327 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -677,7 +677,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index bbe154d..5c5efcb 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -677,7 +677,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index 3ba4800..bc8c348 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -677,7 +677,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index bbfc83e..86bb5d4 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -779,7 +779,7 @@
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+-    <string name="smart_select_targets_hint">The checkbox on the left includes a location in automatic selection. The “Whitelist” switch marks it as a whitelist location.</string>
++    <string name="smart_select_targets_hint">The checkbox on the left includes the location in smart selection (uncheck it to exclude). Turn on the “Whitelist” switch on the right if the location works through mobile operator whitelists; the whitelist switches above apply to it.</string>
+     <string name="smart_select_targets_empty">No available locations in the active subscription</string>
+     <string name="smart_select_whitelist_badge">Whitelists</string>
+     <string name="smart_select_reason_excluded">current server excluded</string>
