@@ -1,0 +1,1197 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index f0092d1..70c146d 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -144,6 +144,10 @@
+             android:name=".ui.routing.UralSubscriptionDnsActivity"
+             android:windowSoftInputMode="stateUnchanged|adjustResize"
+             android:exported="false" />
++        <activity
++            android:name=".ui.routing.UralSmartSelectActivity"
++            android:windowSoftInputMode="stateUnchanged|adjustResize"
++            android:exported="false" />
+         <activity
+             android:name=".ui.routing.UralRemoteRulesActivity"
+             android:windowSoftInputMode="stateUnchanged|adjustResize"
+@@ -291,6 +295,17 @@
+                 android:value="test" />
+         </service>
+ 
++        <service
++            android:name=".service.UralSmartSelectService"
++            android:exported="false"
++            android:foregroundServiceType="specialUse"
++            android:process=":tasks">
++            <property
++                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
++                android:value="network"
++            />
++        </service>
++
+         <receiver
+             android:name=".receiver.WidgetProvider"
+             android:exported="true"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index f002761..c6c8b22 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -32,6 +32,7 @@ import com.v2ray.ang.service.DialerNativeService
+ import com.v2ray.ang.service.DialerWebviewService
+ import com.v2ray.ang.service.NetworkMonitor
+ import com.v2ray.ang.service.Socks5Probe
++import com.v2ray.ang.service.UralSmartSelectService
+ import com.v2ray.ang.service.UralWatchdog
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+@@ -220,6 +221,7 @@ object CoreServiceManager {
+                 probe = { probeTunnel() },
+                 onReload = { reloadCore() },
+             )
++            if (!isReload) UralSmartSelectService.startIfEnabled(service)
+         }
+     }
+ 
+@@ -231,6 +233,7 @@ object CoreServiceManager {
+     fun stopCoreLoop(): Boolean {
+         isStopping = true
+         UralWatchdog.stop()
++        getService()?.let { UralSmartSelectService.stop(it) }
+         return try {
+             stopCoreLoopInternal()
+         } finally {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/enums/NotificationChannelType.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/enums/NotificationChannelType.kt
+index 44ac5dd..0507567 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/enums/NotificationChannelType.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/enums/NotificationChannelType.kt
+@@ -21,5 +21,10 @@ enum class NotificationChannelType(
+         channelId = "core_test_channel",
+         channelNameRes = R.string.notification_channel_connection_checks,
+         notificationId = 12
++    ),
++    SMART_SELECT(
++        channelId = "smart_select_channel",
++        channelNameRes = R.string.notification_channel_smart_select,
++        notificationId = 14
+     )
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+new file mode 100644
+index 0000000..e005994
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+@@ -0,0 +1,156 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.extension.isGroupType
++
++data class SmartSelectTarget(
++    val guid: String,
++    val remark: String,
++    val whitelist: Boolean,
++)
++
++enum class SmartSelectReason {
++    MIN_PING,
++    WHITELIST,
++    CURRENT_DOWN,
++}
++
++data class SmartSelectChoice(
++    val target: SmartSelectTarget,
++    val delayMillis: Long,
++    val reason: SmartSelectReason,
++)
++
++data class SmartSelectLastChoice(
++    val remark: String,
++    val reason: SmartSelectReason,
++    val delayMillis: Long,
++    val atMillis: Long,
++)
++
++/** Pure selection policy for the optional smart-selection mode. */
++object UralSmartSelectPolicy {
++    fun choose(
++        currentGuid: String?,
++        targets: List<SmartSelectTarget>,
++        delays: Map<String, Long>,
++        preferWhitelist: Boolean,
++        minImprovementMs: Long = 25L,
++        minImprovementRatio: Double = 0.15,
++    ): SmartSelectChoice? {
++        val healthy = targets.mapNotNull { target ->
++            val delay = delays[target.guid] ?: return@mapNotNull null
++            if (delay <= 0L) null else target to delay
++        }
++        if (healthy.isEmpty()) return null
++        val whitelist = healthy.filter { it.first.whitelist }
++        val pool = if (preferWhitelist && whitelist.isNotEmpty()) whitelist else healthy
++        val (bestTarget, bestDelay) = pool.minByOrNull { it.second } ?: return null
++        if (bestTarget.guid == currentGuid) return null
++        val current = healthy.firstOrNull { it.first.guid == currentGuid }
++        if (current == null) {
++            return SmartSelectChoice(bestTarget, bestDelay, SmartSelectReason.CURRENT_DOWN)
++        }
++        if (preferWhitelist && bestTarget.whitelist && !current.first.whitelist) {
++            return SmartSelectChoice(bestTarget, bestDelay, SmartSelectReason.WHITELIST)
++        }
++        val improvement = current.second - bestDelay
++        val required = maxOf(minImprovementMs, (current.second * minImprovementRatio).toLong())
++        if (improvement < required) return null
++        return SmartSelectChoice(bestTarget, bestDelay, SmartSelectReason.MIN_PING)
++    }
++}
++
++/** Settings and candidate filtering for the optional smart-selection mode. */
++object UralSmartSelect {
++    private const val PREF_ENABLED = "pref_uralvpn_smart_select_enabled"
++    private const val PREF_PREFER_WHITELIST = "pref_uralvpn_smart_select_prefer_whitelist"
++    private const val PREF_INTERVAL = "pref_uralvpn_smart_select_interval_seconds"
++    private const val PREF_URL = "pref_uralvpn_smart_select_check_url"
++    private const val PREF_LAST_REMARK = "pref_uralvpn_smart_select_last_remark"
++    private const val PREF_LAST_REASON = "pref_uralvpn_smart_select_last_reason"
++    private const val PREF_LAST_DELAY = "pref_uralvpn_smart_select_last_delay"
++    private const val PREF_LAST_TIME = "pref_uralvpn_smart_select_last_time"
++
++    const val MIN_INTERVAL_SECONDS = 60
++    const val MAX_INTERVAL_SECONDS = 3600
++    const val DEFAULT_INTERVAL_SECONDS = 300
++
++    fun isEnabled(): Boolean = MmkvManager.decodeSettingsBool(PREF_ENABLED, false)
++
++    fun preferWhitelist(): Boolean = MmkvManager.decodeSettingsBool(PREF_PREFER_WHITELIST, true)
++
++    fun intervalSeconds(): Int =
++        (MmkvManager.decodeSettingsString(PREF_INTERVAL)?.toIntOrNull() ?: DEFAULT_INTERVAL_SECONDS)
++            .coerceIn(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS)
++
++    fun checkUrl(): String? = MmkvManager.decodeSettingsString(PREF_URL).orEmpty().trim().takeIf { it.isNotEmpty() }
++
++    fun isValidUrl(value: String): Boolean {
++        val trimmed = value.trim()
++        return trimmed.isEmpty() || trimmed.startsWith("http://") || trimmed.startsWith("https://")
++    }
++
++    fun save(enabled: Boolean, preferWhitelist: Boolean, intervalSeconds: Int, url: String): Boolean =
++        runCatching {
++            MmkvManager.encodeSettings(PREF_ENABLED, enabled)
++            MmkvManager.encodeSettings(PREF_PREFER_WHITELIST, preferWhitelist)
++            MmkvManager.encodeSettings(
++                PREF_INTERVAL,
++                intervalSeconds.coerceIn(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS).toString(),
++            )
++            MmkvManager.encodeSettings(PREF_URL, url.trim())
++        }.isSuccess
++
++    /** Candidates from the active subscription, excluding Autopilot, hidden/groups and blocked locations. */
++    fun targets(subscriptionId: String): List<SmartSelectTarget> {
++        if (subscriptionId.isBlank()) return emptyList()
++        return MmkvManager.decodeServerList(subscriptionId).mapNotNull { guid ->
++            val profile = MmkvManager.decodeServerConfig(guid) ?: return@mapNotNull null
++            if (!isSelectable(profile)) return@mapNotNull null
++            SmartSelectTarget(
++                guid = guid,
++                remark = profile.remarks.ifBlank { guid },
++                whitelist = isWhitelist(profile),
++            )
++        }
++    }
++
++    fun isSelectable(profile: ProfileItem): Boolean =
++        !ProfileReplacement.isAutopilotProfile(profile) &&
++            !UralSimulation.isBlocked(profile) &&
++            !profile.configType.isGroupType()
++
++    fun isWhitelist(profile: ProfileItem?): Boolean {
++        if (profile == null) return false
++        val description = profile.serverDescription.orEmpty().lowercase()
++        val remarks = profile.remarks.orEmpty()
++        val lower = remarks.lowercase()
++        return "белые списк" in description ||
++            "б/с" in description ||
++            "whitelist" in description ||
++            "мобильн" in lower ||
++            "📱" in remarks
++    }
++
++    fun saveLastChoice(choice: SmartSelectChoice) {
++        MmkvManager.encodeSettings(PREF_LAST_REMARK, choice.target.remark)
++        MmkvManager.encodeSettings(PREF_LAST_REASON, choice.reason.name)
++        MmkvManager.encodeSettings(PREF_LAST_DELAY, choice.delayMillis)
++        MmkvManager.encodeSettings(PREF_LAST_TIME, System.currentTimeMillis())
++    }
++
++    fun lastChoice(): SmartSelectLastChoice? {
++        val remark = MmkvManager.decodeSettingsString(PREF_LAST_REMARK).orEmpty()
++        if (remark.isBlank()) return null
++        val reason = runCatching {
++            SmartSelectReason.valueOf(MmkvManager.decodeSettingsString(PREF_LAST_REASON).orEmpty())
++        }.getOrDefault(SmartSelectReason.MIN_PING)
++        return SmartSelectLastChoice(
++            remark = remark,
++            reason = reason,
++            delayMillis = MmkvManager.decodeSettingsLong(PREF_LAST_DELAY, 0L),
++            atMillis = MmkvManager.decodeSettingsLong(PREF_LAST_TIME, 0L),
++        )
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
+index b47356b..7dc8534 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
+@@ -71,6 +71,7 @@ class CoreVpnService : VpnService(), ServiceControl {
+         }
+ 
+         UralWatchdog.stop()
++        UralSmartSelectService.stop(this)
+         unlockStart()
+         NotificationManager.cancelNotification()
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
+index 6423e46..745f230 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
+@@ -36,7 +36,8 @@ class RealPingWorkerService(
+     private val context: Context,
+     private val guids: List<String>,
+     private val onlyTcp: Boolean = false,
+-    private val onEvent: (RealPingEvent) -> Unit = {}
++    private val onEvent: (RealPingEvent) -> Unit = {},
++    private val testUrlOverride: String? = null,
+ ) {
+     private val job = SupervisorJob()
+     private val dispatcher = Executors.newFixedThreadPool(
+@@ -199,7 +200,7 @@ class RealPingWorkerService(
+         if (!configResult.status) {
+             return ProbeResult(-1L)
+         }
+-        val testUrl = SettingsManager.getDelayTestUrl()
++        val testUrl = testUrlOverride?.takeIf { it.isNotBlank() } ?: SettingsManager.getDelayTestUrl()
+         val profile = MmkvManager.decodeServerConfig(guid)
+         val rawConfig = if (profile?.configType == EConfigType.CUSTOM) {
+             MmkvManager.decodeServerRaw(guid).orEmpty()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+new file mode 100644
+index 0000000..9045aa3
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -0,0 +1,190 @@
++package com.v2ray.ang.service
++
++import android.app.Service
++import android.content.Context
++import android.content.Intent
++import android.os.IBinder
++import androidx.core.content.ContextCompat
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.R
++import com.v2ray.ang.core.CoreNativeManager
++import com.v2ray.ang.dto.RealPingEvent
++import com.v2ray.ang.extension.isGroupType
++import com.v2ray.ang.enums.NotificationChannelType
++import com.v2ray.ang.handler.AppLocaleManager
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.ProfileReplacement
++import com.v2ray.ang.handler.SmartSelectReason
++import com.v2ray.ang.handler.UralSmartSelect
++import com.v2ray.ang.handler.UralSmartSelectPolicy
++import com.v2ray.ang.helper.MessageHelper
++import com.v2ray.ang.helper.NotificationHelper
++import com.v2ray.ang.util.LogUtil
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withTimeoutOrNull
++import java.util.concurrent.ConcurrentHashMap
++
++/**
++ * Optional smart-selection mode, running separately from the VPN daemon.
++ * It only measures locations of the active subscription and never touches Autopilot.
++ */
++class UralSmartSelectService : Service() {
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private var loopJob: Job? = null
++
++    override fun attachBaseContext(newBase: Context?) {
++        super.attachBaseContext(newBase?.let(AppLocaleManager::localizedContext))
++    }
++
++    override fun onCreate() {
++        super.onCreate()
++        CoreNativeManager.initCoreEnv(this)
++    }
++
++    override fun onBind(intent: Intent?): IBinder? = null
++
++    override fun onDestroy() {
++        loopJob?.cancel()
++        scope.cancel()
++        NotificationHelper.stopForeground(this)
++        super.onDestroy()
++    }
++
++    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        NotificationHelper.startForeground(
++            this,
++            NotificationChannelType.SMART_SELECT,
++            getString(R.string.smart_select_title),
++            getString(R.string.smart_select_checking),
++        )
++        if (loopJob?.isActive != true) {
++            loopJob = scope.launch {
++                delay(INITIAL_DELAY_MS)
++                while (isActive) {
++                    if (!UralSmartSelect.isEnabled()) {
++                        stopSelf()
++                        return@launch
++                    }
++                    try {
++                        runTick()
++                    } catch (cancelled: CancellationException) {
++                        throw cancelled
++                    } catch (error: Exception) {
++                        LogUtil.e(AppConfig.TAG, "SmartSelect: check failed", error)
++                    }
++                    delay(UralSmartSelect.intervalSeconds() * 1000L)
++                }
++            }
++        }
++        return START_NOT_STICKY
++    }
++
++    private suspend fun runTick() {
++        val currentGuid = MmkvManager.getSelectServer().orEmpty()
++        val profile = MmkvManager.decodeServerConfig(currentGuid) ?: return
++        if (ProfileReplacement.isAutopilotProfile(profile) || profile.configType.isGroupType()) {
++            updateNotification(getString(R.string.smart_select_autopilot_note))
++            return
++        }
++        val targets = UralSmartSelect.targets(profile.subscriptionId)
++        if (targets.size < 2) return
++
++        updateNotification(getString(R.string.smart_select_checking))
++        val delays = measure(targets.map { it.guid })
++
++        if (!UralSmartSelect.isEnabled()) return
++        if (MmkvManager.getSelectServer() != currentGuid) return
++        val latest = MmkvManager.decodeServerConfig(currentGuid) ?: return
++        if (ProfileReplacement.isAutopilotProfile(latest)) return
++
++        val choice = UralSmartSelectPolicy.choose(
++            currentGuid = currentGuid,
++            targets = targets,
++            delays = delays,
++            preferWhitelist = UralSmartSelect.preferWhitelist(),
++        ) ?: return
++
++        UralSmartSelect.saveLastChoice(choice)
++        MmkvManager.setSelectServer(choice.target.guid)
++        val reason = reasonText(choice.reason)
++        val text = getString(
++            R.string.smart_select_notification_switched,
++            choice.target.remark,
++            reason,
++            choice.delayMillis,
++        )
++        updateNotification(text)
++        LogUtil.i(
++            AppConfig.TAG,
++            "SmartSelect: switched to ${choice.target.remark} (${choice.delayMillis} ms, ${choice.reason})",
++        )
++        MessageHelper.sendMsg2Service(this, AppConfig.MSG_STATE_RESTART, "")
++    }
++
++    private suspend fun measure(guids: List<String>): Map<String, Long> {
++        val deferred = CompletableDeferred<Map<String, Long>>()
++        val results = ConcurrentHashMap<String, Long>()
++        val worker = RealPingWorkerService(
++            context = applicationContext,
++            guids = guids,
++            testUrlOverride = UralSmartSelect.checkUrl(),
++            onEvent = { event ->
++                when (event) {
++                    is RealPingEvent.Result -> results[event.guid] = event.delayMillis
++                    is RealPingEvent.Finish -> deferred.complete(results.toMap())
++                    else -> Unit
++                }
++            },
++        )
++        worker.start()
++        return try {
++            withTimeoutOrNull(MEASURE_TIMEOUT_MS) { deferred.await() } ?: results.toMap()
++        } finally {
++            worker.cancel()
++        }
++    }
++
++    private fun reasonText(reason: SmartSelectReason): String = when (reason) {
++        SmartSelectReason.WHITELIST -> getString(R.string.smart_select_reason_whitelist)
++        SmartSelectReason.CURRENT_DOWN -> getString(R.string.smart_select_reason_current_down)
++        SmartSelectReason.MIN_PING -> getString(R.string.smart_select_reason_lowest)
++    }
++
++    private fun updateNotification(content: String) {
++        NotificationHelper.updateNotification(
++            NotificationChannelType.SMART_SELECT,
++            this,
++            getString(R.string.smart_select_title),
++            content,
++        )
++    }
++
++    companion object {
++        private const val INITIAL_DELAY_MS = 10_000L
++        private const val MEASURE_TIMEOUT_MS = 150_000L
++
++        fun startIfEnabled(context: Context) {
++            if (!UralSmartSelect.isEnabled()) return
++            val guid = MmkvManager.getSelectServer().orEmpty()
++            val profile = MmkvManager.decodeServerConfig(guid)
++            if (profile == null || ProfileReplacement.isAutopilotProfile(profile)) return
++            runCatching {
++                ContextCompat.startForegroundService(context, Intent(context, UralSmartSelectService::class.java))
++            }.onFailure { LogUtil.e(AppConfig.TAG, "SmartSelect: failed to start service", it) }
++        }
++
++        fun stop(context: Context?) {
++            if (context == null) return
++            runCatching { context.stopService(Intent(context, UralSmartSelectService::class.java)) }
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 6513220..33e9b06 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -203,6 +203,9 @@ class MainViewModel(
+                     clearTestingText = false,
+                     reportedStartTime = event.startedAtMs,
+                 )
++                if (dataSource.getSelectServer() != uiState.value.selectedGuid) {
++                    refreshSelectedGuid()
++                }
+                 // No automatic ping here: this event also arrives when the screen
+                 // registers with an already running service, i.e. on app open.
+             }
+@@ -216,6 +219,9 @@ class MainViewModel(
+             MainServiceEvent.StateStartSuccess -> {
+                 toastSuccess(R.string.toast_services_success)
+                 updateRunningState(true)
++                if (dataSource.getSelectServer() != uiState.value.selectedGuid) {
++                    refreshSelectedGuid()
++                }
+                 scheduleAutoPing()
+             }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index f5bf023..8d05bfc 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -66,6 +66,9 @@ class UralRoutingActivity : BaseComponentActivity() {
+             onSubscriptionDnsClick = {
+                 startActivity(Intent(this, UralSubscriptionDnsActivity::class.java))
+             },
++            onSmartSelectClick = {
++                startActivity(Intent(this, UralSmartSelectActivity::class.java))
++            },
+         )
+     }
+ }
+@@ -83,6 +86,7 @@ fun UralRoutingScreen(
+     onRulesClick: () -> Unit = {},
+     onProfilesClick: () -> Unit = {},
+     onSubscriptionDnsClick: () -> Unit = {},
++    onSmartSelectClick: () -> Unit = {},
+ ) {
+     Scaffold(
+         contentWindowInsets = WindowInsets(0),
+@@ -126,6 +130,12 @@ fun UralRoutingScreen(
+                 subtitle = stringResource(R.string.routing_rules_summary),
+                 onClick = onRulesClick
+             )
++            SettingsMenuItem(
++                icon = painterResource(R.drawable.ic_globe_24dp),
++                title = stringResource(R.string.smart_select_title),
++                subtitle = stringResource(R.string.smart_select_summary),
++                onClick = onSmartSelectClick
++            )
+             Text(
+                 text = stringResource(R.string.routing_dns_title),
+                 style = MaterialTheme.typography.titleMedium,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+new file mode 100644
+index 0000000..4798a1d
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+@@ -0,0 +1,187 @@
++package com.v2ray.ang.ui.routing
++
++import android.os.Bundle
++import androidx.activity.viewModels
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.imePadding
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Button
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import com.v2ray.ang.R
++import com.v2ray.ang.handler.SmartSelectLastChoice
++import com.v2ray.ang.handler.SmartSelectReason
++import com.v2ray.ang.ui.base.BaseComponentActivity
++import com.v2ray.ang.ui.compose.AppTopBar
++import com.v2ray.ang.ui.compose.FormTextField
++import com.v2ray.ang.ui.compose.NavigationBarsSpacer
++import com.v2ray.ang.ui.compose.SettingsSwitchItem
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++class UralSmartSelectActivity : BaseComponentActivity() {
++    private val viewModel: UralSmartSelectViewModel by viewModels()
++
++    @Composable
++    override fun ScreenContent() {
++        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
++        UralSmartSelectScreen(
++            uiState = uiState,
++            onEnabledChange = viewModel::setEnabled,
++            onPreferWhitelistChange = viewModel::setPreferWhitelist,
++            onIntervalChange = viewModel::setInterval,
++            onUrlChange = viewModel::setUrl,
++            onSave = { if (viewModel.save()) finish() },
++            onBackClick = { finish() },
++        )
++    }
++
++    override fun onResume() {
++        super.onResume()
++        viewModel.refreshLastChoice()
++    }
++}
++
++@Composable
++fun UralSmartSelectScreen(
++    uiState: UralSmartSelectUiState,
++    onEnabledChange: (Boolean) -> Unit,
++    onPreferWhitelistChange: (Boolean) -> Unit,
++    onIntervalChange: (String) -> Unit,
++    onUrlChange: (String) -> Unit,
++    onSave: () -> Unit,
++    onBackClick: () -> Unit,
++) {
++    Scaffold(
++        contentWindowInsets = WindowInsets(0),
++        topBar = {
++            AppTopBar(
++                title = stringResource(R.string.smart_select_title),
++                onBackClick = onBackClick,
++            )
++        }
++    ) { innerPadding ->
++        Column(
++            modifier = Modifier
++                .fillMaxSize()
++                .padding(innerPadding)
++                .imePadding()
++                .verticalScroll(rememberScrollState())
++                .padding(vertical = 8.dp),
++        ) {
++            Text(
++                text = stringResource(R.string.smart_select_intro),
++                style = MaterialTheme.typography.bodySmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++            )
++            SettingsSwitchItem(
++                title = stringResource(R.string.smart_select_enabled),
++                summary = stringResource(R.string.smart_select_enabled_summary),
++                checked = uiState.enabled,
++                onCheckedChange = onEnabledChange,
++            )
++            SettingsSwitchItem(
++                title = stringResource(R.string.smart_select_prefer_whitelist),
++                summary = stringResource(R.string.smart_select_prefer_whitelist_summary),
++                checked = uiState.preferWhitelist,
++                enabled = uiState.enabled,
++                onCheckedChange = onPreferWhitelistChange,
++            )
++            FormTextField(
++                label = stringResource(R.string.smart_select_interval),
++                value = uiState.intervalSeconds,
++                onValueChange = onIntervalChange,
++                keyboardType = KeyboardType.Number,
++                minLines = 1,
++                maxLines = 1,
++                supportingText = stringResource(R.string.smart_select_interval_hint),
++            )
++            FormTextField(
++                label = stringResource(R.string.smart_select_url),
++                value = uiState.url,
++                onValueChange = onUrlChange,
++                placeholder = stringResource(R.string.smart_select_url_hint),
++                minLines = 1,
++                maxLines = 2,
++            )
++            Text(
++                text = stringResource(R.string.smart_select_autopilot_note),
++                style = MaterialTheme.typography.bodySmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++            )
++            LastChoiceText(uiState.lastChoice)
++            Spacer(Modifier.height(8.dp))
++            Button(
++                onClick = onSave,
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .padding(horizontal = 16.dp, vertical = 8.dp),
++            ) {
++                Text(text = stringResource(R.string.acc_save))
++            }
++            NavigationBarsSpacer()
++            Spacer(Modifier.height(8.dp))
++        }
++    }
++}
++
++@Composable
++private fun LastChoiceText(last: SmartSelectLastChoice?) {
++    if (last == null) {
++        Text(
++            text = stringResource(R.string.smart_select_no_last_choice),
++            style = MaterialTheme.typography.bodyMedium,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++        )
++        return
++    }
++    val time = if (last.atMillis > 0L) {
++        SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(last.atMillis))
++    } else {
++        ""
++    }
++    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
++        Text(
++            text = stringResource(
++                R.string.smart_select_last_choice,
++                last.remark,
++                reasonText(last.reason),
++                last.delayMillis,
++            ),
++            style = MaterialTheme.typography.bodyMedium,
++        )
++        if (time.isNotEmpty()) {
++            Text(
++                text = stringResource(R.string.smart_select_last_time, time),
++                style = MaterialTheme.typography.bodySmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++            )
++        }
++    }
++}
++
++@Composable
++private fun reasonText(reason: SmartSelectReason): String = when (reason) {
++    SmartSelectReason.WHITELIST -> stringResource(R.string.smart_select_reason_whitelist)
++    SmartSelectReason.CURRENT_DOWN -> stringResource(R.string.smart_select_reason_current_down)
++    SmartSelectReason.MIN_PING -> stringResource(R.string.smart_select_reason_lowest)
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+new file mode 100644
+index 0000000..16e1054
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+@@ -0,0 +1,73 @@
++package com.v2ray.ang.ui.routing
++
++import android.app.Application
++import com.v2ray.ang.R
++import com.v2ray.ang.handler.SettingsChangeManager
++import com.v2ray.ang.handler.SmartSelectLastChoice
++import com.v2ray.ang.handler.UralSmartSelect
++import com.v2ray.ang.ui.base.BaseViewModel
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++
++data class UralSmartSelectUiState(
++    val enabled: Boolean = false,
++    val preferWhitelist: Boolean = true,
++    val intervalSeconds: String = UralSmartSelect.DEFAULT_INTERVAL_SECONDS.toString(),
++    val url: String = "",
++    val lastChoice: SmartSelectLastChoice? = null,
++)
++
++class UralSmartSelectViewModel(application: Application) : BaseViewModel(application) {
++    private val _uiState = MutableStateFlow(load())
++    val uiState: StateFlow<UralSmartSelectUiState> = _uiState.asStateFlow()
++
++    private fun load() = UralSmartSelectUiState(
++        enabled = UralSmartSelect.isEnabled(),
++        preferWhitelist = UralSmartSelect.preferWhitelist(),
++        intervalSeconds = UralSmartSelect.intervalSeconds().toString(),
++        url = UralSmartSelect.checkUrl().orEmpty(),
++        lastChoice = UralSmartSelect.lastChoice(),
++    )
++
++    fun setEnabled(value: Boolean) {
++        _uiState.value = _uiState.value.copy(enabled = value)
++    }
++
++    fun setPreferWhitelist(value: Boolean) {
++        _uiState.value = _uiState.value.copy(preferWhitelist = value)
++    }
++
++    fun setInterval(value: String) {
++        _uiState.value = _uiState.value.copy(intervalSeconds = value)
++    }
++
++    fun setUrl(value: String) {
++        _uiState.value = _uiState.value.copy(url = value)
++    }
++
++    fun refreshLastChoice() {
++        _uiState.update { it.copy(lastChoice = UralSmartSelect.lastChoice()) }
++    }
++
++    fun save(): Boolean {
++        val state = _uiState.value
++        val interval = state.intervalSeconds.trim().toIntOrNull()
++        if (interval == null || interval !in UralSmartSelect.MIN_INTERVAL_SECONDS..UralSmartSelect.MAX_INTERVAL_SECONDS) {
++            toastError(R.string.smart_select_invalid_interval)
++            return false
++        }
++        if (!UralSmartSelect.isValidUrl(state.url)) {
++            toastError(R.string.smart_select_invalid_url)
++            return false
++        }
++        if (!UralSmartSelect.save(state.enabled, state.preferWhitelist, interval, state.url)) {
++            toastError(R.string.toast_failure)
++            return false
++        }
++        SettingsChangeManager.makeRestartService()
++        toastSuccess(R.string.toast_success)
++        return true
++    }
++}
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index d5b27f8..6ef9b57 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -664,4 +664,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 8a6b980..9c324ba 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -656,4 +656,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index a7b14b3..ffac3a9 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -656,4 +656,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 5d5dd41..166e7c0 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -656,4 +656,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 4aeecb5..ba1481e 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -656,4 +656,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index cb372f7..c678bc7 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -761,4 +761,27 @@
+     <string name="profiles_qr">Показать QR-код</string>
+     <string name="profiles_qr_too_large">Профиль слишком большой для QR-кода</string>
+     <string name="rules_conflict_warning">Конфликт с «%1$s»: %2$s</string>
++    <string name="notification_channel_smart_select">Умный выбор</string>
++    <string name="smart_select_title">Умный выбор</string>
++    <string name="smart_select_summary">Автоматический выбор лучшей локации в подписке</string>
++    <string name="smart_select_intro">Отдельный режим: проверяет задержку локаций активной подписки и переключается на лучшую. Не вмешивается в «Автопилот» и не меняет конфиг подписки.</string>
++    <string name="smart_select_enabled">Включить умный выбор</string>
++    <string name="smart_select_enabled_summary">Проверять локации выбранной подписки и переключаться на лучшую.</string>
++    <string name="smart_select_prefer_whitelist">Приоритет белых списков</string>
++    <string name="smart_select_prefer_whitelist_summary">Сначала выбирать локации для белых списков, если они доступны.</string>
++    <string name="smart_select_interval">Интервал проверки, сек</string>
++    <string name="smart_select_interval_hint">От 60 до 3600 секунд</string>
++    <string name="smart_select_url">URL проверки</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Интервал должен быть от 60 до 3600 секунд</string>
++    <string name="smart_select_invalid_url">Укажите ссылку http:// или https://</string>
++    <string name="smart_select_autopilot_note">При выбранном «Автопилоте» умный выбор не работает.</string>
++    <string name="smart_select_last_choice">Последний выбор: «%1$s» — %2$s, пинг %3$d мс</string>
++    <string name="smart_select_last_time">Время: %1$s</string>
++    <string name="smart_select_no_last_choice">Пока не переключал серверы</string>
++    <string name="smart_select_notification_switched">Выбран «%1$s»: %2$s, пинг %3$d мс</string>
++    <string name="smart_select_reason_lowest">минимальный пинг</string>
++    <string name="smart_select_reason_whitelist">приоритет белых списков</string>
++    <string name="smart_select_reason_current_down">текущий сервер не отвечает</string>
++    <string name="smart_select_checking">Проверка серверов…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index da3c676..01f8ea0 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -653,4 +653,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 7ae010f..38a17c5 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -653,4 +653,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index bcdaee1..e5d6638 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -653,4 +653,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index a0ef582..decf69e 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -755,4 +755,27 @@
+     <string name="profiles_qr">Show QR code</string>
+     <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
+     <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Smart selection</string>
++    <string name="smart_select_title">Smart selection</string>
++    <string name="smart_select_summary">Automatically pick the best location in a subscription</string>
++    <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
++    <string name="smart_select_enabled">Enable smart selection</string>
++    <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
++    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
++    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_interval">Check interval, sec</string>
++    <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
++    <string name="smart_select_url">Check URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Interval must be between 60 and 3600 seconds</string>
++    <string name="smart_select_invalid_url">Enter an http:// or https:// link</string>
++    <string name="smart_select_autopilot_note">Smart selection is disabled while Autopilot is selected.</string>
++    <string name="smart_select_last_choice">Last choice: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Time: %1$s</string>
++    <string name="smart_select_no_last_choice">No server switches yet</string>
++    <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">lowest ping</string>
++    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_current_down">current server did not respond</string>
++    <string name="smart_select_checking">Checking servers…</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+new file mode 100644
+index 0000000..1dd5e52
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+@@ -0,0 +1,71 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++
++class UralSmartSelectTest {
++    private val direct = SmartSelectTarget("direct", "Германия", whitelist = false)
++    private val mobile = SmartSelectTarget("mobile", "Финка мобильный", whitelist = true)
++    private val fastMobile = SmartSelectTarget("mobile-fast", "Эстония мобильный", whitelist = true)
++
++    @Test
++    fun choosesFastestHealthyServer() {
++        val choice = UralSmartSelectPolicy.choose(
++            currentGuid = "direct",
++            targets = listOf(direct, mobile),
++            delays = mapOf("direct" to 120L, "mobile" to 50L),
++            preferWhitelist = false,
++        )
++        assertEquals("mobile", choice?.target?.guid)
++        assertEquals(SmartSelectReason.MIN_PING, choice?.reason)
++    }
++
++    @Test
++    fun prefersWhitelistLocationsWhenEnabled() {
++        val choice = UralSmartSelectPolicy.choose(
++            currentGuid = "direct",
++            targets = listOf(direct, mobile),
++            delays = mapOf("direct" to 40L, "mobile" to 130L),
++            preferWhitelist = true,
++        )
++        assertEquals("mobile", choice?.target?.guid)
++        assertEquals(SmartSelectReason.WHITELIST, choice?.reason)
++    }
++
++    @Test
++    fun doesNotSwitchWithoutRealImprovement() {
++        assertNull(
++            UralSmartSelectPolicy.choose(
++                currentGuid = "mobile",
++                targets = listOf(mobile, fastMobile),
++                delays = mapOf("mobile" to 100L, "mobile-fast" to 90L),
++                preferWhitelist = true,
++            )
++        )
++    }
++
++    @Test
++    fun switchesWhenCurrentServerFails() {
++        val choice = UralSmartSelectPolicy.choose(
++            currentGuid = "direct",
++            targets = listOf(direct, mobile),
++            delays = mapOf("direct" to -1L, "mobile" to 150L),
++            preferWhitelist = false,
++        )
++        assertEquals("mobile", choice?.target?.guid)
++        assertEquals(SmartSelectReason.CURRENT_DOWN, choice?.reason)
++    }
++
++    @Test
++    fun keepsCurrentBestServer() {
++        assertNull(
++            UralSmartSelectPolicy.choose(
++                currentGuid = "mobile",
++                targets = listOf(direct, mobile),
++                delays = mapOf("direct" to 120L, "mobile" to 50L),
++                preferWhitelist = true,
++            )
++        )
++    }
++}
