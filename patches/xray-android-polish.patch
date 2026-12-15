@@ -1,0 +1,1123 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralNetworkType.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralNetworkType.kt
+new file mode 100644
+index 0000000..afc5c0d
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralNetworkType.kt
+@@ -0,0 +1,31 @@
++package com.v2ray.ang.handler
++
++import android.content.Context
++import android.net.ConnectivityManager
++import android.net.NetworkCapabilities
++
++/** Best-effort answer to "is the underlying internet connection Wi-Fi?" while VPN may be active. */
++object UralNetworkType {
++    fun isOnWifi(context: Context): Boolean {
++        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
++            ?: return false
++        val active = runCatching { cm.activeNetwork }.getOrNull()
++        val activeCaps = active?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
++        if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
++            return activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
++                activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
++        }
++        val networks = runCatching { cm.allNetworks }.getOrNull().orEmpty()
++        for (network in networks) {
++            val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: continue
++            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
++            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
++            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
++                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
++            ) {
++                return true
++            }
++        }
++        return false
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+index 3ee3cbe..33f6dec 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+@@ -84,6 +84,7 @@ object UralSmartSelect {
+     private const val PREF_LAST_TIME = "pref_uralvpn_smart_select_last_time"
+     private const val PREF_EXCLUDED = "pref_uralvpn_smart_select_excluded"
+     private const val PREF_MANUAL_WHITELIST = "pref_uralvpn_smart_select_manual_whitelist"
++    private const val PREF_AVOID_WHITELIST_WIFI = "pref_uralvpn_smart_select_avoid_whitelist_wifi"
+ 
+     const val MIN_INTERVAL_SECONDS = 60
+     const val MAX_INTERVAL_SECONDS = 3600
+@@ -95,6 +96,9 @@ object UralSmartSelect {
+ 
+     fun useWhitelist(): Boolean = MmkvManager.decodeSettingsBool(PREF_USE_WHITELIST, true)
+ 
++    fun avoidWhitelistOnWifi(): Boolean =
++        MmkvManager.decodeSettingsBool(PREF_AVOID_WHITELIST_WIFI, false)
++
+     fun intervalSeconds(): Int =
+         (MmkvManager.decodeSettingsString(PREF_INTERVAL)?.toIntOrNull() ?: DEFAULT_INTERVAL_SECONDS)
+             .coerceIn(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS)
+@@ -112,11 +116,13 @@ object UralSmartSelect {
+         useWhitelist: Boolean,
+         intervalSeconds: Int,
+         url: String,
++        avoidWhitelistOnWifi: Boolean = false,
+     ): Boolean =
+         runCatching {
+             MmkvManager.encodeSettings(PREF_ENABLED, enabled)
+             MmkvManager.encodeSettings(PREF_PREFER_WHITELIST, preferWhitelist)
+             MmkvManager.encodeSettings(PREF_USE_WHITELIST, useWhitelist)
++            MmkvManager.encodeSettings(PREF_AVOID_WHITELIST_WIFI, avoidWhitelistOnWifi)
+             MmkvManager.encodeSettings(
+                 PREF_INTERVAL,
+                 intervalSeconds.coerceIn(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS).toString(),
+@@ -156,6 +162,16 @@ object UralSmartSelect {
+         target.enabled && (useWhitelist || !target.whitelist)
+     }
+ 
++    internal fun filterForNetwork(
++        targets: List<SmartSelectTarget>,
++        onWifi: Boolean,
++        avoidWhitelistOnWifi: Boolean,
++    ): List<SmartSelectTarget> {
++        if (!avoidWhitelistOnWifi || !onWifi) return targets
++        val direct = targets.filterNot { it.whitelist }
++        return direct.ifEmpty { targets }
++    }
++
+     fun setTargetEnabled(subscriptionId: String, target: SmartSelectTarget, enabled: Boolean): Boolean {
+         if (subscriptionId.isBlank()) return false
+         val excluded = loadExcluded()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+index 7a6313b..fc47aad 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -16,6 +16,7 @@ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.handler.SmartSelectReason
+ import com.v2ray.ang.handler.UralSmartSelect
++import com.v2ray.ang.handler.UralNetworkType
+ import com.v2ray.ang.handler.UralSmartSelectPolicy
+ import com.v2ray.ang.helper.MessageHelper
+ import com.v2ray.ang.helper.NotificationHelper
+@@ -95,7 +96,11 @@ class UralSmartSelectService : Service() {
+             updateNotification(getString(R.string.smart_select_autopilot_note))
+             return
+         }
+-        val targets = UralSmartSelect.targets(profile.subscriptionId)
++        val targets = UralSmartSelect.filterForNetwork(
++            targets = UralSmartSelect.targets(profile.subscriptionId),
++            onWifi = UralNetworkType.isOnWifi(this),
++            avoidWhitelistOnWifi = UralSmartSelect.avoidWhitelistOnWifi(),
++        )
+         if (targets.isEmpty()) return
+ 
+         updateNotification(getString(R.string.smart_select_checking))
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainLocationFilter.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainLocationFilter.kt
+new file mode 100644
+index 0000000..a1ecae8
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainLocationFilter.kt
+@@ -0,0 +1,48 @@
++package com.v2ray.ang.ui.main
++
++import androidx.annotation.StringRes
++import androidx.compose.foundation.horizontalScroll
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.FilterChip
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import com.v2ray.ang.R
++
++@StringRes
++internal fun LocationFilter.labelRes(): Int = when (this) {
++    LocationFilter.ALL -> R.string.location_filter_all
++    LocationFilter.DIRECT -> R.string.location_filter_direct
++    LocationFilter.WHITELIST -> R.string.location_filter_whitelist
++}
++
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++internal fun LocationFilterBar(
++    filter: LocationFilter,
++    onFilterChange: (LocationFilter) -> Unit,
++    modifier: Modifier = Modifier,
++) {
++    Row(
++        modifier = modifier
++            .fillMaxWidth()
++            .horizontalScroll(rememberScrollState())
++            .padding(horizontal = 12.dp, vertical = 4.dp),
++        horizontalArrangement = Arrangement.spacedBy(8.dp),
++    ) {
++        LocationFilter.entries.forEach { option ->
++            FilterChip(
++                selected = filter == option,
++                onClick = { onFilterChange(option) },
++                label = { Text(stringResource(option.labelRes())) },
++            )
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
+index b764b44..dce5d49 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
+@@ -209,7 +209,7 @@ class MainRepository(
+         }
+         // The service "Default" subscription (ungrouped servers) is storage plumbing and must
+         // never appear as a user-facing group.
+-        result += visibleSubscriptions(MmkvManager.decodeSubscriptions())
++        result += orderedVisibleSubscriptions(MmkvManager.decodeSubscriptions())
+         return result
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index cfa522b..36a721b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -1,6 +1,7 @@
+ package com.v2ray.ang.ui.main
+ 
+ import android.content.pm.PackageManager
++import androidx.activity.compose.BackHandler
+ import android.content.res.Configuration
+ import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.layout.Box
+@@ -105,6 +106,19 @@ fun MainScreen(
+     val scope = rememberCoroutineScope()
+     val drawerFocusRequester = remember { FocusRequester() }
+     var showImportMenu by rememberSaveable { mutableStateOf(false) }
++    var searchActive by rememberSaveable { mutableStateOf(false) }
++    var locationQuery by rememberSaveable { mutableStateOf("") }
++    var locationFilterName by rememberSaveable { mutableStateOf(LocationFilter.ALL.name) }
++    val locationFilter = LocationFilter.entries.firstOrNull { it.name == locationFilterName }
++        ?: LocationFilter.ALL
++    val closeLocationSearch = {
++        searchActive = false
++        locationQuery = ""
++        locationFilterName = LocationFilter.ALL.name
++    }
++    if (searchActive) {
++        BackHandler { closeLocationSearch() }
++    }
+     var showDelAllConfirm by remember { mutableStateOf(false) }
+     var showDelDuplicateConfirm by remember { mutableStateOf(false) }
+     var showDelInvalidConfirm by remember { mutableStateOf(false) }
+@@ -317,7 +331,13 @@ fun MainScreen(
+                             runCatching { drawerFocusRequester.requestFocus() }
+                         }
+                     },
+-                    onAction = onAction
++                    onAction = onAction,
++                    showSearch = selectedGroup != null,
++                    isSearchActive = searchActive,
++                    searchQuery = locationQuery,
++                    onSearchQueryChange = { locationQuery = it },
++                    onSearchOpen = { searchActive = true },
++                    onSearchClose = closeLocationSearch,
+                 )
+             },
+             floatingActionButton = {},
+@@ -327,7 +347,17 @@ fun MainScreen(
+                     .fillMaxSize()
+                     .padding(innerPadding)
+             ) {
+-                val wideLayout = maxWidth >= 600.dp && maxWidth > maxHeight
++                val containerWidth = maxWidth
++                val containerHeight = maxHeight
++                val wideLayout = containerWidth >= 600.dp && containerWidth > containerHeight
++                Column(modifier = Modifier.fillMaxSize()) {
++                    if (searchActive && selectedGroup != null) {
++                        LocationFilterBar(
++                            filter = locationFilter,
++                            onFilterChange = { locationFilterName = it.name },
++                        )
++                    }
++                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                 if (selectedGroup == null) {
+                     Column(
+                         modifier = Modifier.fillMaxSize(),
+@@ -360,7 +390,8 @@ fun MainScreen(
+                             doubleColumnDisplay = doubleColumnDisplay,
+                             collapsed = collapsed,
+                             onCollapsedChange = { collapsedGroups[selectedGroup.id] = it },
+-                            searchQuery = "",
++                            searchQuery = locationQuery,
++                            locationFilter = locationFilter,
+                             lazyListStates = lazyListStates,
+                             lazyGridStates = lazyGridStates,
+                             onSelectServer = { guid -> onAction(MainAction.SelectServer(guid)) },
+@@ -398,10 +429,10 @@ fun MainScreen(
+                     }
+                 } else {
+                     val collapsed = collapsedGroups[selectedGroup.id] == true
+-                    val shortLandscape = maxHeight < 500.dp
++                    val shortLandscape = containerHeight < 500.dp
+                     val leftPaneWidth = when {
+                         isTv -> 340.dp
+-                        shortLandscape -> if (maxWidth < 720.dp) 220.dp else 280.dp
++                        shortLandscape -> if (containerWidth < 720.dp) 220.dp else 280.dp
+                         else -> 320.dp
+                     }
+                     val connectDiameter = when {
+@@ -409,7 +440,7 @@ fun MainScreen(
+                         shortLandscape -> 120.dp
+                         else -> 156.dp
+                     }
+-                    val rightPaneWidth = maxWidth - leftPaneWidth
++                    val rightPaneWidth = containerWidth - leftPaneWidth
+                     val gridColumns = when {
+                         rightPaneWidth >= 960.dp -> 3
+                         rightPaneWidth >= 500.dp -> 2
+@@ -474,7 +505,8 @@ fun MainScreen(
+                                 doubleColumnDisplay = gridColumns > 1,
+                                 collapsed = collapsed,
+                                 onCollapsedChange = { collapsedGroups[selectedGroup.id] = it },
+-                                searchQuery = "",
++                                searchQuery = locationQuery,
++                            locationFilter = locationFilter,
+                                 lazyListStates = lazyListStates,
+                                 lazyGridStates = lazyGridStates,
+                                 onSelectServer = { guid -> onAction(MainAction.SelectServer(guid)) },
+@@ -515,6 +547,8 @@ fun MainScreen(
+                         }
+                     }
+                 }
++                    }
++                }
+             }
+         }
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index a98cabd..e8be7c0 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -95,7 +95,7 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
+ import kotlin.math.abs
+ 
+ @Composable
+-fun GroupPagerPage(
++internal fun GroupPagerPage(
+     groupId: String,
+     mainViewModel: MainViewModel,
+     selectedGuid: String?,
+@@ -104,6 +104,7 @@ fun GroupPagerPage(
+     collapsed: Boolean,
+     onCollapsedChange: (Boolean) -> Unit,
+     searchQuery: String,
++    locationFilter: LocationFilter = LocationFilter.ALL,
+     lazyListStates: MutableMap<String, LazyListState>,
+     lazyGridStates: MutableMap<String, LazyGridState>,
+     onSelectServer: (String) -> Unit,
+@@ -139,7 +140,7 @@ fun GroupPagerPage(
+         ?.guid
+     val pinnedGuid = autopilotGuid
+         ?: selectedGuid?.takeIf { guid -> groupState.rows.any { it.guid == guid } }
+-    val visibleRows = when {
++    val collapsedRows = when {
+         collapsed && pinnedGuid == null -> emptyList()
+         collapsed -> groupState.rows.filter { it.guid == pinnedGuid }
+         autopilotGuid == null -> groupState.rows
+@@ -148,6 +149,31 @@ fun GroupPagerPage(
+             autopilotRows + otherRows
+         }
+     }
++    val normalizedQuery = searchQuery.trim()
++    val filteringActive = normalizedQuery.isNotEmpty() || locationFilter != LocationFilter.ALL
++    val searchSourceRows = if (autopilotGuid == null) {
++        groupState.rows
++    } else {
++        val (autopilotRows, otherRows) = groupState.rows.partition { it.guid == autopilotGuid }
++        autopilotRows + otherRows
++    }
++    val visibleRows = if (!filteringActive) {
++        collapsedRows
++    } else {
++        searchSourceRows.filter { row ->
++            row.matchesLocationFilter(locationFilter) && row.matchesLocationQuery(normalizedQuery)
++        }
++    }
++    val emptySearchText = if (
++        filteringActive && visibleRows.isEmpty() && groupState.rows.isNotEmpty()
++    ) {
++        stringResource(R.string.location_search_empty)
++    } else {
++        null
++    }
++    LaunchedEffect(normalizedQuery, locationFilter) {
++        if (filteringActive && collapsed) onCollapsedChange(false)
++    }
+     // A row we are asked to locate can be hidden while the subscription card is collapsed.
+     LaunchedEffect(locateTarget?.serverGuid) {
+         val target = locateTarget
+@@ -216,7 +242,8 @@ fun GroupPagerPage(
+         contentPadding = contentPadding,
+         gridColumns = gridColumns,
+         showMoreButton = showMoreButton,
+-        tvMode = tvMode
++        tvMode = tvMode,
++        emptyText = emptySearchText
+     )
+ }
+ 
+@@ -254,6 +281,7 @@ private fun ServerListPage(
+     gridColumns: Int = 2,
+     showMoreButton: Boolean = false,
+     tvMode: Boolean = false,
++    emptyText: String? = null,
+ ) {
+     if (doubleColumnDisplay) {
+         val gridState = remember(groupId) {
+@@ -293,6 +321,16 @@ private fun ServerListPage(
+                     headerContent()
+                 }
+             }
++            if (rows.isEmpty() && emptyText != null) {
++                item(key = "empty-search", span = { GridItemSpan(maxLineSpan) }) {
++                    Text(
++                        text = emptyText,
++                        style = MaterialTheme.typography.bodyMedium,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
++                    )
++                }
++            }
+             itemsIndexed(items = rows, key = { _, item -> item.guid }) { _, row ->
+                 val content: @Composable (Modifier?) -> Unit = { dragHandle ->
+                     ServerItemColumn(
+@@ -373,6 +411,16 @@ private fun ServerListPage(
+                     }
+                 }
+             }
++            if (rows.isEmpty() && emptyText != null) {
++                item(key = "empty-search") {
++                    Text(
++                        text = emptyText,
++                        style = MaterialTheme.typography.bodyMedium,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
++                    )
++                }
++            }
+             itemsIndexed(items = rows, key = { _, item -> item.guid }) { _, row ->
+                 if (canReorder && reorderableState != null) {
+                     ReorderableItem(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerRowModels.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerRowModels.kt
+index 67eace8..39776aa 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerRowModels.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerRowModels.kt
+@@ -5,6 +5,13 @@ import com.v2ray.ang.dto.entities.ServersCache
+ import com.v2ray.ang.extension.isComplexType
+ import com.v2ray.ang.extension.nullIfBlank
+ import com.v2ray.ang.handler.AngConfigManager
++import com.v2ray.ang.handler.UralSmartSelect
++
++internal enum class LocationFilter {
++    ALL,
++    DIRECT,
++    WHITELIST,
++}
+ 
+ internal data class ServerRowUiModel(
+     val guid: String,
+@@ -15,6 +22,7 @@ internal data class ServerRowUiModel(
+     val typeDescription: String,
+     val testDelayMillis: Long,
+     val subscriptionBadge: String,
++    val whitelist: Boolean = false,
+ )
+ 
+ internal data class ServerGroupUiState(
+@@ -37,10 +45,25 @@ internal fun buildServerRowUiModel(
+         typeDescription = serverProtocolDescription(profile),
+         testDelayMillis = server.testDelayMillis,
+         subscriptionBadge = subscriptionRemarks.firstOrNull()?.toString().orEmpty(),
++        whitelist = UralSmartSelect.isWhitelist(profile),
+     )
+ }
+ 
+-private fun serverProtocolDescription(profile: ProfileItem): String {
++internal fun ServerRowUiModel.matchesLocationQuery(query: String): Boolean {
++    val q = query.trim()
++    if (q.isEmpty()) return true
++    return remarks.contains(q, ignoreCase = true) ||
++        description.contains(q, ignoreCase = true) ||
++        typeDescription.contains(q, ignoreCase = true)
++}
++
++internal fun ServerRowUiModel.matchesLocationFilter(filter: LocationFilter): Boolean = when (filter) {
++    LocationFilter.ALL -> true
++    LocationFilter.DIRECT -> !whitelist
++    LocationFilter.WHITELIST -> whitelist
++}
++
++internal fun serverProtocolDescription(profile: ProfileItem): String {
+     if (profile.configType.isComplexType()) return profile.configType.name
+     val parts = mutableListOf(profile.configType.name)
+     profile.network?.let { network ->
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+index 8a09f2f..a4c76ed 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainTopBar.kt
+@@ -47,16 +47,52 @@ fun MainTopBar(
+     showImportMenu: Boolean,
+     onImportMenuChange: (Boolean) -> Unit,
+     onMenuClick: () -> Unit,
+-    onAction: (MainAction) -> Unit
++    onAction: (MainAction) -> Unit,
++    showSearch: Boolean = false,
++    isSearchActive: Boolean = false,
++    searchQuery: String = "",
++    onSearchQueryChange: (String) -> Unit = {},
++    onSearchOpen: () -> Unit = {},
++    onSearchClose: () -> Unit = {},
+ ) {
+     var showManualProfileTypes by remember { mutableStateOf(false) }
+     var menuFocused by remember { mutableStateOf(false) }
+     var addFocused by remember { mutableStateOf(false) }
++    var searchFocused by remember { mutableStateOf(false) }
+     val importMenuScrollState = rememberScrollState()
+     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+     val navBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+     val maxMenuHeight = LocalConfiguration.current.screenHeightDp.dp - statusBarHeight - navBarHeight - 20.dp
+ 
++    val menuNavigation: @Composable () -> Unit = {
++        Row(
++            modifier = Modifier
++                .padding(start = 4.dp)
++                .heightIn(min = 48.dp)
++                .onFocusChanged { menuFocused = it.isFocused }
++                .clip(RoundedCornerShape(24.dp))
++                .then(
++                    if (menuFocused) {
++                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(24.dp))
++                    } else {
++                        Modifier
++                    }
++                )
++                .clickable(role = Role.Button, onClick = onMenuClick)
++                .padding(horizontal = 10.dp, vertical = 8.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Icon(
++                painterResource(R.drawable.ic_menu_24dp),
++                contentDescription = null,
++            )
++            Spacer(Modifier.width(6.dp))
++            Text(
++                text = stringResource(R.string.main_menu),
++                style = MaterialTheme.typography.labelLarge,
++            )
++        }
++    }
+     AppTopBar(
+         title = stringResource(R.string.app_name),
+         centerTitle = true,
+@@ -64,36 +100,34 @@ fun MainTopBar(
+         titleFontWeight = FontWeight.Bold,
+         onBackClick = {},
+         isLoading = isLoading,
+-        navigationIcon = {
+-            Row(
+-                modifier = Modifier
+-                    .padding(start = 4.dp)
+-                    .heightIn(min = 48.dp)
+-                    .onFocusChanged { menuFocused = it.isFocused }
+-                    .clip(RoundedCornerShape(24.dp))
+-                    .then(
+-                        if (menuFocused) {
+-                            Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(24.dp))
+-                        } else {
+-                            Modifier
+-                        }
++        isSearchActive = isSearchActive,
++        searchQuery = searchQuery,
++        onSearchQueryChange = onSearchQueryChange,
++        onSearchClose = onSearchClose,
++        searchPlaceholder = stringResource(R.string.location_search_hint),
++        navigationIcon = if (isSearchActive) null else menuNavigation,
++        actions = {
++            if (showSearch && !isSearchActive) {
++                IconButton(
++                    onClick = onSearchOpen,
++                    modifier = Modifier
++                        .size(48.dp)
++                        .onFocusChanged { searchFocused = it.isFocused }
++                        .then(
++                            if (searchFocused) {
++                                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
++                            } else {
++                                Modifier
++                            }
++                        ),
++                ) {
++                    Icon(
++                        painterResource(R.drawable.ic_search_24dp),
++                        contentDescription = stringResource(R.string.location_search),
++                        modifier = Modifier.size(24.dp),
+                     )
+-                    .clickable(role = Role.Button, onClick = onMenuClick)
+-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+-                verticalAlignment = Alignment.CenterVertically,
+-            ) {
+-                Icon(
+-                    painterResource(R.drawable.ic_menu_24dp),
+-                    contentDescription = null,
+-                )
+-                Spacer(Modifier.width(6.dp))
+-                Text(
+-                    text = stringResource(R.string.main_menu),
+-                    style = MaterialTheme.typography.labelLarge,
+-                )
++                }
+             }
+-        },
+-        actions = {
+             Box(modifier = Modifier.wrapContentSize(Alignment.TopEnd)) {
+                 IconButton(
+                     onClick = { onImportMenuChange(true) },
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
+index ec62cd0..50a3728 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
+@@ -1,7 +1,11 @@
+ package com.v2ray.ang.ui.main
+ 
++import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.text.selection.SelectionContainer
+ import androidx.compose.foundation.verticalScroll
+@@ -17,11 +21,14 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.font.FontFamily
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import com.v2ray.ang.R
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.extension.toast
+ import com.v2ray.ang.handler.UralServerDetails
++import com.v2ray.ang.handler.UralSmartSelect
+ import com.v2ray.ang.util.Utils
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+@@ -40,6 +47,16 @@ fun ServerDetailsDialog(
+             UralServerDetails.maskedJson(guid, profile)
+         }
+     }
++    val connectionText = listOfNotNull(
++        serverProtocolDescription(profile)
++            .takeIf { it.isNotBlank() }
++            ?.replace(" / ", " · "),
++        profile.serverPort?.takeIf { it.isNotBlank() },
++    ).joinToString(" · ")
++    val locationType = stringResource(
++        if (UralSmartSelect.isWhitelist(profile)) R.string.server_info_whitelist
++        else R.string.server_info_direct
++    )
+ 
+     AlertDialog(
+         onDismissRequest = onDismiss,
+@@ -47,19 +64,36 @@ fun ServerDetailsDialog(
+             Text(profile.remarks.ifBlank { stringResource(R.string.app_name) })
+         },
+         text = {
+-            if (details == null) {
+-                CircularProgressIndicator()
+-            } else {
+-                SelectionContainer {
++            Column(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .verticalScroll(rememberScrollState())
++            ) {
++                if (connectionText.isNotBlank()) {
+                     Text(
+-                        text = details.orEmpty(),
+-                        fontFamily = FontFamily.Monospace,
+-                        fontSize = 11.sp,
+-                        modifier = Modifier
+-                            .fillMaxWidth()
+-                            .verticalScroll(rememberScrollState()),
++                        text = stringResource(R.string.server_info_connection, connectionText),
++                        style = MaterialTheme.typography.titleSmall,
++                        fontWeight = FontWeight.SemiBold,
+                     )
+                 }
++                Text(
++                    text = stringResource(R.string.server_info_type, locationType),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                )
++                Spacer(Modifier.height(10.dp))
++                if (details == null) {
++                    CircularProgressIndicator()
++                } else {
++                    SelectionContainer {
++                        Text(
++                            text = details.orEmpty(),
++                            fontFamily = FontFamily.Monospace,
++                            fontSize = 11.sp,
++                            modifier = Modifier.fillMaxWidth(),
++                        )
++                    }
++                }
+             }
+         },
+         confirmButton = {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionVisibility.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionVisibility.kt
+index 2082f75..94ee852 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionVisibility.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionVisibility.kt
+@@ -2,6 +2,25 @@ package com.v2ray.ang.ui.main
+ 
+ import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
+ import com.v2ray.ang.dto.entities.SubscriptionCache
++import com.v2ray.ang.handler.MmkvManager
++
++private const val PREF_PINNED_SUBSCRIPTION = "pref_uralvpn_pinned_subscription"
++
++internal fun pinnedSubscriptionId(): String =
++    MmkvManager.decodeSettingsString(PREF_PINNED_SUBSCRIPTION).orEmpty()
++
++internal fun setPinnedSubscription(subscriptionId: String?) {
++    MmkvManager.encodeSettings(PREF_PINNED_SUBSCRIPTION, subscriptionId.orEmpty())
++}
++
++internal fun orderSubscriptions(
++    subscriptions: List<SubscriptionCache>,
++    pinnedId: String,
++): List<SubscriptionCache> {
++    if (pinnedId.isBlank()) return subscriptions
++    val pinned = subscriptions.firstOrNull { it.guid == pinnedId } ?: return subscriptions
++    return listOf(pinned) + subscriptions.filterNot { it.guid == pinnedId }
++}
+ 
+ /**
+  * The service "Default" subscription only stores servers that have no subscription.
+@@ -9,3 +28,6 @@ import com.v2ray.ang.dto.entities.SubscriptionCache
+  */
+ internal fun visibleSubscriptions(subscriptions: List<SubscriptionCache>): List<SubscriptionCache> =
+     subscriptions.filterNot { it.guid == DEFAULT_SUBSCRIPTION_ID }
++
++internal fun orderedVisibleSubscriptions(subscriptions: List<SubscriptionCache>): List<SubscriptionCache> =
++    orderSubscriptions(visibleSubscriptions(subscriptions), pinnedSubscriptionId())
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+index fa66260..3c13251 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+@@ -62,6 +62,7 @@ class UralSmartSelectActivity : BaseComponentActivity() {
+             onEnabledChange = viewModel::setEnabled,
+             onPreferWhitelistChange = viewModel::setPreferWhitelist,
+             onUseWhitelistChange = viewModel::setUseWhitelist,
++            onAvoidWhitelistOnWifiChange = viewModel::setAvoidWhitelistOnWifi,
+             onIntervalChange = viewModel::setInterval,
+             onUrlChange = viewModel::setUrl,
+             onTargetEnabledChange = viewModel::setTargetEnabled,
+@@ -83,6 +84,7 @@ fun UralSmartSelectScreen(
+     onEnabledChange: (Boolean) -> Unit,
+     onPreferWhitelistChange: (Boolean) -> Unit,
+     onUseWhitelistChange: (Boolean) -> Unit,
++    onAvoidWhitelistOnWifiChange: (Boolean) -> Unit,
+     onIntervalChange: (String) -> Unit,
+     onUrlChange: (String) -> Unit,
+     onTargetEnabledChange: (SmartSelectTarget, Boolean) -> Unit,
+@@ -135,6 +137,13 @@ fun UralSmartSelectScreen(
+                 enabled = uiState.enabled && uiState.useWhitelist,
+                 onCheckedChange = onPreferWhitelistChange,
+             )
++            SettingsSwitchItem(
++                title = stringResource(R.string.smart_select_avoid_whitelist_wifi),
++                summary = stringResource(R.string.smart_select_avoid_whitelist_wifi_summary),
++                checked = uiState.avoidWhitelistOnWifi,
++                enabled = uiState.enabled && uiState.useWhitelist,
++                onCheckedChange = onAvoidWhitelistOnWifiChange,
++            )
+             FormTextField(
+                 label = stringResource(R.string.smart_select_interval),
+                 value = uiState.intervalSeconds,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+index 015f220..f41ec6b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+@@ -17,6 +17,7 @@ data class UralSmartSelectUiState(
+     val enabled: Boolean = false,
+     val preferWhitelist: Boolean = true,
+     val useWhitelist: Boolean = true,
++    val avoidWhitelistOnWifi: Boolean = false,
+     val intervalSeconds: String = UralSmartSelect.DEFAULT_INTERVAL_SECONDS.toString(),
+     val url: String = "",
+     val lastChoice: SmartSelectLastChoice? = null,
+@@ -37,6 +38,7 @@ class UralSmartSelectViewModel(application: Application) : BaseViewModel(applica
+             enabled = UralSmartSelect.isEnabled(),
+             preferWhitelist = UralSmartSelect.preferWhitelist(),
+             useWhitelist = UralSmartSelect.useWhitelist(),
++            avoidWhitelistOnWifi = UralSmartSelect.avoidWhitelistOnWifi(),
+             intervalSeconds = UralSmartSelect.intervalSeconds().toString(),
+             url = UralSmartSelect.checkUrl().orEmpty(),
+             lastChoice = UralSmartSelect.lastChoice(),
+@@ -56,6 +58,10 @@ class UralSmartSelectViewModel(application: Application) : BaseViewModel(applica
+         _uiState.value = _uiState.value.copy(useWhitelist = value)
+     }
+ 
++    fun setAvoidWhitelistOnWifi(value: Boolean) {
++        _uiState.value = _uiState.value.copy(avoidWhitelistOnWifi = value)
++    }
++
+     fun setInterval(value: String) {
+         _uiState.value = _uiState.value.copy(intervalSeconds = value)
+     }
+@@ -106,7 +112,15 @@ class UralSmartSelectViewModel(application: Application) : BaseViewModel(applica
+             toastError(R.string.smart_select_invalid_url)
+             return false
+         }
+-        if (!UralSmartSelect.save(state.enabled, state.preferWhitelist, state.useWhitelist, interval, state.url)) {
++        if (!UralSmartSelect.save(
++                state.enabled,
++                state.preferWhitelist,
++                state.useWhitelist,
++                interval,
++                state.url,
++                state.avoidWhitelistOnWifi,
++            )
++        ) {
+             toastError(R.string.toast_failure)
+             return false
+         }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
+index 8ff5f79..2c6dec3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
+@@ -12,7 +12,9 @@ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.Icon
+ import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+@@ -43,6 +45,7 @@ import com.v2ray.ang.ui.compose.FormTextField
+ import com.v2ray.ang.ui.compose.NavigationBarsSpacer
+ import com.v2ray.ang.ui.compose.SettingsSwitchItem
+ import com.v2ray.ang.ui.compose.verticalScrollbar
++import com.v2ray.ang.ui.main.pinnedSubscriptionId
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+ import kotlinx.coroutines.Dispatchers
+@@ -157,6 +160,7 @@ fun SubEditScreen(
+ 
+     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+     val confirmRemove = MmkvManager.decodeSettingsBool(AppConfig.PREF_CONFIRM_REMOVE, false)
++    val pinned = editSubId.isNotEmpty() && pinnedSubscriptionId() == editSubId
+     val scrollState = rememberScrollState()
+ 
+     fun buildSubItem(): SubscriptionItem {
+@@ -184,7 +188,7 @@ fun SubEditScreen(
+                 actions = {
+                     if (editSubId.isNotEmpty()) {
+                         IconButton(onClick = {
+-                            if (confirmRemove) showDeleteConfirm = true else onDelete()
++                            if (confirmRemove || pinned) showDeleteConfirm = true else onDelete()
+                         }) {
+                             Icon(painterResource(R.drawable.ic_delete_24dp), contentDescription = stringResource(R.string.acc_delete))
+                         }
+@@ -235,6 +239,14 @@ fun SubEditScreen(
+                 isError = isUrlError,
+                 supportingText = if (isUrlError) stringResource(R.string.toast_invalid_url) else null
+             )
++            if (editSubId.isEmpty()) {
++                Text(
++                    text = stringResource(R.string.sub_edit_happ_hint),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
++                )
++            }
+             FormTextField(stringResource(R.string.sub_setting_user_agent), userAgent, { userAgent = it })
+             FormTextField(stringResource(R.string.sub_setting_request_headers), requestHeaders, { requestHeaders = it })
+             FormTextField(stringResource(R.string.sub_setting_filter), filter, { filter = it })
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubSettingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubSettingActivity.kt
+index d034d3f..a18b455 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubSettingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubSettingActivity.kt
+@@ -114,6 +114,7 @@ fun SubSettingScreen(
+     onShareClipboard: (String) -> Unit
+ ) {
+     val subscriptions by viewModel.subsFlow.collectAsStateWithLifecycle()
++    val pinnedId by viewModel.pinnedId.collectAsStateWithLifecycle()
+     var showUpdateDialog by remember { mutableStateOf(false) }
+     var removeTarget by remember { mutableStateOf<SubscriptionDeleteTarget?>(null) }
+     val confirmRemove = MmkvManager.decodeSettingsBool(AppConfig.PREF_CONFIRM_REMOVE, false)
+@@ -197,6 +198,17 @@ fun SubSettingScreen(
+                                 modifier = Modifier.padding(start = 8.dp)
+                             ) {
+                                 Row {
++                                    val pinned = subCache.guid == pinnedId
++                                    IconButton(onClick = { viewModel.togglePinned(subCache.guid) }) {
++                                        Icon(
++                                            painter = painterResource(R.drawable.ic_pin_24dp),
++                                            contentDescription = stringResource(
++                                                if (pinned) R.string.sub_unpin else R.string.sub_pin
++                                            ),
++                                            tint = if (pinned) MaterialTheme.colorScheme.primary
++                                            else MaterialTheme.colorScheme.onSurfaceVariant
++                                        )
++                                    }
+                                     if (subCache.subscription.url.isNotEmpty()) {
+                                         IconButton(onClick = {
+                                             shareTarget = Pair(subCache.guid, subCache.subscription.url)
+@@ -214,8 +226,11 @@ fun SubSettingScreen(
+                                         )
+                                     }
+                                     IconButton(onClick = {
+-                                        if (confirmRemove) removeTarget = SubscriptionDeleteTarget(subCache.guid, subCache.subscription.remarks)
+-                                        else onRemoveSub(subCache.guid)
++                                        if (confirmRemove || pinned) {
++                                            removeTarget = SubscriptionDeleteTarget(subCache.guid, subCache.subscription.remarks)
++                                        } else {
++                                            onRemoveSub(subCache.guid)
++                                        }
+                                     }) {
+                                         Icon(
+                                             painter = painterResource(R.drawable.ic_delete_24dp),
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
+index 76af1f6..98d8110 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
+@@ -15,7 +15,9 @@ import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.helper.MessageHelper
+ import com.v2ray.ang.ui.base.BaseViewModel
+-import com.v2ray.ang.ui.main.visibleSubscriptions
++import com.v2ray.ang.ui.main.orderedVisibleSubscriptions
++import com.v2ray.ang.ui.main.pinnedSubscriptionId
++import com.v2ray.ang.ui.main.setPinnedSubscription
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.QRCodeDecoder
+ import kotlinx.coroutines.CancellationException
+@@ -32,22 +34,36 @@ class SubscriptionsViewModel(application: Application) : BaseViewModel(applicati
+     private val _qrCode = MutableStateFlow<Bitmap?>(null)
+     internal val qrCode = _qrCode.asStateFlow()
+     private val subscriptions: MutableList<SubscriptionCache> =
+-        visibleSubscriptions(MmkvManager.decodeSubscriptions()).toMutableList()
++        orderedVisibleSubscriptions(MmkvManager.decodeSubscriptions()).toMutableList()
+ 
+     private val _subsFlow = MutableStateFlow(subscriptions.toList())
+     val subsFlow: StateFlow<List<SubscriptionCache>> = _subsFlow.asStateFlow()
+ 
++    private val _pinnedId = MutableStateFlow(pinnedSubscriptionId())
++    val pinnedId: StateFlow<String> = _pinnedId.asStateFlow()
++
+     fun getAll(): List<SubscriptionCache> = subscriptions.toList()
+ 
+     fun reload() {
+         subscriptions.clear()
+-        subscriptions.addAll(visibleSubscriptions(MmkvManager.decodeSubscriptions()))
++        subscriptions.addAll(orderedVisibleSubscriptions(MmkvManager.decodeSubscriptions()))
+         _subsFlow.value = subscriptions.toList()
+     }
+ 
++    fun togglePinned(subId: String) {
++        if (pinnedSubscriptionId() == subId) setPinnedSubscription(null)
++        else setPinnedSubscription(subId)
++        _pinnedId.value = pinnedSubscriptionId()
++        reload()
++    }
++
+     fun remove(subId: String): Boolean {
+         val changed = subscriptions.removeAll { it.guid == subId }
+         if (changed) {
++            if (pinnedSubscriptionId() == subId) {
++                setPinnedSubscription(null)
++                _pinnedId.value = ""
++            }
+             SettingsManager.removeSubscriptionWithDefault(subId)
+             SettingsChangeManager.makeSetupGroupTab()
+         }
+diff --git a/V2rayNG/app/src/main/res/drawable/ic_pin_24dp.xml b/V2rayNG/app/src/main/res/drawable/ic_pin_24dp.xml
+new file mode 100644
+index 0000000..36c540d
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/drawable/ic_pin_24dp.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FF000000"
++        android:pathData="M16,9V4h1c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1H7C6.45,2 6,2.45 6,3s0.45,1 1,1h1v5c0,1.66 -1.34,3 -3,3v2h5.97v7l1,1 1,-1v-7H19v-2c-1.66,0 -3,-1.34 -3,-3z"/>
++</vector>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 9bf75cd..ced1a89 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -793,4 +793,19 @@
+     <string name="smart_select_use_whitelist_summary">Если выключено, локации для белых списков не участвуют в выборе.</string>
+     <string name="smart_select_whitelist_auto_badge">Белые списки (авто)</string>
+     <string name="menu_item_add_subscription_link">Добавить подписку по ссылке</string>
++    <string name="location_search">Поиск по локациям</string>
++    <string name="location_search_hint">Поиск по локациям…</string>
++    <string name="location_filter_all">Все</string>
++    <string name="location_filter_direct">Прямые</string>
++    <string name="location_filter_whitelist">Белые списки</string>
++    <string name="location_search_empty">Локации не найдены</string>
++    <string name="server_info_connection">Подключение: %1$s</string>
++    <string name="server_info_type">Тип локации: %1$s</string>
++    <string name="server_info_direct">Прямая</string>
++    <string name="server_info_whitelist">Белые списки</string>
++    <string name="sub_pin">Закрепить подписку</string>
++    <string name="sub_unpin">Открепить подписку</string>
++    <string name="smart_select_avoid_whitelist_wifi">На Wi-Fi не выбирать белые списки</string>
++    <string name="smart_select_avoid_whitelist_wifi_summary">При подключении по Wi-Fi умный выбор пропускает локации белых списков и мобильные, если есть прямые локации.</string>
++    <string name="sub_edit_happ_hint">Переходите с Happ? Скопируйте ссылку подписки в Happ и вставьте её сюда — локации подключатся автоматически. Правила маршрутизации можно импортировать в «Маршрутизация → Профили маршрутизации».</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 9d109ad..c58e310 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -787,4 +787,19 @@
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
+     <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+     <string name="menu_item_add_subscription_link">Add subscription by link</string>
++    <string name="location_search">Search locations</string>
++    <string name="location_search_hint">Search locations…</string>
++    <string name="location_filter_all">All</string>
++    <string name="location_filter_direct">Direct</string>
++    <string name="location_filter_whitelist">Whitelists</string>
++    <string name="location_search_empty">No locations found</string>
++    <string name="server_info_connection">Connection: %1$s</string>
++    <string name="server_info_type">Location type: %1$s</string>
++    <string name="server_info_direct">Direct</string>
++    <string name="server_info_whitelist">Whitelists</string>
++    <string name="sub_pin">Pin subscription</string>
++    <string name="sub_unpin">Unpin subscription</string>
++    <string name="smart_select_avoid_whitelist_wifi">Don\'t pick whitelist locations on Wi-Fi</string>
++    <string name="smart_select_avoid_whitelist_wifi_summary">When connected via Wi-Fi, smart selection skips whitelist and mobile locations if direct locations are available.</string>
++    <string name="sub_edit_happ_hint">Moving from Happ? Copy the subscription link in Happ and paste it here — the locations will be added automatically. Routing rules can be imported in Routing → Routing profiles.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+index f0ffe96..0982329 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+@@ -77,6 +77,27 @@ class UralSmartSelectTest {
+         assertEquals(SmartSelectReason.EXCLUDED, choice?.reason)
+     }
+ 
++    @Test
++    fun skipsWhitelistTargetsOnWifiWhenConfigured() {
++        val targets = listOf(direct, mobile)
++        assertEquals(
++            listOf(direct),
++            UralSmartSelect.filterForNetwork(targets, onWifi = true, avoidWhitelistOnWifi = true),
++        )
++        assertEquals(
++            targets,
++            UralSmartSelect.filterForNetwork(targets, onWifi = false, avoidWhitelistOnWifi = true),
++        )
++        assertEquals(
++            targets,
++            UralSmartSelect.filterForNetwork(targets, onWifi = true, avoidWhitelistOnWifi = false),
++        )
++        assertEquals(
++            listOf(mobile),
++            UralSmartSelect.filterForNetwork(listOf(mobile), onWifi = true, avoidWhitelistOnWifi = true),
++        )
++    }
++
+     @Test
+     fun keepsCurrentBestServer() {
+         assertNull(
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/LocationFilterTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/LocationFilterTest.kt
+new file mode 100644
+index 0000000..7026c88
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/LocationFilterTest.kt
+@@ -0,0 +1,43 @@
++package com.v2ray.ang.ui.main
++
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.enums.EConfigType
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class LocationFilterTest {
++    private fun row(remarks: String, description: String = "", whitelist: Boolean) =
++        ServerRowUiModel(
++            guid = "guid",
++            profile = ProfileItem(configType = EConfigType.VLESS),
++            remarks = remarks,
++            description = description,
++            statistics = "",
++            typeDescription = "VLESS · Reality",
++            testDelayMillis = 0L,
++            subscriptionBadge = "",
++            whitelist = whitelist,
++        )
++
++    @Test
++    fun filtersDirectAndWhitelistLocations() {
++        val direct = row("Германия", whitelist = false)
++        val whitelist = row("Германия мобильный", whitelist = true)
++        assertTrue(direct.matchesLocationFilter(LocationFilter.ALL))
++        assertTrue(direct.matchesLocationFilter(LocationFilter.DIRECT))
++        assertFalse(direct.matchesLocationFilter(LocationFilter.WHITELIST))
++        assertTrue(whitelist.matchesLocationFilter(LocationFilter.WHITELIST))
++        assertFalse(whitelist.matchesLocationFilter(LocationFilter.DIRECT))
++    }
++
++    @Test
++    fun matchesQueryByRemarksDescriptionAndProtocol() {
++        val row = row("Германия", description = "Повседнев", whitelist = false)
++        assertTrue(row.matchesLocationQuery("герм"))
++        assertTrue(row.matchesLocationQuery("повседнев"))
++        assertTrue(row.matchesLocationQuery("reality"))
++        assertFalse(row.matchesLocationQuery("Япония"))
++        assertTrue(row.matchesLocationQuery("  "))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionVisibilityTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionVisibilityTest.kt
+index 61cb9da..72b5a40 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionVisibilityTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionVisibilityTest.kt
+@@ -35,4 +35,21 @@ class SubscriptionVisibilityTest {
+     fun emptyListStaysEmpty() {
+         assertTrue(visibleSubscriptions(emptyList()).isEmpty())
+     }
++
++    @Test
++    fun ordersPinnedSubscriptionFirst() {
++        val subscriptions = listOf(
++            subscription("sub-1", "UralVPN"),
++            subscription("sub-2", "Work"),
++            subscription("sub-3", "Home"),
++        )
++        assertEquals(
++            listOf("sub-2", "sub-1", "sub-3"),
++            orderSubscriptions(subscriptions, "sub-2").map { it.guid },
++        )
++        assertEquals(
++            listOf("sub-1", "sub-2", "sub-3"),
++            orderSubscriptions(subscriptions, "missing").map { it.guid },
++        )
++    }
+ }
