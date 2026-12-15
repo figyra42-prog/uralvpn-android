@@ -1,0 +1,1216 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index 70c146d..b35feb0 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -179,6 +179,13 @@
+             android:name=".ui.subscription.SubEditActivity"
+             android:windowSoftInputMode="stateUnchanged|adjustResize"
+             android:exported="false" />
++        <activity
++            android:name=".ui.tvtransfer.TvTransferActivity"
++            android:windowSoftInputMode="stateUnchanged|adjustResize"
++            android:exported="false" />
++        <activity
++            android:name=".ui.tvtransfer.TvTransferSendActivity"
++            android:exported="false" />
+         <activity
+             android:name=".ui.shortcut.ScScannerActivity"
+             android:exported="false" />
+@@ -218,6 +225,7 @@
+                 <data android:scheme="uralvpn" />
+                 <data android:host="install-config" />
+                 <data android:host="install-sub" />
++                <data android:host="tv-transfer" />
+             </intent-filter>
+         </activity>
+         <activity
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDeepLink.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDeepLink.kt
+index dfde046..1889feb 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDeepLink.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDeepLink.kt
+@@ -1,16 +1,18 @@
+ package com.v2ray.ang.handler
+ 
+ import java.net.URI
++import java.net.URLDecoder
+ 
+ /**
+- * UralVPN: validates the subscription and configuration links received from the bot.
+- *
+- * The parser is independent of Android's Uri so the accepted formats can be unit-tested.
++ * UralVPN: validates the subscription, configuration and TV-transfer links received from the bot,
++ * a QR code or the system share sheet. The parser is independent of Android's Uri so the accepted
++ * formats can be unit-tested.
+  */
+ object UralDeepLink {
+     sealed interface Target {
+         data class Subscription(val url: String) : Target
+         data class Config(val url: String, val fragment: String?) : Target
++        data class TvTransfer(val host: String, val port: Int, val token: String) : Target
+     }
+ 
+     private val configSchemes = setOf(
+@@ -18,22 +20,54 @@ object UralDeepLink {
+         "hysteria2", "hy2", "tuic", "wireguard", "wg"
+     )
+ 
+-    /** Parses uralvpn://install-sub and uralvpn://install-config links. */
+-    fun fromScheme(host: String?, url: String?, fragment: String?): Target? {
+-        val raw = url?.trim().orEmpty()
+-        if (raw.isEmpty()) return null
+-        val scheme = schemeOf(raw) ?: return null
++    /** Parses uralvpn://install-sub, install-config and tv-transfer links. */
++    fun fromScheme(
++        host: String?,
++        url: String?,
++        fragment: String?,
++        transferHost: String? = null,
++        transferPort: String? = null,
++        transferToken: String? = null,
++    ): Target? {
+         return when (host?.lowercase()) {
+-            "install-sub" -> if (scheme == "https") Target.Subscription(raw) else null
+-            "install-config" -> if (scheme in configSchemes) {
+-                Target.Config(raw, fragment?.takeIf { it.isNotBlank() })
+-            } else {
+-                null
++            "tv-transfer" -> parseTvTransfer(transferHost, transferPort, transferToken)
++            "install-sub" -> {
++                val raw = url?.trim().orEmpty()
++                val scheme = schemeOf(raw) ?: return null
++                if (scheme == "https") Target.Subscription(raw) else null
++            }
++            "install-config" -> {
++                val raw = url?.trim().orEmpty()
++                val scheme = schemeOf(raw) ?: return null
++                if (scheme in configSchemes) {
++                    Target.Config(raw, fragment?.takeIf { it.isNotBlank() })
++                } else {
++                    null
++                }
+             }
+             else -> null
+         }
+     }
+ 
++    /** Parses a complete uralvpn:// link, as returned by the in-app QR scanner. */
++    fun fromRaw(raw: String?): Target? {
++        val text = raw?.trim().orEmpty()
++        if (text.isEmpty()) return null
++        return runCatching {
++            val uri = URI(text)
++            if (!uri.scheme.equals("uralvpn", ignoreCase = true)) return@runCatching null
++            val params = parseQuery(uri.rawQuery)
++            fromScheme(
++                host = uri.host,
++                url = params["url"],
++                fragment = uri.fragment,
++                transferHost = params["host"],
++                transferPort = params["port"],
++                transferToken = params["token"],
++            )
++        }.getOrNull()
++    }
++
+     /** Parses text shared into the app through ACTION_SEND. */
+     fun fromShared(text: String?): Target? {
+         val raw = text?.trim().orEmpty()
+@@ -42,6 +76,32 @@ object UralDeepLink {
+         return if (scheme in configSchemes) Target.Config(raw, null) else null
+     }
+ 
++    private fun parseTvTransfer(host: String?, port: String?, token: String?): Target? {
++        val h = host?.trim().orEmpty()
++        val p = port?.trim()?.toIntOrNull() ?: return null
++        val t = token?.trim().orEmpty()
++        if (h.isEmpty() || p !in 1..65535 || t.length !in 8..128) return null
++        if (!h.all { it.isLetterOrDigit() || it == '.' || it == ':' || it == '-' || it == '[' || it == ']' }) {
++            return null
++        }
++        if (!t.all { it.isLetterOrDigit() }) return null
++        return Target.TvTransfer(h, p, t)
++    }
++
++    private fun parseQuery(raw: String?): Map<String, String> {
++        if (raw.isNullOrBlank()) return emptyMap()
++        return raw.split('&').mapNotNull { part ->
++            if (part.isEmpty()) return@mapNotNull null
++            val index = part.indexOf('=')
++            val key = decode(if (index >= 0) part.substring(0, index) else part)
++            val value = if (index >= 0) decode(part.substring(index + 1)) else ""
++            key to value
++        }.toMap()
++    }
++
++    private fun decode(value: String): String =
++        runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
++
+     private fun schemeOf(value: String): String? =
+         runCatching { URI(value).scheme?.lowercase() }.getOrNull()
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralTvTransfer.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralTvTransfer.kt
+new file mode 100644
+index 0000000..02f73b1
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralTvTransfer.kt
+@@ -0,0 +1,286 @@
++package com.v2ray.ang.handler
++
++import android.content.Context
++import com.google.gson.JsonObject
++import com.google.gson.JsonParser
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.util.LogUtil
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
++import java.io.ByteArrayOutputStream
++import java.io.InputStream
++import java.net.HttpURLConnection
++import java.net.Inet4Address
++import java.net.NetworkInterface
++import java.net.ServerSocket
++import java.net.Socket
++import java.net.SocketTimeoutException
++import java.net.URL
++import java.net.URLEncoder
++import java.security.SecureRandom
++import java.util.Locale
++
++object UralTvTransfer {
++    const val EXTRA_HOST = "host"
++    const val EXTRA_PORT = "port"
++    const val EXTRA_TOKEN = "token"
++
++    fun buildLink(host: String, port: Int, token: String): String =
++        "uralvpn://tv-transfer?host=$host&port=$port&token=$token"
++
++    /** Finds a private IPv4 address of the active LAN (Wi-Fi or Ethernet). */
++    fun localIpv4Address(): String? {
++        val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull()
++            ?: return null
++        val candidates = mutableListOf<Pair<Int, String>>()
++        while (interfaces.hasMoreElements()) {
++            val iface = interfaces.nextElement()
++            val up = runCatching { iface.isUp }.getOrDefault(false)
++            val loopback = runCatching { iface.isLoopback }.getOrDefault(true)
++            if (!up || loopback) continue
++            val name = iface.name.lowercase(Locale.US)
++            val score = when {
++                name.startsWith("wlan") || name.startsWith("wifi") || name.startsWith("ap") -> 0
++                name.startsWith("eth") -> 1
++                else -> 2
++            }
++            val addresses = iface.inetAddresses
++            while (addresses.hasMoreElements()) {
++                val address = addresses.nextElement()
++                if (address is Inet4Address && !address.isLoopbackAddress && address.isSiteLocalAddress) {
++                    address.hostAddress?.let { candidates += score to it }
++                }
++            }
++        }
++        return candidates.sortedBy { it.first }.firstOrNull()?.second
++    }
++
++    fun sendSubscription(
++        host: String,
++        port: Int,
++        token: String,
++        remarks: String,
++        url: String,
++    ): Boolean {
++        val safeHost = host.trim()
++        if (safeHost.isEmpty() || port !in 1..65535 || token.isBlank()) return false
++        return runCatching {
++            val endpoint = URL(
++                "http://$safeHost:$port/transfer?token=" + URLEncoder.encode(token, "UTF-8")
++            )
++            val body = JsonObject().apply {
++                addProperty("remarks", remarks)
++                addProperty("url", url)
++            }.toString().toByteArray(Charsets.UTF_8)
++            val connection = endpoint.openConnection() as HttpURLConnection
++            try {
++                connection.requestMethod = "POST"
++                connection.connectTimeout = 5_000
++                connection.readTimeout = 10_000
++                connection.doOutput = true
++                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
++                connection.setFixedLengthStreamingMode(body.size)
++                connection.outputStream.use { it.write(body) }
++                connection.responseCode in 200..299
++            } finally {
++                connection.disconnect()
++            }
++        }.getOrDefault(false)
++    }
++}
++
++/** Tiny one-purpose HTTP server shown on the TV while the QR code is on screen. */
++class UralTvTransferServer(
++    private val context: Context,
++    private val onEvent: (Event) -> Unit,
++) {
++    sealed interface Event {
++        data class Ready(val link: String, val address: String, val port: Int) : Event
++        data class Importing(val name: String) : Event
++        data class Imported(val name: String) : Event
++        data class Failed(val message: String?) : Event
++    }
++
++    private data class Payload(val remarks: String, val url: String)
++
++    private val token = generateToken()
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    @Volatile
++    private var stopped = false
++    private var serverSocket: ServerSocket? = null
++
++    fun start() {
++        if (stopped) return
++        scope.launch {
++            val host = UralTvTransfer.localIpv4Address()
++            if (host == null) {
++                onEvent(Event.Failed(null))
++                return@launch
++            }
++            val socket = runCatching { ServerSocket(0) }.getOrNull()
++            if (socket == null) {
++                onEvent(Event.Failed(null))
++                return@launch
++            }
++            serverSocket = socket
++            if (stopped) {
++                runCatching { socket.close() }
++                return@launch
++            }
++            socket.soTimeout = 1_000
++            val port = socket.localPort
++            onEvent(Event.Ready(UralTvTransfer.buildLink(host, port, token), host, port))
++            while (!stopped && isActive) {
++                val client = try {
++                    socket.accept()
++                } catch (e: SocketTimeoutException) {
++                    continue
++                } catch (e: Exception) {
++                    break
++                }
++                handleClient(client)
++            }
++        }
++    }
++
++    fun stop() {
++        stopped = true
++        runCatching { serverSocket?.close() }
++            .onFailure { LogUtil.w(AppConfig.TAG, "TvTransfer: close failed", it) }
++        serverSocket = null
++        scope.cancel()
++    }
++
++    private fun handleClient(client: Socket) {
++        try {
++            client.soTimeout = 5_000
++            val input = client.getInputStream()
++            val requestLine = readHttpLine(input) ?: return reply(client, 400, "bad request")
++            val parts = requestLine.split(" ")
++            if (parts.size < 2) return reply(client, 400, "bad request")
++            val method = parts[0]
++            val target = parts[1]
++            val headers = mutableMapOf<String, String>()
++            while (true) {
++                val line = readHttpLine(input) ?: break
++                if (line.isEmpty()) break
++                val index = line.indexOf(':')
++                if (index > 0) {
++                    headers[line.substring(0, index).trim().lowercase(Locale.US)] =
++                        line.substring(index + 1).trim()
++                }
++            }
++            if (method != "POST") return reply(client, 405, "method not allowed")
++            val uri = android.net.Uri.parse(target)
++            if (uri.path != "/transfer") return reply(client, 404, "not found")
++            if (uri.getQueryParameter("token").orEmpty() != token) return reply(client, 403, "forbidden")
++            val length = headers["content-length"]?.toIntOrNull() ?: -1
++            if (length !in 0..MAX_BODY_BYTES) return reply(client, 400, "bad length")
++            val body = String(readExactly(input, length), Charsets.UTF_8)
++            val payload = parsePayload(body) ?: return reply(client, 400, "bad payload")
++            val name = payload.remarks.ifBlank { "UralVPN" }
++            onEvent(Event.Importing(name))
++            if (importSubscription(payload.url, name)) {
++                onEvent(Event.Imported(name))
++                reply(client, 200, "ok")
++                stop()
++            } else {
++                onEvent(Event.Failed(null))
++                reply(client, 500, "import failed")
++                stop()
++            }
++        } catch (e: Exception) {
++            LogUtil.e(AppConfig.TAG, "TvTransfer: client failed", e)
++            runCatching { reply(client, 400, "error") }
++        } finally {
++            runCatching { client.close() }
++        }
++    }
++
++    private fun parsePayload(body: String): Payload? = runCatching {
++        val obj = JsonParser.parseString(body).asJsonObject
++        val url = obj.get("url")?.asString?.trim().orEmpty()
++        val scheme = java.net.URI(url).scheme?.lowercase(Locale.US)
++        if (scheme != "http" && scheme != "https") return@runCatching null
++        val remarks = obj.get("remarks")?.asString?.trim().orEmpty().take(MAX_REMARKS)
++        Payload(remarks, url)
++    }.getOrNull()
++
++    private fun importSubscription(url: String, name: String): Boolean = runCatching {
++        val imported = AngConfigManager.importBatchConfig(url, "", false, name)
++        val existing = if (imported.subscriptionUpdate == null) {
++            MmkvManager.decodeSubscriptions().firstOrNull { it.subscription.url == url }
++        } else {
++            null
++        }
++        val loaded = imported.subscriptionUpdate ?: existing?.let(AngConfigManager::updateConfigViaSub)
++        val groupId = imported.subscriptionIds.singleOrNull() ?: existing?.guid
++        if (groupId != null && (loaded?.configCount ?: 0) > 0) {
++            SubscriptionUpdater.sync(context)
++            MmkvManager.encodeSettings(AppConfig.CACHE_SUBSCRIPTION_ID, groupId)
++            SettingsChangeManager.makeSetupGroupTab()
++            true
++        } else {
++            false
++        }
++    }.getOrDefault(false)
++
++    private fun reply(client: Socket, code: Int, text: String) {
++        val reason = when (code) {
++            200 -> "OK"
++            400 -> "Bad Request"
++            403 -> "Forbidden"
++            404 -> "Not Found"
++            405 -> "Method Not Allowed"
++            else -> "Error"
++        }
++        val body = text.toByteArray(Charsets.UTF_8)
++        val header = "HTTP/1.1 $code $reason\r\n" +
++            "Content-Type: text/plain; charset=utf-8\r\n" +
++            "Content-Length: ${body.size}\r\n" +
++            "Connection: close\r\n\r\n"
++        val output = client.getOutputStream()
++        output.write(header.toByteArray(Charsets.UTF_8))
++        output.write(body)
++        output.flush()
++    }
++
++    private fun readHttpLine(input: InputStream): String? {
++        val out = ByteArrayOutputStream()
++        while (true) {
++            val b = input.read()
++            if (b == -1) return if (out.size() == 0) null else out.toString(Charsets.UTF_8.name())
++            if (b == '\n'.code) break
++            if (b != '\r'.code) out.write(b)
++            if (out.size() > MAX_HEADER_LINE) return null
++        }
++        return out.toString(Charsets.UTF_8.name())
++    }
++
++    private fun readExactly(input: InputStream, length: Int): ByteArray {
++        val data = ByteArray(length)
++        var offset = 0
++        while (offset < length) {
++            val read = input.read(data, offset, length - offset)
++            if (read < 0) break
++            offset += read
++        }
++        return if (offset == length) data else data.copyOf(offset)
++    }
++
++    private fun generateToken(): String {
++        val bytes = ByteArray(16)
++        SecureRandom().nextBytes(bytes)
++        return bytes.joinToString("") { "%02x".format(it) }
++    }
++
++    companion object {
++        private const val MAX_HEADER_LINE = 8_192
++        private const val MAX_BODY_BYTES = 65_536
++        private const val MAX_REMARKS = 200
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+index fc47aad..1bcce74 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -3,6 +3,10 @@ package com.v2ray.ang.service
+ import android.app.Service
+ import android.content.Context
+ import android.content.Intent
++import android.net.ConnectivityManager
++import android.net.Network
++import android.net.NetworkCapabilities
++import android.net.NetworkRequest
+ import android.os.IBinder
+ import androidx.core.content.ContextCompat
+ import com.v2ray.ang.AppConfig
+@@ -31,6 +35,7 @@ import kotlinx.coroutines.cancel
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.channels.Channel
+ import kotlinx.coroutines.withTimeoutOrNull
+ import java.util.concurrent.ConcurrentHashMap
+ 
+@@ -41,6 +46,11 @@ import java.util.concurrent.ConcurrentHashMap
+ class UralSmartSelectService : Service() {
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+     private var loopJob: Job? = null
++    private val networkChange = Channel<Unit>(Channel.CONFLATED)
++    private var connectivityManager: ConnectivityManager? = null
++    private var networkCallback: ConnectivityManager.NetworkCallback? = null
++    private var lastNetwork: Network? = null
++    private var hasNetworkBaseline = false
+ 
+     override fun attachBaseContext(newBase: Context?) {
+         super.attachBaseContext(newBase?.let(AppLocaleManager::localizedContext))
+@@ -49,12 +59,15 @@ class UralSmartSelectService : Service() {
+     override fun onCreate() {
+         super.onCreate()
+         CoreNativeManager.initCoreEnv(this)
++        registerNetworkCallback()
+     }
+ 
+     override fun onBind(intent: Intent?): IBinder? = null
+ 
+     override fun onDestroy() {
+         loopJob?.cancel()
++        unregisterNetworkCallback()
++        networkChange.close()
+         scope.cancel()
+         NotificationHelper.stopForeground(this)
+         super.onDestroy()
+@@ -70,6 +83,7 @@ class UralSmartSelectService : Service() {
+         if (loopJob?.isActive != true) {
+             loopJob = scope.launch {
+                 delay(INITIAL_DELAY_MS)
++                networkChange.tryReceive()
+                 while (isActive) {
+                     if (!UralSmartSelect.isEnabled()) {
+                         stopSelf()
+@@ -82,7 +96,15 @@ class UralSmartSelectService : Service() {
+                     } catch (error: Exception) {
+                         LogUtil.e(AppConfig.TAG, "SmartSelect: check failed", error)
+                     }
+-                    delay(UralSmartSelect.intervalSeconds() * 1000L)
++                    val intervalMs = UralSmartSelect.intervalSeconds() * 1000L
++                    val networkChanged = withTimeoutOrNull(intervalMs) {
++                        networkChange.receive()
++                    } != null
++                    if (networkChanged) {
++                        // Give Android a moment to finish the network switch before pinging.
++                        delay(NETWORK_CHANGE_SETTLE_MS)
++                        networkChange.tryReceive()
++                    }
+                 }
+             }
+         }
+@@ -174,9 +196,59 @@ class UralSmartSelectService : Service() {
+         )
+     }
+ 
++    private fun registerNetworkCallback() {
++        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
++        connectivityManager = cm
++        val request = NetworkRequest.Builder()
++            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
++            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
++            .build()
++        val callback = object : ConnectivityManager.NetworkCallback() {
++            override fun onAvailable(network: Network) {
++                handleNetwork(network)
++            }
++
++            override fun onLost(network: Network) {
++                if (network != lastNetwork) return
++                lastNetwork = null
++                networkChange.trySend(Unit)
++            }
++
++            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
++                handleNetwork(network)
++            }
++        }
++        networkCallback = callback
++        runCatching { cm.registerNetworkCallback(request, callback) }
++            .onFailure { LogUtil.w(AppConfig.TAG, "SmartSelect: network callback failed", it) }
++    }
++
++    private fun handleNetwork(network: Network) {
++        if (!hasNetworkBaseline) {
++            hasNetworkBaseline = true
++            lastNetwork = network
++            return
++        }
++        if (network != lastNetwork) {
++            lastNetwork = network
++            networkChange.trySend(Unit)
++        }
++    }
++
++    private fun unregisterNetworkCallback() {
++        val cm = connectivityManager
++        val callback = networkCallback
++        if (cm != null && callback != null) {
++            runCatching { cm.unregisterNetworkCallback(callback) }
++        }
++        networkCallback = null
++        connectivityManager = null
++    }
++
+     companion object {
+         private const val INITIAL_DELAY_MS = 10_000L
+         private const val MEASURE_TIMEOUT_MS = 150_000L
++        private const val NETWORK_CHANGE_SETTLE_MS = 1_500L
+ 
+         fun startIfEnabled(context: Context) {
+             if (!UralSmartSelect.isEnabled()) return
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
+index 7b1421f..be0aca4 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
+@@ -17,8 +17,10 @@ import com.v2ray.ang.handler.AngConfigManager
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SubscriptionUpdater
+ import com.v2ray.ang.handler.UralDeepLink
++import com.v2ray.ang.handler.UralTvTransfer
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.main.MainActivity
++import com.v2ray.ang.ui.tvtransfer.TvTransferSendActivity
+ import com.v2ray.ang.util.LogUtil
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.launch
+@@ -33,7 +35,10 @@ class UrlSchemeActivity : BaseComponentActivity() {
+             Intent.ACTION_VIEW -> UralDeepLink.fromScheme(
+                 intent.data?.host,
+                 intent.data?.getQueryParameter("url"),
+-                intent.data?.fragment
++                intent.data?.fragment,
++                intent.data?.getQueryParameter("host"),
++                intent.data?.getQueryParameter("port"),
++                intent.data?.getQueryParameter("token"),
+             )
+ 
+             Intent.ACTION_SEND -> {
+@@ -54,6 +59,18 @@ class UrlSchemeActivity : BaseComponentActivity() {
+             return
+         }
+ 
++        if (target is UralDeepLink.Target.TvTransfer) {
++            startActivity(
++                Intent(this, TvTransferSendActivity::class.java).apply {
++                    putExtra(UralTvTransfer.EXTRA_HOST, target.host)
++                    putExtra(UralTvTransfer.EXTRA_PORT, target.port)
++                    putExtra(UralTvTransfer.EXTRA_TOKEN, target.token)
++                }
++            )
++            finish()
++            return
++        }
++
+         importTarget(target)
+     }
+ 
+@@ -61,6 +78,7 @@ class UrlSchemeActivity : BaseComponentActivity() {
+         val url = when (target) {
+             is UralDeepLink.Target.Subscription -> target.url
+             is UralDeepLink.Target.Config -> appendFragment(target.url, target.fragment)
++            is UralDeepLink.Target.TvTransfer -> return
+         }
+         val subscriptionName = if (target is UralDeepLink.Target.Subscription) "UralVPN" else null
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 424c8f5..5f4ba16 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -27,6 +27,8 @@ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.handler.SubscriptionInfoParser
++import com.v2ray.ang.handler.UralDeepLink
++import com.v2ray.ang.handler.UralTvTransfer
+ import com.v2ray.ang.ui.AboutActivity
+ import com.v2ray.ang.ui.backup.BackupActivity
+ import com.v2ray.ang.ui.base.HelperBaseComponentActivity
+@@ -48,6 +50,8 @@ import com.v2ray.ang.ui.server.ServerWireguardActivity
+ import com.v2ray.ang.ui.settings.SettingsActivity
+ import com.v2ray.ang.ui.subscription.SubEditActivity
+ import com.v2ray.ang.ui.subscription.SubSettingActivity
++import com.v2ray.ang.ui.tvtransfer.TvTransferActivity
++import com.v2ray.ang.ui.tvtransfer.TvTransferSendActivity
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+ import kotlinx.coroutines.Dispatchers
+@@ -115,6 +119,7 @@ class MainActivity : HelperBaseComponentActivity() {
+                     MainAction.ToggleService -> handleFabAction()
+                     MainAction.TestCurrentServer -> handleLayoutTestClick()
+                     MainAction.OpenAddSubscription -> navigateTo(MainDestination.AddSubscription)
++                    MainAction.OpenTvTransfer -> startActivity(Intent(this, TvTransferActivity::class.java))
+                     MainAction.ImportQRcode -> importQRcode()
+                     MainAction.ImportClipboard -> importClipboard()
+                     MainAction.ImportConfigLocal -> importConfigLocal()
+@@ -276,7 +281,17 @@ class MainActivity : HelperBaseComponentActivity() {
+ 
+     private fun importQRcode() {
+         launchQRCodeScanner { scanResult ->
+-            if (scanResult != null) {
++            if (scanResult == null) return@launchQRCodeScanner
++            val target = UralDeepLink.fromRaw(scanResult)
++            if (target is UralDeepLink.Target.TvTransfer) {
++                startActivity(
++                    Intent(this, TvTransferSendActivity::class.java).apply {
++                        putExtra(UralTvTransfer.EXTRA_HOST, target.host)
++                        putExtra(UralTvTransfer.EXTRA_PORT, target.port)
++                        putExtra(UralTvTransfer.EXTRA_TOKEN, target.token)
++                    }
++                )
++            } else {
+                 mainViewModel.onAction(MainAction.ImportBatchConfig(scanResult))
+             }
+         }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+index bd5b088..2d7a1bf 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+@@ -61,6 +61,7 @@ sealed interface MainAction {
+     data object ExportAll : MainAction
+ 
+     data object OpenAddSubscription : MainAction
++    data object OpenTvTransfer : MainAction
+     data object ImportQRcode : MainAction
+     data object ImportClipboard : MainAction
+     data object ImportConfigLocal : MainAction
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+index e443e72..380a585 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+@@ -12,6 +12,7 @@ import com.v2ray.ang.ui.compose.SelectListDialog
+ 
+ private enum class ImportMenuAction(@StringRes val labelRes: Int, val action: MainAction? = null) {
+     Subscription(R.string.menu_item_add_subscription_link, MainAction.OpenAddSubscription),
++    TvTransfer(R.string.menu_item_tv_transfer, MainAction.OpenTvTransfer),
+     QRCode(R.string.menu_item_import_config_qrcode, MainAction.ImportQRcode),
+     Clipboard(R.string.menu_item_import_config_clipboard, MainAction.ImportClipboard),
+     LocalFile(R.string.menu_item_import_config_local, MainAction.ImportConfigLocal),
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 9a37cc7..f3aae78 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -432,6 +432,7 @@ class MainViewModel(
+             MainAction.ToggleService,
+             MainAction.TestCurrentServer,
+             MainAction.OpenAddSubscription,
++            MainAction.OpenTvTransfer,
+             MainAction.ImportQRcode,
+             MainAction.ImportClipboard,
+             MainAction.ImportConfigLocal,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferActivity.kt
+new file mode 100644
+index 0000000..e7bc277
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferActivity.kt
+@@ -0,0 +1,208 @@
++package com.v2ray.ang.ui.tvtransfer
++
++import android.content.Intent
++import android.graphics.Bitmap
++import android.os.Build
++import android.os.Bundle
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Button
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.asImageBitmap
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.unit.dp
++import com.v2ray.ang.R
++import com.v2ray.ang.enums.PermissionType
++import com.v2ray.ang.handler.UralTvTransferServer
++import com.v2ray.ang.ui.base.HelperBaseComponentActivity
++import com.v2ray.ang.ui.compose.AppTopBar
++import com.v2ray.ang.ui.main.MainActivity
++import com.v2ray.ang.util.QRCodeDecoder
++
++private sealed interface TvTransferState {
++    data object Loading : TvTransferState
++    data class ShowQr(val bitmap: Bitmap, val address: String, val port: Int) : TvTransferState
++    data class Importing(val name: String) : TvTransferState
++    data class Success(val name: String) : TvTransferState
++    data class Error(val message: String) : TvTransferState
++}
++
++class TvTransferActivity : HelperBaseComponentActivity() {
++    private var server: UralTvTransferServer? = null
++    private var state by mutableStateOf<TvTransferState>(TvTransferState.Loading)
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        requestPermissionAndStart()
++    }
++
++    private fun requestPermissionAndStart() {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
++            checkAndRequestPermission(PermissionType.ACCESS_LOCAL_NETWORK) { startServer() }
++        } else {
++            startServer()
++        }
++    }
++
++    private fun startServer() {
++        server?.stop()
++        state = TvTransferState.Loading
++        val next = UralTvTransferServer(applicationContext) { event ->
++            runOnUiThread { handleEvent(event) }
++        }
++        server = next
++        next.start()
++    }
++
++    private fun handleEvent(event: UralTvTransferServer.Event) {
++        when (event) {
++            is UralTvTransferServer.Event.Ready -> {
++                val bitmap = QRCodeDecoder.createQRCode(event.link, 800)
++                state = if (bitmap == null) {
++                    TvTransferState.Error(getString(R.string.tv_transfer_qr_failed))
++                } else {
++                    TvTransferState.ShowQr(bitmap, event.address, event.port)
++                }
++            }
++            is UralTvTransferServer.Event.Importing -> state = TvTransferState.Importing(event.name)
++            is UralTvTransferServer.Event.Imported -> state = TvTransferState.Success(event.name)
++            is UralTvTransferServer.Event.Failed -> state = TvTransferState.Error(
++                event.message ?: getString(R.string.tv_transfer_error)
++            )
++        }
++    }
++
++    private fun openMain() {
++        startActivity(
++            Intent(this, MainActivity::class.java).apply {
++                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
++            }
++        )
++        finish()
++    }
++
++    override fun onDestroy() {
++        server?.stop()
++        server = null
++        super.onDestroy()
++    }
++
++    @Composable
++    override fun ScreenContent() {
++        Scaffold(
++            contentWindowInsets = WindowInsets(0),
++            topBar = {
++                AppTopBar(
++                    title = stringResource(R.string.tv_transfer_title),
++                    onBackClick = { finish() },
++                )
++            }
++        ) { innerPadding ->
++            Column(
++                modifier = Modifier
++                    .fillMaxSize()
++                    .padding(innerPadding)
++                    .verticalScroll(rememberScrollState())
++                    .padding(horizontal = 24.dp, vertical = 20.dp),
++                horizontalAlignment = Alignment.CenterHorizontally,
++                verticalArrangement = Arrangement.Center,
++            ) {
++                when (val current = state) {
++                    TvTransferState.Loading -> {
++                        CircularProgressIndicator()
++                        Spacer(Modifier.height(16.dp))
++                        Text(
++                            text = stringResource(R.string.tv_transfer_loading),
++                            style = MaterialTheme.typography.bodyLarge,
++                            textAlign = TextAlign.Center,
++                        )
++                    }
++                    is TvTransferState.ShowQr -> {
++                        Text(
++                            text = stringResource(R.string.tv_transfer_scan_hint),
++                            style = MaterialTheme.typography.bodyLarge,
++                            textAlign = TextAlign.Center,
++                        )
++                        Spacer(Modifier.height(16.dp))
++                        Image(
++                            bitmap = current.bitmap.asImageBitmap(),
++                            contentDescription = stringResource(R.string.tv_transfer_qr_description),
++                            modifier = Modifier.size(280.dp),
++                        )
++                        Spacer(Modifier.height(12.dp))
++                        Text(
++                            text = stringResource(R.string.tv_transfer_phone_hint),
++                            style = MaterialTheme.typography.bodyMedium,
++                            textAlign = TextAlign.Center,
++                        )
++                        Spacer(Modifier.height(8.dp))
++                        Text(
++                            text = stringResource(
++                                R.string.tv_transfer_address,
++                                "${current.address}:${current.port}"
++                            ),
++                            style = MaterialTheme.typography.bodySmall,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
++                    }
++                    is TvTransferState.Importing -> {
++                        CircularProgressIndicator()
++                        Spacer(Modifier.height(16.dp))
++                        Text(
++                            text = stringResource(R.string.tv_transfer_importing, current.name),
++                            style = MaterialTheme.typography.bodyLarge,
++                            textAlign = TextAlign.Center,
++                        )
++                    }
++                    is TvTransferState.Success -> {
++                        Text(
++                            text = stringResource(R.string.tv_transfer_success, current.name),
++                            style = MaterialTheme.typography.titleMedium,
++                            textAlign = TextAlign.Center,
++                        )
++                        Spacer(Modifier.height(16.dp))
++                        Button(onClick = ::openMain) {
++                            Text(stringResource(R.string.tv_transfer_done))
++                        }
++                    }
++                    is TvTransferState.Error -> {
++                        Text(
++                            text = current.message,
++                            style = MaterialTheme.typography.bodyLarge,
++                            color = MaterialTheme.colorScheme.error,
++                            textAlign = TextAlign.Center,
++                        )
++                        Spacer(Modifier.height(16.dp))
++                        Button(onClick = ::requestPermissionAndStart) {
++                            Text(stringResource(R.string.tv_transfer_retry))
++                        }
++                        Spacer(Modifier.height(4.dp))
++                        TextButton(onClick = { finish() }) {
++                            Text(stringResource(R.string.action_cancel))
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferSendActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferSendActivity.kt
+new file mode 100644
+index 0000000..2c51b8a
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferSendActivity.kt
+@@ -0,0 +1,191 @@
++package com.v2ray.ang.ui.tvtransfer
++
++import android.os.Build
++import android.os.Bundle
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Button
++import androidx.compose.material3.Card
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.lifecycleScope
++import com.v2ray.ang.R
++import com.v2ray.ang.dto.entities.SubscriptionCache
++import com.v2ray.ang.enums.PermissionType
++import com.v2ray.ang.extension.toastError
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralTvTransfer
++import com.v2ray.ang.ui.base.HelperBaseComponentActivity
++import com.v2ray.ang.ui.compose.AppTopBar
++import com.v2ray.ang.ui.main.orderedVisibleSubscriptions
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
++private data class TvSendState(
++    val loading: Boolean = true,
++    val subscriptions: List<SubscriptionCache> = emptyList(),
++    val sending: String? = null,
++    val success: String? = null,
++    val error: String? = null,
++)
++
++class TvTransferSendActivity : HelperBaseComponentActivity() {
++    private var uiState by mutableStateOf(TvSendState())
++    private val host by lazy { intent.getStringExtra(UralTvTransfer.EXTRA_HOST).orEmpty() }
++    private val port by lazy { intent.getIntExtra(UralTvTransfer.EXTRA_PORT, 0) }
++    private val token by lazy { intent.getStringExtra(UralTvTransfer.EXTRA_TOKEN).orEmpty() }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        if (host.isBlank() || port !in 1..65535 || token.length < 8) {
++            toastError(R.string.tv_transfer_error)
++            finish()
++            return
++        }
++        lifecycleScope.launch {
++            val subscriptions = withContext(Dispatchers.IO) {
++                orderedVisibleSubscriptions(MmkvManager.decodeSubscriptions())
++                    .filter { it.subscription.url.isNotBlank() }
++            }
++            uiState = uiState.copy(loading = false, subscriptions = subscriptions)
++        }
++    }
++
++    private fun send(item: SubscriptionCache) {
++        if (uiState.sending != null) return
++        val name = item.subscription.remarks.ifBlank { "UralVPN" }
++        val sendNow = {
++            uiState = uiState.copy(sending = name, error = null)
++            lifecycleScope.launch {
++                val ok = withContext(Dispatchers.IO) {
++                    UralTvTransfer.sendSubscription(host, port, token, name, item.subscription.url)
++                }
++                uiState = if (ok) {
++                    uiState.copy(sending = null, success = name)
++                } else {
++                    uiState.copy(sending = null, error = getString(R.string.tv_transfer_send_error))
++                }
++            }
++        }
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
++            checkAndRequestPermission(PermissionType.ACCESS_LOCAL_NETWORK) { sendNow() }
++        } else {
++            sendNow()
++        }
++    }
++
++    @Composable
++    override fun ScreenContent() {
++        Scaffold(
++            contentWindowInsets = WindowInsets(0),
++            topBar = {
++                AppTopBar(
++                    title = stringResource(R.string.tv_transfer_send_title),
++                    onBackClick = { finish() },
++                )
++            }
++        ) { innerPadding ->
++            Column(
++                modifier = Modifier
++                    .fillMaxSize()
++                    .padding(innerPadding)
++                    .verticalScroll(rememberScrollState())
++                    .padding(16.dp)
++            ) {
++                when {
++                    uiState.loading -> {
++                        CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
++                    }
++                    uiState.success != null -> {
++                        Text(
++                            text = stringResource(R.string.tv_transfer_sent, uiState.success.orEmpty()),
++                            style = MaterialTheme.typography.titleMedium,
++                        )
++                        Spacer(Modifier.height(16.dp))
++                        Button(onClick = { finish() }) {
++                            Text(stringResource(R.string.tv_transfer_done))
++                        }
++                    }
++                    else -> {
++                        Text(
++                            text = stringResource(R.string.tv_transfer_send_intro),
++                            style = MaterialTheme.typography.bodyMedium,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
++                        uiState.error?.let { error ->
++                            Spacer(Modifier.height(8.dp))
++                            Text(
++                                text = error,
++                                style = MaterialTheme.typography.bodyMedium,
++                                color = MaterialTheme.colorScheme.error,
++                            )
++                        }
++                        uiState.sending?.let { name ->
++                            Spacer(Modifier.height(12.dp))
++                            Row(verticalAlignment = Alignment.CenterVertically) {
++                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
++                                Spacer(Modifier.width(10.dp))
++                                Text(stringResource(R.string.tv_transfer_sending, name))
++                            }
++                        }
++                        Spacer(Modifier.height(12.dp))
++                        if (uiState.subscriptions.isEmpty()) {
++                            Text(stringResource(R.string.tv_transfer_no_subscriptions))
++                            Spacer(Modifier.height(12.dp))
++                            Button(onClick = { finish() }) {
++                                Text(stringResource(R.string.tv_transfer_done))
++                            }
++                        } else {
++                            Text(
++                                text = stringResource(R.string.tv_transfer_send_hint),
++                                style = MaterialTheme.typography.bodySmall,
++                                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            )
++                            Spacer(Modifier.height(8.dp))
++                            uiState.subscriptions.forEach { item ->
++                                val name = item.subscription.remarks.ifBlank { "UralVPN" }
++                                Card(
++                                    modifier = Modifier
++                                        .fillMaxWidth()
++                                        .padding(vertical = 4.dp)
++                                        .clickable(enabled = uiState.sending == null) { send(item) }
++                                ) {
++                                    Text(
++                                        text = name,
++                                        style = MaterialTheme.typography.titleMedium,
++                                        maxLines = 1,
++                                        overflow = TextOverflow.Ellipsis,
++                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
++                                    )
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index ced1a89..ba34061 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -808,4 +808,24 @@
+     <string name="smart_select_avoid_whitelist_wifi">На Wi-Fi не выбирать белые списки</string>
+     <string name="smart_select_avoid_whitelist_wifi_summary">При подключении по Wi-Fi умный выбор пропускает локации белых списков и мобильные, если есть прямые локации.</string>
+     <string name="sub_edit_happ_hint">Переходите с Happ? Скопируйте ссылку подписки в Happ и вставьте её сюда — локации подключатся автоматически. Правила маршрутизации можно импортировать в «Маршрутизация → Профили маршрутизации».</string>
++    <string name="menu_item_tv_transfer">Перенести с телефона</string>
++    <string name="tv_transfer_title">Перенести подписку на ТВ</string>
++    <string name="tv_transfer_loading">Подготовка…</string>
++    <string name="tv_transfer_scan_hint">Откройте UralVPN на телефоне, нажмите «+» → «Импорт из QR» и наведите камеру на код.</string>
++    <string name="tv_transfer_qr_description">QR-код для передачи подписки</string>
++    <string name="tv_transfer_phone_hint">Телефон и ТВ должны быть в одной сети Wi-Fi. Если камера сама откроет ссылку, тоже подойдёт.</string>
++    <string name="tv_transfer_address">Адрес для подключения: %1$s</string>
++    <string name="tv_transfer_importing">Добавляем подписку «%1$s»…</string>
++    <string name="tv_transfer_success">Подписка «%1$s» добавлена на ТВ</string>
++    <string name="tv_transfer_error">Не удалось принять подписку. Проверьте, что телефон и ТВ в одной сети, и попробуйте ещё раз.</string>
++    <string name="tv_transfer_qr_failed">Не удалось создать QR-код</string>
++    <string name="tv_transfer_done">Готово</string>
++    <string name="tv_transfer_retry">Попробовать снова</string>
++    <string name="tv_transfer_send_title">Передать подписку на ТВ</string>
++    <string name="tv_transfer_send_intro">QR-код с ТВ распознан. Выберите подписку с телефона — ТВ добавит её сам.</string>
++    <string name="tv_transfer_send_hint">Нажмите на подписку, чтобы отправить её на ТВ.</string>
++    <string name="tv_transfer_no_subscriptions">На телефоне нет подписок для передачи.</string>
++    <string name="tv_transfer_sending">Отправляем «%1$s» на ТВ…</string>
++    <string name="tv_transfer_sent">Подписка «%1$s» отправлена на ТВ</string>
++    <string name="tv_transfer_send_error">Не удалось связаться с ТВ. Проверьте, что телефон и ТВ в одной сети Wi-Fi, и попробуйте снова.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index c58e310..f0bdb98 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -802,4 +802,24 @@
+     <string name="smart_select_avoid_whitelist_wifi">Don\'t pick whitelist locations on Wi-Fi</string>
+     <string name="smart_select_avoid_whitelist_wifi_summary">When connected via Wi-Fi, smart selection skips whitelist and mobile locations if direct locations are available.</string>
+     <string name="sub_edit_happ_hint">Moving from Happ? Copy the subscription link in Happ and paste it here — the locations will be added automatically. Routing rules can be imported in Routing → Routing profiles.</string>
++    <string name="menu_item_tv_transfer">Transfer from phone</string>
++    <string name="tv_transfer_title">Transfer subscription to TV</string>
++    <string name="tv_transfer_loading">Preparing…</string>
++    <string name="tv_transfer_scan_hint">Open UralVPN on your phone, tap “+” → “Import QR code” and point the camera at the code.</string>
++    <string name="tv_transfer_qr_description">QR code for subscription transfer</string>
++    <string name="tv_transfer_phone_hint">Phone and TV must be on the same Wi-Fi network. If the camera opens the link directly, that works too.</string>
++    <string name="tv_transfer_address">Connection address: %1$s</string>
++    <string name="tv_transfer_importing">Adding subscription “%1$s”…</string>
++    <string name="tv_transfer_success">Subscription “%1$s” added to TV</string>
++    <string name="tv_transfer_error">Could not receive the subscription. Check that the phone and TV are on the same network and try again.</string>
++    <string name="tv_transfer_qr_failed">Could not create the QR code</string>
++    <string name="tv_transfer_done">Done</string>
++    <string name="tv_transfer_retry">Try again</string>
++    <string name="tv_transfer_send_title">Send subscription to TV</string>
++    <string name="tv_transfer_send_intro">TV QR code recognized. Choose a subscription on the phone — the TV will add it.</string>
++    <string name="tv_transfer_send_hint">Tap a subscription to send it to the TV.</string>
++    <string name="tv_transfer_no_subscriptions">No subscriptions to send from this phone.</string>
++    <string name="tv_transfer_sending">Sending “%1$s” to TV…</string>
++    <string name="tv_transfer_sent">Subscription “%1$s” sent to TV</string>
++    <string name="tv_transfer_send_error">Could not reach the TV. Check that the phone and TV are on the same Wi-Fi network and try again.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDeepLinkTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDeepLinkTest.kt
+index e2fd928..1a6f3ce 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDeepLinkTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDeepLinkTest.kt
+@@ -35,6 +35,25 @@ class UralDeepLinkTest {
+         assertNull(UralDeepLink.fromScheme("install-config", "ftp://example.com", null))
+     }
+ 
++    @Test
++    fun `tv-transfer link parses host port and token`() {
++        assertEquals(
++            UralDeepLink.Target.TvTransfer("192.168.1.10", 41234, "abcdef1234567890"),
++            UralDeepLink.fromRaw("uralvpn://tv-transfer?host=192.168.1.10&port=41234&token=abcdef1234567890"),
++        )
++        assertEquals(
++            UralDeepLink.Target.TvTransfer("192.168.1.10", 41234, "abcdef1234567890"),
++            UralDeepLink.fromScheme("tv-transfer", null, null, "192.168.1.10", "41234", "abcdef1234567890"),
++        )
++    }
++
++    @Test
++    fun `tv-transfer rejects bad parameters`() {
++        assertNull(UralDeepLink.fromRaw("uralvpn://tv-transfer?host=192.168.1.10&port=0&token=abcdef1234567890"))
++        assertNull(UralDeepLink.fromRaw("uralvpn://tv-transfer?host=192.168.1.10&port=41234&token=short"))
++        assertNull(UralDeepLink.fromRaw("https://example.com"))
++    }
++
+     @Test
+     fun `shared text accepts subscription and config links`() {
+         assertEquals(
