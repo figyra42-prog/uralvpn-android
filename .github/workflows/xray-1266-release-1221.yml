@@ -1,16 +1,16 @@
-name: UralVPN Xray 1.2.20 test246 adaptive layout
+name: UralVPN Xray 1.2.21 release
 on:
   push:
-    branches: [release/1.2.20-test246]
+    branches: [release/1.2.21-release]
 concurrency:
-  group: release-1-2-20-test246
+  group: release-1-2-21-release
   cancel-in-progress: true
 permissions:
   contents: write
 env:
-  BUILD_NUMBER: '246'
-  VERSION_NAME: '1.2.20'
-  RELEASE_TAG: v0.0.0-test246
+  BUILD_NUMBER: '247'
+  VERSION_NAME: '1.2.21'
+  RELEASE_TAG: v1.2.21
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -325,7 +325,7 @@ jobs:
           chmod 755 gradlew
           ./gradlew assemblePlaystoreRelease -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
 
-      - name: Prepare and verify full APKs
+      - name: Prepare and verify full APKs and OTA deltas
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -347,14 +347,34 @@ jobs:
             ! grep -q application-debuggable badging.txt || exit 1
             unzip -tq "$apk"
           done
-          (cd delivery && sha256sum *.apk SFA-version-metadata.json > SHA256SUMS.txt)
+          for tag in v1.2.17 v1.2.18 v1.2.19 v1.2.20; do
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p UralVPN-arm64-v8a.apk -D "bases/$tag"
+            old="bases/$tag/UralVPN-arm64-v8a.apk"
+            "$BTOOLS/apksigner" verify --print-certs "$old" > cert.txt
+            grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' cert.txt
+            "$BTOOLS/aapt2" dump badging "$old" > badging.txt
+            code=$(sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
+            test -n "$code" && test "$code" -lt "$EXPECTED_CODE"
+            case "$tag" in
+              v1.2.17) want=4001197 ;;
+              v1.2.18) want=4001204 ;;
+              v1.2.19) want=4001222 ;;
+              v1.2.20) want=4001231 ;;
+              *) want=0 ;;
+            esac
+            test "$code" = "$want"
+            delta="delivery/UralVPN-arm64-v8a-delta-from-$code.apkdelta"
+            python3 xray/scripts/build_apk_delta.py --base "$old" --target delivery/UralVPN-arm64-v8a.apk --out "$delta"
+            python3 build/patches/verify-release-delta.py "$old" "$delta" delivery/UralVPN-arm64-v8a.apk
+          done
+          (cd delivery && sha256sum *.apk *.apkdelta SFA-version-metadata.json > SHA256SUMS.txt)
 
       - name: Save verified files in an unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" delivery/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "UralVPN $VERSION_NAME тест адаптивной вёрстки" --notes-file build/release-notes/1.2.20-test246.md
+            --title "UralVPN $VERSION_NAME" --notes-file build/release-notes/1.2.21.md
           gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
 
       - name: Enable KVM
@@ -371,4 +391,4 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
-          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1220-test246.sh"
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1221-release.sh"
