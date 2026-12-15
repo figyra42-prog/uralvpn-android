@@ -1,0 +1,20 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+index 751a7ca..56734f4 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+@@ -48,7 +48,6 @@ private val topItems = listOf(
+     MainDestination.Subscriptions,
+     MainDestination.Routing,
+     MainDestination.ServiceCheck,
+-    MainDestination.Logcat,
+     MainDestination.Settings
+ )
+ 
+@@ -60,6 +59,7 @@ private val bottomItems = listOf(
+ )
+ 
+ private val moreItems = listOf(
++    MainDestination.Logcat,
+     // UralVPN: routing and geo assets are controlled by the subscription.
+     MainDestination.BackupRestore
+ )
