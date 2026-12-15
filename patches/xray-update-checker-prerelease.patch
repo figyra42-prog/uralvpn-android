@@ -1,0 +1,111 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/GitHubRelease.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/GitHubRelease.kt
+index 4c3dd6b..abce84f 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/GitHubRelease.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/GitHubRelease.kt
+@@ -11,6 +11,8 @@ data class GitHubRelease(
+     val assets: List<Asset>,
+     @SerializedName("prerelease")
+     val prerelease: Boolean = false,
++    @SerializedName("draft")
++    val draft: Boolean = false,
+     @SerializedName("published_at")
+     val publishedAt: String = ""
+ ) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UpdateCheckerManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UpdateCheckerManager.kt
+index 2bf95d1..e5a0db6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UpdateCheckerManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UpdateCheckerManager.kt
+@@ -45,7 +45,8 @@ object UpdateCheckerManager {
+         }
+ 
+         val latestRelease = selectLatestRelease(
+-            JsonUtil.fromJsonSafe(response, Array<GitHubRelease>::class.java)?.toList()
++            JsonUtil.fromJsonSafe(response, Array<GitHubRelease>::class.java)?.toList(),
++            includePreRelease = includePreRelease,
+         )
+         if (latestRelease == null) {
+             return@withContext CheckUpdateResult(hasUpdate = false)
+@@ -79,8 +80,23 @@ object UpdateCheckerManager {
+         }
+     }
+ 
+-    internal fun selectLatestRelease(releases: List<GitHubRelease>?): GitHubRelease? =
+-        releases?.maxByOrNull { it.publishedAt }
++    internal fun selectLatestRelease(
++        releases: List<GitHubRelease>?,
++        includePreRelease: Boolean = false,
++    ): GitHubRelease? =
++        releases
++            ?.filter { release -> !release.draft && (includePreRelease || !release.prerelease) }
++            ?.maxWithOrNull(Comparator { left, right -> releaseOrder(left, right) })
++
++    private fun releaseOrder(left: GitHubRelease, right: GitHubRelease): Int {
++        val version = compareVersions(
++            left.tagName.removePrefix("v"),
++            right.tagName.removePrefix("v"),
++        )
++        if (version != 0) return version
++        if (left.prerelease != right.prerelease) return if (left.prerelease) -1 else 1
++        return left.publishedAt.compareTo(right.publishedAt)
++    }
+ 
+     internal fun compareVersions(version1: String, version2: String): Int {
+         val v1 = version1.split(".")
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UpdateCheckerManagerTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UpdateCheckerManagerTest.kt
+index c47ad6d..0548c40 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UpdateCheckerManagerTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UpdateCheckerManagerTest.kt
+@@ -5,8 +5,19 @@ import org.junit.jupiter.api.Assertions.assertEquals
+ import org.junit.jupiter.api.Test
+ 
+ class UpdateCheckerManagerTest {
+-    private fun release(tag: String, published: String) =
+-        GitHubRelease(tagName = tag, body = "", assets = emptyList(), publishedAt = published)
++    private fun release(
++        tag: String,
++        published: String,
++        prerelease: Boolean = false,
++        draft: Boolean = false,
++    ) = GitHubRelease(
++        tagName = tag,
++        body = "",
++        assets = emptyList(),
++        prerelease = prerelease,
++        draft = draft,
++        publishedAt = published,
++    )
+ 
+     @Test
+     fun picksNewestReleaseByPublishedDate() {
+@@ -20,6 +31,31 @@ class UpdateCheckerManagerTest {
+         assertEquals("v1.1.37", newest?.tagName)
+     }
+ 
++    @Test
++    fun ignoresPrereleaseAndDraftReleasesByDefault() {
++        val newest = UpdateCheckerManager.selectLatestRelease(
++            listOf(
++                release("v1.2.20", "2026-12-14T20:32:53Z"),
++                release("v0.0.0-test234", "2026-12-15T02:37:31Z", prerelease = true),
++                release("v1.3.0", "2026-12-16T00:00:00Z", draft = true),
++            )
++        )
++        assertEquals("v1.2.20", newest?.tagName)
++    }
++
++    @Test
++    fun acceptsHigherPrereleaseOnlyWhenRequested() {
++        val releases = listOf(
++            release("v1.2.20", "2026-12-14T20:32:53Z"),
++            release("v1.2.21-test1", "2026-12-15T02:37:31Z", prerelease = true),
++        )
++        assertEquals("v1.2.20", UpdateCheckerManager.selectLatestRelease(releases)?.tagName)
++        assertEquals(
++            "v1.2.21-test1",
++            UpdateCheckerManager.selectLatestRelease(releases, includePreRelease = true)?.tagName,
++        )
++    }
++
+     @Test
+     fun returnsNullForEmptyList() {
+         assertEquals(null, UpdateCheckerManager.selectLatestRelease(emptyList()))
