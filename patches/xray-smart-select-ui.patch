@@ -1,0 +1,126 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+index f1f1155..6db0d85 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+@@ -2,6 +2,7 @@ package com.v2ray.ang.ui.routing
+ 
+ import android.os.Bundle
+ import androidx.activity.viewModels
++import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+@@ -17,13 +18,19 @@ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.Checkbox
+ import androidx.compose.material3.CheckboxDefaults
++import androidx.compose.material3.Icon
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.rotate
++import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.input.KeyboardType
+ import androidx.compose.ui.unit.dp
+@@ -80,6 +87,7 @@ fun UralSmartSelectScreen(
+     onSave: () -> Unit,
+     onBackClick: () -> Unit,
+ ) {
++    var targetsCollapsed by rememberSaveable { mutableStateOf(false) }
+     Scaffold(
+         contentWindowInsets = WindowInsets(0),
+         topBar = {
+@@ -97,6 +105,7 @@ fun UralSmartSelectScreen(
+                 .verticalScroll(rememberScrollState())
+                 .padding(vertical = 8.dp),
+         ) {
++            LastChoiceText(uiState.lastChoice)
+             Text(
+                 text = stringResource(R.string.smart_select_intro),
+                 style = MaterialTheme.typography.bodySmall,
+@@ -146,36 +155,53 @@ fun UralSmartSelectScreen(
+                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+             )
+-            Text(
+-                text = stringResource(R.string.smart_select_targets_title),
+-                style = MaterialTheme.typography.titleMedium,
+-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+-            )
+-            Text(
+-                text = stringResource(R.string.smart_select_targets_hint),
+-                style = MaterialTheme.typography.bodySmall,
+-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+-            )
+-            if (uiState.targets.isEmpty()) {
++            Row(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .clickable { targetsCollapsed = !targetsCollapsed }
++                    .padding(horizontal = 16.dp, vertical = 12.dp),
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                Text(
++                    text = stringResource(R.string.smart_select_targets_title),
++                    style = MaterialTheme.typography.titleMedium,
++                    modifier = Modifier.weight(1f),
++                )
++                Icon(
++                    painter = painterResource(R.drawable.ic_expand_more_24dp),
++                    contentDescription = stringResource(
++                        if (targetsCollapsed) R.string.sub_info_expand
++                        else R.string.sub_info_collapse
++                    ),
++                    modifier = Modifier.rotate(if (targetsCollapsed) 0f else 180f),
++                )
++            }
++            if (!targetsCollapsed) {
+                 Text(
+-                    text = stringResource(R.string.smart_select_targets_empty),
+-                    style = MaterialTheme.typography.bodyMedium,
++                    text = stringResource(R.string.smart_select_targets_hint),
++                    style = MaterialTheme.typography.bodySmall,
+                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                 )
+-            } else {
+-                uiState.targets.forEach { target ->
+-                    val blockedByWhitelistSwitch = !uiState.useWhitelist && target.whitelist
+-                    TargetRow(
+-                        target = if (blockedByWhitelistSwitch) target.copy(enabled = false) else target,
+-                        enabled = !blockedByWhitelistSwitch,
+-                        onEnabledChange = { enabled -> onTargetEnabledChange(target, enabled) },
+-                        onWhitelistMarkedChange = { marked -> onWhitelistMarkedChange(target, marked) },
++                if (uiState.targets.isEmpty()) {
++                    Text(
++                        text = stringResource(R.string.smart_select_targets_empty),
++                        style = MaterialTheme.typography.bodyMedium,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                     )
++                } else {
++                    uiState.targets.forEach { target ->
++                        val blockedByWhitelistSwitch = !uiState.useWhitelist && target.whitelist
++                        TargetRow(
++                            target = if (blockedByWhitelistSwitch) target.copy(enabled = false) else target,
++                            enabled = !blockedByWhitelistSwitch,
++                            onEnabledChange = { enabled -> onTargetEnabledChange(target, enabled) },
++                            onWhitelistMarkedChange = { marked -> onWhitelistMarkedChange(target, marked) },
++                        )
++                    }
+                 }
+             }
+-            LastChoiceText(uiState.lastChoice)
+             Spacer(Modifier.height(8.dp))
+             Button(
+                 onClick = onSave,
