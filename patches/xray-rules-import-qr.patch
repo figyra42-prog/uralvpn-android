@@ -1,0 +1,571 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralHappProfile.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralHappProfile.kt
+index 74de9bf..fca36b3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralHappProfile.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralHappProfile.kt
+@@ -83,16 +83,37 @@ data class UralHappProfile(
+             return parsed.ifEmpty { listOf("block", "direct", "proxy") }
+         }
+ 
++        private val ROUTING_PREFIXES = listOf(
++            "happ://routing/",
++            "incy://routing/",
++            "v2raytun://routing/",
++        )
++
++        fun shareLink(rawJson: String): String {
++            val payload = Base64.encodeToString(
++                rawJson.toByteArray(StandardCharsets.UTF_8),
++                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
++            )
++            return "happ://routing/onadd/$payload"
++        }
++
+         private fun unwrap(input: String): String? {
+             val trimmed = input.trim()
+             if (trimmed.startsWith("{")) return trimmed
+-            val prefix = when {
+-                trimmed.startsWith("happ://routing/") -> "happ://routing/"
+-                trimmed.startsWith("incy://routing/") -> "incy://routing/"
+-                else -> return null
++            val lower = trimmed.lowercase()
++            val prefix = ROUTING_PREFIXES.firstOrNull { lower.startsWith(it) }
++            if (prefix != null) {
++                val rest = trimmed.substring(prefix.length)
++                val payload = rest.substringAfter('/', rest).trim()
++                if (payload.isNotEmpty()) {
++                    decodeBase64(payload)?.let { return it }
++                }
+             }
+-            val rest = trimmed.removePrefix(prefix)
+-            val payload = rest.substringAfter('/', rest).trim()
++            // A QR code or clipboard may contain the profile as raw Base64.
++            return decodeBase64(trimmed)?.takeIf { it.trimStart().startsWith("{") }
++        }
++
++        private fun decodeBase64(payload: String): String? {
+             if (payload.isEmpty()) return null
+             return runCatching {
+                 val normalized = payload.replace('-', '+').replace('_', '/')
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRuleConflicts.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRuleConflicts.kt
+new file mode 100644
+index 0000000..03c0a86
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRuleConflicts.kt
+@@ -0,0 +1,58 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.dto.entities.RulesetItem
++
++/** A later rule that overlaps an earlier rule with another action; the earlier rule wins. */
++data class RuleConflict(
++    val earlierRule: RulesetItem,
++    val values: List<String>,
++)
++
++object UralRuleConflicts {
++    fun find(rules: List<RulesetItem>): Map<String, List<RuleConflict>> {
++        val result = LinkedHashMap<String, MutableList<RuleConflict>>()
++        val enabled = rules.filter { it.enabled }
++        enabled.forEachIndexed { index, rule ->
++            if (rule.id.isBlank() || rule.outboundTag.isBlank()) return@forEachIndexed
++            for (earlierIndex in 0 until index) {
++                val earlier = enabled[earlierIndex]
++                if (earlier.outboundTag == rule.outboundTag) continue
++                val values = overlap(rule, earlier)
++                if (values.isNotEmpty()) {
++                    result.getOrPut(rule.id) { mutableListOf() }
++                        .add(RuleConflict(earlier, values))
++                }
++            }
++        }
++        return result
++    }
++
++    private fun overlap(rule: RulesetItem, earlier: RulesetItem): List<String> {
++        val matches = LinkedHashSet<String>()
++        matches.addAll(overlapValues(rule.domain, earlier.domain, ::domainKey))
++        matches.addAll(overlapValues(rule.ip, earlier.ip, ::ipKey))
++        return matches.toList()
++    }
++
++    private fun overlapValues(
++        current: List<String>?,
++        earlier: List<String>?,
++        key: (String) -> String?,
++    ): List<String> {
++        val earlierKeys = earlier.orEmpty().mapNotNull(key).toSet()
++        if (earlierKeys.isEmpty()) return emptyList()
++        return current.orEmpty().filter { key(it) in earlierKeys }.distinct()
++    }
++
++    private fun domainKey(raw: String): String? {
++        val value = raw.trim().lowercase()
++        if (value.isEmpty()) return null
++        if (value.startsWith("regex:") || value.startsWith("regexp:") || value.startsWith("geosite:") ||
++            value.startsWith("ext:") || value.startsWith("keyword:")
++        ) return value
++        val bare = value.removePrefix("domain:").removePrefix("full:")
++        return bare.removePrefix("*.").removePrefix(".").trimEnd('.').ifEmpty { null }
++    }
++
++    private fun ipKey(raw: String): String? = raw.trim().lowercase().takeIf { it.isNotEmpty() }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralProfilesActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralProfilesActivity.kt
+index d01a4a1..9cbeabe 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralProfilesActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralProfilesActivity.kt
+@@ -1,6 +1,8 @@
+ package com.v2ray.ang.ui.routing
+ 
++import android.graphics.Bitmap
+ import android.os.Bundle
++import android.widget.Toast
+ import androidx.activity.viewModels
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Arrangement
+@@ -37,22 +39,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
++import com.v2ray.ang.handler.UralHappProfile
+ import com.v2ray.ang.handler.UralStoredProfile
+-import com.v2ray.ang.ui.base.BaseComponentActivity
++import com.v2ray.ang.ui.base.HelperBaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.ConfirmDialog
+ import com.v2ray.ang.ui.compose.FormTextField
+ import com.v2ray.ang.ui.compose.NavigationBarsBottomPadding
++import com.v2ray.ang.ui.compose.QRCodeDialog
++import com.v2ray.ang.util.QRCodeDecoder
++import com.v2ray.ang.util.Utils
+ import java.text.SimpleDateFormat
+ import java.util.Date
+ import java.util.Locale
+ 
+-class UralProfilesActivity : BaseComponentActivity() {
++class UralProfilesActivity : HelperBaseComponentActivity() {
+     private val viewModel: UralProfilesViewModel by viewModels()
+ 
+     @Composable
+@@ -67,6 +74,8 @@ class UralProfilesActivity : BaseComponentActivity() {
+             onActivate = viewModel::setActive,
+             onRefresh = viewModel::refresh,
+             onDelete = viewModel::delete,
++            onPasteClipboard = { Utils.getClipboard(this) },
++            onScanQr = { onResult -> launchQRCodeScanner { onResult(it) } },
+         )
+     }
+ }
+@@ -80,10 +89,14 @@ fun UralProfilesScreen(
+     onActivate: (UralStoredProfile) -> Unit,
+     onRefresh: (UralStoredProfile) -> Unit,
+     onDelete: (UralStoredProfile) -> Unit,
++    onPasteClipboard: () -> String = { "" },
++    onScanQr: ((String?) -> Unit) -> Unit = {},
+ ) {
++    val context = LocalContext.current
+     var showImport by rememberSaveable { mutableStateOf(false) }
+     var deleteTarget by remember { mutableStateOf<UralStoredProfile?>(null) }
+     var importText by rememberSaveable { mutableStateOf("") }
++    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+ 
+     Scaffold(
+         contentWindowInsets = WindowInsets(0),
+@@ -130,7 +143,15 @@ fun UralProfilesScreen(
+                     active = entry.id == activeId,
+                     onActivate = { onActivate(entry) },
+                     onRefresh = { onRefresh(entry) },
+-                    onDelete = { deleteTarget = entry }
++                    onDelete = { deleteTarget = entry },
++                    onShowQr = {
++                        val bitmap = QRCodeDecoder.createQRCode(UralHappProfile.shareLink(entry.rawJson))
++                        if (bitmap == null) {
++                            Toast.makeText(context, R.string.profiles_qr_too_large, Toast.LENGTH_SHORT).show()
++                        } else {
++                            qrBitmap = bitmap
++                        }
++                    },
+                 )
+             }
+         }
+@@ -150,6 +171,24 @@ fun UralProfilesScreen(
+                         maxLines = 6,
+                         placeholder = "https://raw.githubusercontent.com/..."
+                     )
++                    Row(
++                        modifier = Modifier.fillMaxWidth(),
++                        horizontalArrangement = Arrangement.End,
++                    ) {
++                        TextButton(onClick = {
++                            val text = onPasteClipboard()
++                            if (text.isNotBlank()) importText = text
++                        }) {
++                            Text(stringResource(R.string.profiles_import_clipboard))
++                        }
++                        TextButton(onClick = {
++                            onScanQr { result ->
++                                if (!result.isNullOrBlank()) importText = result
++                            }
++                        }) {
++                            Text(stringResource(R.string.profiles_import_qr))
++                        }
++                    }
+                     Text(
+                         text = stringResource(R.string.profiles_import_hint),
+                         style = MaterialTheme.typography.bodySmall,
+@@ -188,6 +227,10 @@ fun UralProfilesScreen(
+             onDismiss = { deleteTarget = null }
+         )
+     }
++
++    qrBitmap?.let { bitmap ->
++        QRCodeDialog(bitmap = bitmap, onDismiss = { qrBitmap = null })
++    }
+ }
+ 
+ @Composable
+@@ -197,6 +240,7 @@ private fun ProfileCard(
+     onActivate: () -> Unit,
+     onRefresh: () -> Unit,
+     onDelete: () -> Unit,
++    onShowQr: () -> Unit,
+ ) {
+     var menuExpanded by remember { mutableStateOf(false) }
+     val profile = entry.profile()
+@@ -262,6 +306,13 @@ private fun ProfileCard(
+                             }
+                         )
+                     }
++                    DropdownMenuItem(
++                        text = { Text(stringResource(R.string.profiles_qr)) },
++                        onClick = {
++                            menuExpanded = false
++                            onShowQr()
++                        }
++                    )
+                     DropdownMenuItem(
+                         text = { Text(stringResource(R.string.acc_delete)) },
+                         onClick = {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRulesActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRulesActivity.kt
+index 78043a4..d354bf9 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRulesActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRulesActivity.kt
+@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
+ import com.v2ray.ang.dto.entities.RulesetItem
++import com.v2ray.ang.handler.RuleConflict
++import com.v2ray.ang.handler.UralRuleConflicts
+ import com.v2ray.ang.handler.UralRulePresets
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+@@ -95,6 +97,7 @@ fun UralRulesScreen(
+     var editorVisible by rememberSaveable { mutableStateOf(false) }
+     var editing by remember { mutableStateOf<RulesetItem?>(null) }
+     var deleteTarget by remember { mutableStateOf<RulesetItem?>(null) }
++    val conflicts = remember(rules) { UralRuleConflicts.find(rules) }
+ 
+     Scaffold(
+         contentWindowInsets = WindowInsets(0),
+@@ -174,7 +177,8 @@ fun UralRulesScreen(
+                         editorVisible = true
+                     },
+                     onDelete = { deleteTarget = rule },
+-                    onReset = { onReset(rule) }
++                    onReset = { onReset(rule) },
++                    conflicts = conflicts[rule.id].orEmpty(),
+                 )
+             }
+         }
+@@ -263,7 +267,8 @@ private fun RuleCard(
+     onToggle: (Boolean) -> Unit,
+     onEdit: () -> Unit,
+     onDelete: () -> Unit,
+-    onReset: () -> Unit
++    onReset: () -> Unit,
++    conflicts: List<RuleConflict> = emptyList(),
+ ) {
+     var menuExpanded by remember { mutableStateOf(false) }
+     val locked = rule.locked == true
+@@ -354,10 +359,33 @@ private fun RuleCard(
+                     }
+                 }
+             }
++            if (conflicts.isNotEmpty()) {
++                Spacer(Modifier.height(4.dp))
++                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
++                    conflicts.forEach { conflict ->
++                        ConflictWarning(conflict)
++                    }
++                }
++            }
+         }
+     }
+ }
+ 
++@Composable
++private fun ConflictWarning(conflict: RuleConflict) {
++    val sample = conflict.values.take(3).joinToString(", ") +
++        if (conflict.values.size > 3) "…" else ""
++    Text(
++        text = stringResource(
++            R.string.rules_conflict_warning,
++            ruleTitle(conflict.earlierRule),
++            sample,
++        ),
++        style = MaterialTheme.typography.bodySmall,
++        color = MaterialTheme.colorScheme.error,
++    )
++}
++
+ @Composable
+ private fun RuleChip(text: String) {
+     Surface(
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 43ef2f6..d5b27f8 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -659,4 +659,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 335734e..8a6b980 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -651,4 +651,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 0c06b85..a7b14b3 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -651,4 +651,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index a713635..5d5dd41 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -651,4 +651,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index bf6c473..4aeecb5 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -651,4 +651,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 71b9a7d..cb372f7 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -185,7 +185,7 @@
+     <string name="rules_russia_added">Российское правило добавлено</string>
+     <string name="rules_untitled">Правило</string>
+     <string name="routing_profiles_title">Профили маршрутизации</string>
+-    <string name="routing_profiles_summary">Готовые файлы правил Happ и INCY по ссылке</string>
++    <string name="routing_profiles_summary">Готовые файлы правил Happ, INCY и v2RayTun: по ссылке, из буфера или по QR</string>
+     <string name="remote_rules_title">Правила по ссылке</string>
+     <string name="remote_rules_summary">Списки доменов и IP по ссылке, в том числе Clash и sing-box</string>
+     <string name="subscription_rules_title">Правила подписки</string>
+@@ -221,7 +221,7 @@
+     <string name="profiles_add">Добавить профиль</string>
+     <string name="profiles_import_title">Добавить профиль</string>
+     <string name="profiles_import_label">Ссылка, диплинк или JSON</string>
+-    <string name="profiles_import_hint">Подойдёт ссылка на raw.githubusercontent.com, ссылка happ:// или incy://, либо вставленный JSON профиля.</string>
++    <string name="profiles_import_hint">Подойдёт ссылка на raw.githubusercontent.com, диплинк Happ, INCY или v2RayTun, либо JSON профиля. Можно вставить из буфера или отсканировать QR-код.</string>
+     <string name="profiles_import_action">Импортировать</string>
+     <string name="profiles_import_invalid">Это не похоже на профиль маршрутизации</string>
+     <string name="profiles_import_done">Профиль добавлен</string>
+@@ -756,4 +756,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 или https://...</string>
+     <string name="subscription_dns_invalid">Некорректный адрес DNS</string>
+     <string name="subscription_dns_empty">Подписок пока нет</string>
++    <string name="profiles_import_clipboard">Из буфера</string>
++    <string name="profiles_import_qr">Сканировать QR</string>
++    <string name="profiles_qr">Показать QR-код</string>
++    <string name="profiles_qr_too_large">Профиль слишком большой для QR-кода</string>
++    <string name="rules_conflict_warning">Конфликт с «%1$s»: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 4fde583..da3c676 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -648,4 +648,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 66626a5..7ae010f 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -648,4 +648,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index 471afea..bcdaee1 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -648,4 +648,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 863aa43..a0ef582 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -185,7 +185,7 @@
+     <string name="rules_russia_added">Russian rule added</string>
+     <string name="rules_untitled">Rule</string>
+     <string name="routing_profiles_title">Routing profiles</string>
+-    <string name="routing_profiles_summary">Happ and INCY rule files by URL</string>
++    <string name="routing_profiles_summary">Happ, INCY and v2RayTun rule files: URL, clipboard or QR</string>
+     <string name="remote_rules_title">Rules by link</string>
+     <string name="remote_rules_summary">Domain and IP lists by URL, including Clash and sing-box</string>
+     <string name="subscription_rules_title">Subscription rules</string>
+@@ -221,7 +221,7 @@
+     <string name="profiles_add">Add profile</string>
+     <string name="profiles_import_title">Add profile</string>
+     <string name="profiles_import_label">URL, deeplink or JSON</string>
+-    <string name="profiles_import_hint">A raw.githubusercontent.com link, a happ:// or incy:// link, or the profile JSON itself.</string>
++    <string name="profiles_import_hint">A raw.githubusercontent.com link, a Happ, INCY or v2RayTun deeplink, or the profile JSON itself. You can paste it from the clipboard or scan a QR code.</string>
+     <string name="profiles_import_action">Import</string>
+     <string name="profiles_import_invalid">This does not look like a routing profile</string>
+     <string name="profiles_import_done">Profile added</string>
+@@ -750,4 +750,9 @@
+     <string name="subscription_dns_custom_hint">1.1.1.1 or https://...</string>
+     <string name="subscription_dns_invalid">Invalid DNS address</string>
+     <string name="subscription_dns_empty">No subscriptions yet</string>
++    <string name="profiles_import_clipboard">From clipboard</string>
++    <string name="profiles_import_qr">Scan QR</string>
++    <string name="profiles_qr">Show QR code</string>
++    <string name="profiles_qr_too_large">Profile is too large for a QR code</string>
++    <string name="rules_conflict_warning">Conflicts with %1$s: %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralRuleConflictsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralRuleConflictsTest.kt
+new file mode 100644
+index 0000000..660f092
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralRuleConflictsTest.kt
+@@ -0,0 +1,60 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.dto.entities.RulesetItem
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralRuleConflictsTest {
++    private fun rule(
++        id: String,
++        action: String,
++        domains: List<String>? = null,
++        ips: List<String>? = null,
++        enabled: Boolean = true,
++    ) = RulesetItem(
++        id = id,
++        remarks = id,
++        domain = domains,
++        ip = ips,
++        outboundTag = action,
++        enabled = enabled,
++    )
++
++    @Test
++    fun flagsLaterRuleWithDifferentAction() {
++        val rules = listOf(
++            rule("direct", "direct", domains = listOf("example.com")),
++            rule("proxy", "proxy", domains = listOf("domain:example.com")),
++        )
++        val conflicts = UralRuleConflicts.find(rules)
++        assertEquals(listOf("direct"), conflicts.getValue("proxy").map { it.earlierRule.id })
++        assertEquals(listOf("domain:example.com"), conflicts.getValue("proxy").single().values)
++        assertTrue("direct" !in conflicts)
++    }
++
++    @Test
++    fun ignoresSameActionAndDisabledRules() {
++        val same = listOf(
++            rule("one", "direct", domains = listOf("example.com")),
++            rule("two", "direct", domains = listOf("example.com")),
++        )
++        assertTrue(UralRuleConflicts.find(same).isEmpty())
++
++        val disabled = listOf(
++            rule("off", "direct", domains = listOf("example.com"), enabled = false),
++            rule("proxy", "proxy", domains = listOf("example.com")),
++        )
++        assertTrue(UralRuleConflicts.find(disabled).isEmpty())
++    }
++
++    @Test
++    fun matchesIpsAndNormalizedDomains() {
++        val rules = listOf(
++            rule("first", "block", domains = listOf("sub.example.org"), ips = listOf("10.0.0.0/8")),
++            rule("second", "proxy", domains = listOf("*.SUB.EXAMPLE.ORG"), ips = listOf("10.0.0.0/8")),
++        )
++        val conflict = UralRuleConflicts.find(rules).getValue("second").single()
++        assertEquals(listOf("*.SUB.EXAMPLE.ORG", "10.0.0.0/8"), conflict.values)
++    }
++}
