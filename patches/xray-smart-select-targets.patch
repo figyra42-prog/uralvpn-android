@@ -1,0 +1,502 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+index e005994..b9adcc2 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+@@ -1,5 +1,7 @@
+ package com.v2ray.ang.handler
+ 
++import com.google.gson.JsonArray
++import com.google.gson.JsonParser
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.extension.isGroupType
+ 
+@@ -7,12 +9,14 @@ data class SmartSelectTarget(
+     val guid: String,
+     val remark: String,
+     val whitelist: Boolean,
++    val enabled: Boolean = true,
+ )
+ 
+ enum class SmartSelectReason {
+     MIN_PING,
+     WHITELIST,
+     CURRENT_DOWN,
++    EXCLUDED,
+ }
+ 
+ data class SmartSelectChoice(
+@@ -49,7 +53,12 @@ object UralSmartSelectPolicy {
+         if (bestTarget.guid == currentGuid) return null
+         val current = healthy.firstOrNull { it.first.guid == currentGuid }
+         if (current == null) {
+-            return SmartSelectChoice(bestTarget, bestDelay, SmartSelectReason.CURRENT_DOWN)
++            val reason = if (targets.any { it.guid == currentGuid }) {
++                SmartSelectReason.CURRENT_DOWN
++            } else {
++                SmartSelectReason.EXCLUDED
++            }
++            return SmartSelectChoice(bestTarget, bestDelay, reason)
+         }
+         if (preferWhitelist && bestTarget.whitelist && !current.first.whitelist) {
+             return SmartSelectChoice(bestTarget, bestDelay, SmartSelectReason.WHITELIST)
+@@ -71,6 +80,7 @@ object UralSmartSelect {
+     private const val PREF_LAST_REASON = "pref_uralvpn_smart_select_last_reason"
+     private const val PREF_LAST_DELAY = "pref_uralvpn_smart_select_last_delay"
+     private const val PREF_LAST_TIME = "pref_uralvpn_smart_select_last_time"
++    private const val PREF_EXCLUDED = "pref_uralvpn_smart_select_excluded"
+ 
+     const val MIN_INTERVAL_SECONDS = 60
+     const val MAX_INTERVAL_SECONDS = 3600
+@@ -103,19 +113,37 @@ object UralSmartSelect {
+         }.isSuccess
+ 
+     /** Candidates from the active subscription, excluding Autopilot, hidden/groups and blocked locations. */
+-    fun targets(subscriptionId: String): List<SmartSelectTarget> {
++    fun candidates(subscriptionId: String): List<SmartSelectTarget> {
+         if (subscriptionId.isBlank()) return emptyList()
++        val excluded = loadExcluded()
+         return MmkvManager.decodeServerList(subscriptionId).mapNotNull { guid ->
+             val profile = MmkvManager.decodeServerConfig(guid) ?: return@mapNotNull null
+             if (!isSelectable(profile)) return@mapNotNull null
++            val remark = profile.remarks.ifBlank { guid }
+             SmartSelectTarget(
+                 guid = guid,
+-                remark = profile.remarks.ifBlank { guid },
++                remark = remark,
+                 whitelist = isWhitelist(profile),
++                enabled = targetKey(subscriptionId, remark) !in excluded,
+             )
+         }
+     }
+ 
++    /** Candidates that participate in smart selection (not excluded by the user). */
++    fun targets(subscriptionId: String): List<SmartSelectTarget> =
++        candidates(subscriptionId).filter { it.enabled }
++
++    fun setTargetEnabled(subscriptionId: String, target: SmartSelectTarget, enabled: Boolean): Boolean {
++        if (subscriptionId.isBlank()) return false
++        val excluded = loadExcluded()
++        val key = targetKey(subscriptionId, target.remark)
++        if (enabled) excluded.remove(key) else excluded.add(key)
++        return runCatching {
++            val array = JsonArray().apply { excluded.sorted().forEach { add(it) } }
++            MmkvManager.encodeSettings(PREF_EXCLUDED, array.toString())
++        }.isSuccess
++    }
++
+     fun isSelectable(profile: ProfileItem): Boolean =
+         !ProfileReplacement.isAutopilotProfile(profile) &&
+             !UralSimulation.isBlocked(profile) &&
+@@ -133,6 +161,19 @@ object UralSmartSelect {
+             "📱" in remarks
+     }
+ 
++    private fun targetKey(subscriptionId: String, remark: String): String =
++        subscriptionId + "|" + remark.trim()
++
++    private fun loadExcluded(): MutableSet<String> {
++        val raw = MmkvManager.decodeSettingsString(PREF_EXCLUDED).orEmpty()
++        if (raw.isBlank()) return mutableSetOf()
++        return runCatching {
++            JsonParser.parseString(raw).asJsonArray.mapNotNull { element ->
++                element.takeIf { it.isJsonPrimitive }?.asString
++            }.toMutableSet()
++        }.getOrDefault(mutableSetOf())
++    }
++
+     fun saveLastChoice(choice: SmartSelectChoice) {
+         MmkvManager.encodeSettings(PREF_LAST_REMARK, choice.target.remark)
+         MmkvManager.encodeSettings(PREF_LAST_REASON, choice.reason.name)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+index 9045aa3..7a6313b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -96,7 +96,7 @@ class UralSmartSelectService : Service() {
+             return
+         }
+         val targets = UralSmartSelect.targets(profile.subscriptionId)
+-        if (targets.size < 2) return
++        if (targets.isEmpty()) return
+ 
+         updateNotification(getString(R.string.smart_select_checking))
+         val delays = measure(targets.map { it.guid })
+@@ -156,6 +156,7 @@ class UralSmartSelectService : Service() {
+     private fun reasonText(reason: SmartSelectReason): String = when (reason) {
+         SmartSelectReason.WHITELIST -> getString(R.string.smart_select_reason_whitelist)
+         SmartSelectReason.CURRENT_DOWN -> getString(R.string.smart_select_reason_current_down)
++        SmartSelectReason.EXCLUDED -> getString(R.string.smart_select_reason_excluded)
+         SmartSelectReason.MIN_PING -> getString(R.string.smart_select_reason_lowest)
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+index 4798a1d..0d260c6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+@@ -3,6 +3,7 @@ package com.v2ray.ang.ui.routing
+ import android.os.Bundle
+ import androidx.activity.viewModels
+ import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.fillMaxSize
+@@ -10,14 +11,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.imePadding
+ import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.Button
++import androidx.compose.material3.Checkbox
++import androidx.compose.material3.CheckboxDefaults
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
++import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.input.KeyboardType
+@@ -26,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
+ import com.v2ray.ang.handler.SmartSelectLastChoice
+ import com.v2ray.ang.handler.SmartSelectReason
++import com.v2ray.ang.handler.SmartSelectTarget
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.FormTextField
+@@ -47,6 +53,7 @@ class UralSmartSelectActivity : BaseComponentActivity() {
+             onPreferWhitelistChange = viewModel::setPreferWhitelist,
+             onIntervalChange = viewModel::setInterval,
+             onUrlChange = viewModel::setUrl,
++            onTargetEnabledChange = viewModel::setTargetEnabled,
+             onSave = { if (viewModel.save()) finish() },
+             onBackClick = { finish() },
+         )
+@@ -65,6 +72,7 @@ fun UralSmartSelectScreen(
+     onPreferWhitelistChange: (Boolean) -> Unit,
+     onIntervalChange: (String) -> Unit,
+     onUrlChange: (String) -> Unit,
++    onTargetEnabledChange: (SmartSelectTarget, Boolean) -> Unit,
+     onSave: () -> Unit,
+     onBackClick: () -> Unit,
+ ) {
+@@ -127,6 +135,32 @@ fun UralSmartSelectScreen(
+                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+             )
++            Text(
++                text = stringResource(R.string.smart_select_targets_title),
++                style = MaterialTheme.typography.titleMedium,
++                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
++            )
++            Text(
++                text = stringResource(R.string.smart_select_targets_hint),
++                style = MaterialTheme.typography.bodySmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
++            )
++            if (uiState.targets.isEmpty()) {
++                Text(
++                    text = stringResource(R.string.smart_select_targets_empty),
++                    style = MaterialTheme.typography.bodyMedium,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                )
++            } else {
++                uiState.targets.forEach { target ->
++                    TargetRow(
++                        target = target,
++                        onEnabledChange = { enabled -> onTargetEnabledChange(target, enabled) },
++                    )
++                }
++            }
+             LastChoiceText(uiState.lastChoice)
+             Spacer(Modifier.height(8.dp))
+             Button(
+@@ -143,6 +177,42 @@ fun UralSmartSelectScreen(
+     }
+ }
+ 
++@Composable
++private fun TargetRow(
++    target: SmartSelectTarget,
++    onEnabledChange: (Boolean) -> Unit,
++) {
++    Row(
++        modifier = Modifier
++            .fillMaxWidth()
++            .padding(horizontal = 12.dp, vertical = 2.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Checkbox(
++            checked = target.enabled,
++            onCheckedChange = onEnabledChange,
++            colors = CheckboxDefaults.colors(
++                checkedColor = MaterialTheme.colorScheme.secondary,
++            ),
++        )
++        Spacer(Modifier.width(8.dp))
++        Column(Modifier.weight(1f)) {
++            Text(
++                text = target.remark,
++                style = MaterialTheme.typography.bodyLarge,
++                color = MaterialTheme.colorScheme.onSurface,
++            )
++            if (target.whitelist) {
++                Text(
++                    text = stringResource(R.string.smart_select_whitelist_badge),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                )
++            }
++        }
++    }
++}
++
+ @Composable
+ private fun LastChoiceText(last: SmartSelectLastChoice?) {
+     if (last == null) {
+@@ -183,5 +253,6 @@ private fun LastChoiceText(last: SmartSelectLastChoice?) {
+ private fun reasonText(reason: SmartSelectReason): String = when (reason) {
+     SmartSelectReason.WHITELIST -> stringResource(R.string.smart_select_reason_whitelist)
+     SmartSelectReason.CURRENT_DOWN -> stringResource(R.string.smart_select_reason_current_down)
++    SmartSelectReason.EXCLUDED -> stringResource(R.string.smart_select_reason_excluded)
+     SmartSelectReason.MIN_PING -> stringResource(R.string.smart_select_reason_lowest)
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+index 16e1054..e9c9c71 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+@@ -2,8 +2,10 @@ package com.v2ray.ang.ui.routing
+ 
+ import android.app.Application
+ import com.v2ray.ang.R
++import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.handler.SmartSelectLastChoice
++import com.v2ray.ang.handler.SmartSelectTarget
+ import com.v2ray.ang.handler.UralSmartSelect
+ import com.v2ray.ang.ui.base.BaseViewModel
+ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -17,19 +19,28 @@ data class UralSmartSelectUiState(
+     val intervalSeconds: String = UralSmartSelect.DEFAULT_INTERVAL_SECONDS.toString(),
+     val url: String = "",
+     val lastChoice: SmartSelectLastChoice? = null,
++    val targets: List<SmartSelectTarget> = emptyList(),
+ )
+ 
+ class UralSmartSelectViewModel(application: Application) : BaseViewModel(application) {
++    private var subscriptionId: String? = null
+     private val _uiState = MutableStateFlow(load())
+     val uiState: StateFlow<UralSmartSelectUiState> = _uiState.asStateFlow()
+ 
+-    private fun load() = UralSmartSelectUiState(
+-        enabled = UralSmartSelect.isEnabled(),
+-        preferWhitelist = UralSmartSelect.preferWhitelist(),
+-        intervalSeconds = UralSmartSelect.intervalSeconds().toString(),
+-        url = UralSmartSelect.checkUrl().orEmpty(),
+-        lastChoice = UralSmartSelect.lastChoice(),
+-    )
++    private fun load(): UralSmartSelectUiState {
++        val selectedGuid = MmkvManager.getSelectServer().orEmpty()
++        val selected = MmkvManager.decodeServerConfig(selectedGuid)
++        val subId = selected?.subscriptionId?.takeIf { it.isNotBlank() }
++        subscriptionId = subId
++        return UralSmartSelectUiState(
++            enabled = UralSmartSelect.isEnabled(),
++            preferWhitelist = UralSmartSelect.preferWhitelist(),
++            intervalSeconds = UralSmartSelect.intervalSeconds().toString(),
++            url = UralSmartSelect.checkUrl().orEmpty(),
++            lastChoice = UralSmartSelect.lastChoice(),
++            targets = subId?.let { UralSmartSelect.candidates(it) }.orEmpty(),
++        )
++    }
+ 
+     fun setEnabled(value: Boolean) {
+         _uiState.value = _uiState.value.copy(enabled = value)
+@@ -51,6 +62,19 @@ class UralSmartSelectViewModel(application: Application) : BaseViewModel(applica
+         _uiState.update { it.copy(lastChoice = UralSmartSelect.lastChoice()) }
+     }
+ 
++    fun setTargetEnabled(target: SmartSelectTarget, enabled: Boolean) {
++        val subId = subscriptionId ?: return
++        if (!UralSmartSelect.setTargetEnabled(subId, target, enabled)) {
++            toastError(R.string.toast_failure)
++            return
++        }
++        _uiState.update { state ->
++            state.copy(targets = state.targets.map { item ->
++                if (item.guid == target.guid) item.copy(enabled = enabled) else item
++            })
++        }
++    }
++
+     fun save(): Boolean {
+         val state = _uiState.value
+         val interval = state.intervalSeconds.trim().toIntOrNull()
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index 6ef9b57..990cef9 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -687,4 +687,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 9c324ba..ffd0c8c 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -679,4 +679,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index ffac3a9..4b2c5e9 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -679,4 +679,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 166e7c0..6c3cf83 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -679,4 +679,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index ba1481e..9e684a6 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -679,4 +679,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index c678bc7..e0eb033 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -784,4 +784,9 @@
+     <string name="smart_select_reason_whitelist">приоритет белых списков</string>
+     <string name="smart_select_reason_current_down">текущий сервер не отвечает</string>
+     <string name="smart_select_checking">Проверка серверов…</string>
++    <string name="smart_select_targets_title">Участвуют в умном выборе</string>
++    <string name="smart_select_targets_hint">Снимите галочку, чтобы исключить локацию из автоподбора.</string>
++    <string name="smart_select_targets_empty">Нет доступных локаций активной подписки</string>
++    <string name="smart_select_whitelist_badge">Белые списки</string>
++    <string name="smart_select_reason_excluded">текущий сервер исключён</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 01f8ea0..963dcf0 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -676,4 +676,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 38a17c5..1847d02 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -676,4 +676,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index e5d6638..030a7bb 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -676,4 +676,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index decf69e..1992293 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -778,4 +778,9 @@
+     <string name="smart_select_reason_whitelist">whitelist priority</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
++    <string name="smart_select_targets_title">Locations in smart selection</string>
++    <string name="smart_select_targets_hint">Uncheck a location to exclude it from automatic selection.</string>
++    <string name="smart_select_targets_empty">No available locations in the active subscription</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">current server excluded</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+index 1dd5e52..ffae79a 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+@@ -57,6 +57,18 @@ class UralSmartSelectTest {
+         assertEquals(SmartSelectReason.CURRENT_DOWN, choice?.reason)
+     }
+ 
++    @Test
++    fun switchesAwayFromExcludedCurrent() {
++        val choice = UralSmartSelectPolicy.choose(
++            currentGuid = "excluded",
++            targets = listOf(mobile),
++            delays = mapOf("mobile" to 80L),
++            preferWhitelist = false,
++        )
++        assertEquals("mobile", choice?.target?.guid)
++        assertEquals(SmartSelectReason.EXCLUDED, choice?.reason)
++    }
++
+     @Test
+     fun keepsCurrentBestServer() {
+         assertNull(
