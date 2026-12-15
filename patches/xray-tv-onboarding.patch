@@ -1,0 +1,537 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index 36a721b..94e292d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
+ import androidx.activity.compose.BackHandler
+ import android.content.res.Configuration
+ import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Column
+@@ -14,14 +15,18 @@ import androidx.compose.foundation.layout.fillMaxHeight
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.lazy.LazyListState
+ import androidx.compose.foundation.lazy.grid.LazyGridState
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Button
+ import androidx.compose.material3.DrawerValue
+ import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.ModalNavigationDrawer
+ import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.ScaffoldDefaults
+@@ -41,12 +46,15 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
+ import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Path
+ import androidx.compose.ui.graphics.StrokeCap
+ import androidx.compose.ui.graphics.drawscope.Stroke
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+@@ -105,6 +113,7 @@ fun MainScreen(
+     val drawerState = rememberDrawerState(DrawerValue.Closed)
+     val scope = rememberCoroutineScope()
+     val drawerFocusRequester = remember { FocusRequester() }
++    val emptyActionFocusRequester = remember { FocusRequester() }
+     var showImportMenu by rememberSaveable { mutableStateOf(false) }
+     var searchActive by rememberSaveable { mutableStateOf(false) }
+     var locationQuery by rememberSaveable { mutableStateOf("") }
+@@ -198,6 +207,12 @@ fun MainScreen(
+     LaunchedEffect(isRunning) {
+         if (!isRunning) showStopConfirm = false
+     }
++    LaunchedEffect(groups.isEmpty(), isTv) {
++        if (isTv && groups.isEmpty()) {
++            delay(150)
++            runCatching { emptyActionFocusRequester.requestFocus() }
++        }
++    }
+ 
+     val connectionHeader: @Composable (Dp) -> Unit = { diameter ->
+         Column(
+@@ -359,12 +374,12 @@ fun MainScreen(
+                     }
+                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                 if (selectedGroup == null) {
+-                    Column(
+-                        modifier = Modifier.fillMaxSize(),
+-                        horizontalAlignment = Alignment.CenterHorizontally
+-                    ) {
+-                        connectionHeader(196.dp)
+-                    }
++                    NoSubscriptionWelcome(
++                        isTv = isTv,
++                        transferFocusRequester = if (isTv) emptyActionFocusRequester else null,
++                        onTransfer = { onAction(MainAction.OpenTvTransfer) },
++                        onAddSubscription = { onAction(MainAction.OpenAddSubscription) },
++                    )
+                 } else if (!wideLayout) {
+                     val collapsed = collapsedGroups[selectedGroup.id] == true
+                     Column(
+@@ -554,6 +569,83 @@ fun MainScreen(
+     }
+ }
+ 
++@Composable
++private fun NoSubscriptionWelcome(
++    isTv: Boolean,
++    transferFocusRequester: FocusRequester?,
++    onTransfer: () -> Unit,
++    onAddSubscription: () -> Unit,
++) {
++    Column(
++        modifier = Modifier
++            .fillMaxSize()
++            .padding(horizontal = 24.dp),
++        horizontalAlignment = Alignment.CenterHorizontally,
++        verticalArrangement = Arrangement.Center,
++    ) {
++        Text(
++            text = stringResource(R.string.main_welcome_title),
++            style = MaterialTheme.typography.headlineSmall,
++            fontWeight = FontWeight.Bold,
++            textAlign = TextAlign.Center,
++        )
++        Spacer(Modifier.height(12.dp))
++        Text(
++            text = stringResource(
++                if (isTv) R.string.main_welcome_tv_text else R.string.main_welcome_phone_text
++            ),
++            style = MaterialTheme.typography.bodyLarge,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++            textAlign = TextAlign.Center,
++            modifier = Modifier.widthIn(max = 560.dp),
++        )
++        Spacer(Modifier.height(24.dp))
++        if (isTv) {
++            Button(
++                onClick = onTransfer,
++                modifier = Modifier
++                    .heightIn(min = 56.dp)
++                    .then(
++                        if (transferFocusRequester != null) {
++                            Modifier.focusRequester(transferFocusRequester)
++                        } else {
++                            Modifier
++                        }
++                    ),
++            ) {
++                Text(
++                    text = stringResource(R.string.tv_transfer_welcome_action),
++                    style = MaterialTheme.typography.titleMedium,
++                )
++            }
++            Spacer(Modifier.height(12.dp))
++            OutlinedButton(
++                onClick = onAddSubscription,
++                modifier = Modifier.heightIn(min = 48.dp),
++            ) {
++                Text(stringResource(R.string.main_welcome_add_link))
++            }
++            Spacer(Modifier.height(16.dp))
++            Text(
++                text = stringResource(R.string.tv_transfer_wifi_note),
++                style = MaterialTheme.typography.bodyMedium,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                textAlign = TextAlign.Center,
++            )
++        } else {
++            Button(
++                onClick = onAddSubscription,
++                modifier = Modifier.heightIn(min = 56.dp),
++            ) {
++                Text(
++                    text = stringResource(R.string.main_welcome_add_subscription),
++                    style = MaterialTheme.typography.titleMedium,
++                )
++            }
++        }
++    }
++}
++
+ // A fixed decorative silhouette, not a measurement; no accessibility label is needed.
+ @Composable
+ private fun ConnectionRidge(isConnected: Boolean) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferActivity.kt
+index e7bc277..057a869 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferActivity.kt
+@@ -5,15 +5,22 @@ import android.graphics.Bitmap
+ import android.os.Build
+ import android.os.Bundle
+ import androidx.compose.foundation.Image
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.CircularProgressIndicator
+@@ -27,8 +34,10 @@ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.asImageBitmap
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.unit.dp
+ import com.v2ray.ang.R
+@@ -138,32 +147,7 @@ class TvTransferActivity : HelperBaseComponentActivity() {
+                         )
+                     }
+                     is TvTransferState.ShowQr -> {
+-                        Text(
+-                            text = stringResource(R.string.tv_transfer_scan_hint),
+-                            style = MaterialTheme.typography.bodyLarge,
+-                            textAlign = TextAlign.Center,
+-                        )
+-                        Spacer(Modifier.height(16.dp))
+-                        Image(
+-                            bitmap = current.bitmap.asImageBitmap(),
+-                            contentDescription = stringResource(R.string.tv_transfer_qr_description),
+-                            modifier = Modifier.size(280.dp),
+-                        )
+-                        Spacer(Modifier.height(12.dp))
+-                        Text(
+-                            text = stringResource(R.string.tv_transfer_phone_hint),
+-                            style = MaterialTheme.typography.bodyMedium,
+-                            textAlign = TextAlign.Center,
+-                        )
+-                        Spacer(Modifier.height(8.dp))
+-                        Text(
+-                            text = stringResource(
+-                                R.string.tv_transfer_address,
+-                                "${current.address}:${current.port}"
+-                            ),
+-                            style = MaterialTheme.typography.bodySmall,
+-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                        )
++                        TvTransferQrLayout(current)
+                     }
+                     is TvTransferState.Importing -> {
+                         CircularProgressIndicator()
+@@ -180,9 +164,16 @@ class TvTransferActivity : HelperBaseComponentActivity() {
+                             style = MaterialTheme.typography.titleMedium,
+                             textAlign = TextAlign.Center,
+                         )
++                        Spacer(Modifier.height(8.dp))
++                        Text(
++                            text = stringResource(R.string.tv_transfer_success_hint),
++                            style = MaterialTheme.typography.bodyMedium,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            textAlign = TextAlign.Center,
++                        )
+                         Spacer(Modifier.height(16.dp))
+                         Button(onClick = ::openMain) {
+-                            Text(stringResource(R.string.tv_transfer_done))
++                            Text(stringResource(R.string.tv_transfer_open_main))
+                         }
+                     }
+                     is TvTransferState.Error -> {
+@@ -206,3 +197,131 @@ class TvTransferActivity : HelperBaseComponentActivity() {
+         }
+     }
+ }
++
++@Composable
++private fun TvTransferQrLayout(state: TvTransferState.ShowQr) {
++    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
++        val wide = maxWidth >= 700.dp
++        if (wide) {
++            Row(
++                modifier = Modifier.fillMaxWidth(),
++                horizontalArrangement = Arrangement.spacedBy(32.dp),
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                Column(
++                    modifier = Modifier.weight(1f),
++                    horizontalAlignment = Alignment.CenterHorizontally,
++                ) {
++                    Text(
++                        text = stringResource(R.string.tv_transfer_scan_title),
++                        style = MaterialTheme.typography.titleLarge,
++                        fontWeight = FontWeight.SemiBold,
++                        textAlign = TextAlign.Center,
++                    )
++                    Spacer(Modifier.height(16.dp))
++                    QrImage(state.bitmap, 300)
++                    Spacer(Modifier.height(16.dp))
++                    WaitingRow()
++                }
++                TvTransferSteps(state = state, modifier = Modifier.weight(1f))
++            }
++        } else {
++            Column(
++                modifier = Modifier.fillMaxWidth(),
++                horizontalAlignment = Alignment.CenterHorizontally,
++            ) {
++                Text(
++                    text = stringResource(R.string.tv_transfer_scan_title),
++                    style = MaterialTheme.typography.titleMedium,
++                    fontWeight = FontWeight.SemiBold,
++                    textAlign = TextAlign.Center,
++                )
++                Spacer(Modifier.height(12.dp))
++                QrImage(state.bitmap, 240)
++                Spacer(Modifier.height(12.dp))
++                WaitingRow()
++                Spacer(Modifier.height(20.dp))
++                TvTransferSteps(state = state, modifier = Modifier.fillMaxWidth())
++            }
++        }
++    }
++}
++
++@Composable
++private fun QrImage(bitmap: Bitmap, sizeDp: Int) {
++    Image(
++        bitmap = bitmap.asImageBitmap(),
++        contentDescription = stringResource(R.string.tv_transfer_qr_description),
++        modifier = Modifier.size(sizeDp.dp),
++    )
++}
++
++@Composable
++private fun WaitingRow() {
++    Row(verticalAlignment = Alignment.CenterVertically) {
++        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
++        Spacer(Modifier.width(8.dp))
++        Text(
++            text = stringResource(R.string.tv_transfer_waiting_phone),
++            style = MaterialTheme.typography.bodyMedium,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++        )
++    }
++}
++
++@Composable
++private fun TvTransferSteps(state: TvTransferState.ShowQr, modifier: Modifier = Modifier) {
++    Column(modifier = modifier) {
++        Text(
++            text = stringResource(R.string.tv_transfer_how_title),
++            style = MaterialTheme.typography.titleLarge,
++            fontWeight = FontWeight.Bold,
++        )
++        Spacer(Modifier.height(12.dp))
++        TransferStep("1", stringResource(R.string.tv_transfer_step_1))
++        TransferStep("2", stringResource(R.string.tv_transfer_step_2))
++        TransferStep("3", stringResource(R.string.tv_transfer_step_3))
++        TransferStep("4", stringResource(R.string.tv_transfer_step_4))
++        Spacer(Modifier.height(12.dp))
++        Text(
++            text = stringResource(R.string.tv_transfer_wifi_note),
++            style = MaterialTheme.typography.bodyMedium,
++            fontWeight = FontWeight.Medium,
++            color = MaterialTheme.colorScheme.primary,
++        )
++        Spacer(Modifier.height(6.dp))
++        Text(
++            text = stringResource(R.string.tv_transfer_address, "${state.address}:${state.port}"),
++            style = MaterialTheme.typography.bodySmall,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++        )
++    }
++}
++
++@Composable
++private fun TransferStep(number: String, text: String) {
++    Row(
++        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
++        verticalAlignment = Alignment.Top,
++    ) {
++        Box(
++            modifier = Modifier
++                .size(30.dp)
++                .clip(CircleShape)
++                .background(MaterialTheme.colorScheme.primaryContainer),
++            contentAlignment = Alignment.Center,
++        ) {
++            Text(
++                text = number,
++                style = MaterialTheme.typography.titleMedium,
++                color = MaterialTheme.colorScheme.onPrimaryContainer,
++            )
++        }
++        Spacer(Modifier.width(12.dp))
++        Text(
++            text = text,
++            style = MaterialTheme.typography.bodyLarge,
++            modifier = Modifier.weight(1f),
++        )
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferSendActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferSendActivity.kt
+index 2c51b8a..16fbbf6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferSendActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/tvtransfer/TvTransferSendActivity.kt
+@@ -124,16 +124,21 @@ class TvTransferSendActivity : HelperBaseComponentActivity() {
+                             text = stringResource(R.string.tv_transfer_sent, uiState.success.orEmpty()),
+                             style = MaterialTheme.typography.titleMedium,
+                         )
++                        Spacer(Modifier.height(8.dp))
++                        Text(
++                            text = stringResource(R.string.tv_transfer_sent_hint),
++                            style = MaterialTheme.typography.bodyMedium,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
+                         Spacer(Modifier.height(16.dp))
+                         Button(onClick = { finish() }) {
+-                            Text(stringResource(R.string.tv_transfer_done))
++                            Text(stringResource(R.string.action_close))
+                         }
+                     }
+                     else -> {
+                         Text(
+                             text = stringResource(R.string.tv_transfer_send_intro),
+-                            style = MaterialTheme.typography.bodyMedium,
+-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            style = MaterialTheme.typography.titleMedium,
+                         )
+                         uiState.error?.let { error ->
+                             Spacer(Modifier.height(8.dp))
+@@ -156,7 +161,7 @@ class TvTransferSendActivity : HelperBaseComponentActivity() {
+                             Text(stringResource(R.string.tv_transfer_no_subscriptions))
+                             Spacer(Modifier.height(12.dp))
+                             Button(onClick = { finish() }) {
+-                                Text(stringResource(R.string.tv_transfer_done))
++                                Text(stringResource(R.string.action_close))
+                             }
+                         } else {
+                             Text(
+@@ -173,13 +178,26 @@ class TvTransferSendActivity : HelperBaseComponentActivity() {
+                                         .padding(vertical = 4.dp)
+                                         .clickable(enabled = uiState.sending == null) { send(item) }
+                                 ) {
+-                                    Text(
+-                                        text = name,
+-                                        style = MaterialTheme.typography.titleMedium,
+-                                        maxLines = 1,
+-                                        overflow = TextOverflow.Ellipsis,
+-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+-                                    )
++                                    Row(
++                                        modifier = Modifier
++                                            .fillMaxWidth()
++                                            .padding(horizontal = 16.dp, vertical = 14.dp),
++                                        verticalAlignment = Alignment.CenterVertically,
++                                    ) {
++                                        Text(
++                                            text = name,
++                                            style = MaterialTheme.typography.titleMedium,
++                                            maxLines = 1,
++                                            overflow = TextOverflow.Ellipsis,
++                                            modifier = Modifier.weight(1f),
++                                        )
++                                        Spacer(Modifier.width(12.dp))
++                                        Text(
++                                            text = stringResource(R.string.tv_transfer_send_action),
++                                            style = MaterialTheme.typography.labelLarge,
++                                            color = MaterialTheme.colorScheme.primary,
++                                        )
++                                    }
+                                 }
+                             }
+                         }
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index ba34061..0a82d6f 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -822,10 +822,28 @@
+     <string name="tv_transfer_done">Готово</string>
+     <string name="tv_transfer_retry">Попробовать снова</string>
+     <string name="tv_transfer_send_title">Передать подписку на ТВ</string>
+-    <string name="tv_transfer_send_intro">QR-код с ТВ распознан. Выберите подписку с телефона — ТВ добавит её сам.</string>
+-    <string name="tv_transfer_send_hint">Нажмите на подписку, чтобы отправить её на ТВ.</string>
++    <string name="tv_transfer_send_intro">Шаг 1. Выберите подписку на телефоне — ТВ добавит её сам.</string>
++    <string name="tv_transfer_send_hint">Нажмите на подписку ниже, чтобы отправить её на ТВ.</string>
+     <string name="tv_transfer_no_subscriptions">На телефоне нет подписок для передачи.</string>
+     <string name="tv_transfer_sending">Отправляем «%1$s» на ТВ…</string>
+-    <string name="tv_transfer_sent">Подписка «%1$s» отправлена на ТВ</string>
++    <string name="tv_transfer_sent">Готово! Подписка «%1$s» отправлена на ТВ</string>
+     <string name="tv_transfer_send_error">Не удалось связаться с ТВ. Проверьте, что телефон и ТВ в одной сети Wi-Fi, и попробуйте снова.</string>
++    <string name="main_welcome_title">Добро пожаловать в UralVPN</string>
++    <string name="main_welcome_tv_text">Чтобы начать, добавьте подписку. Если UralVPN уже настроен на телефоне, проще всего перенести её по QR-коду.</string>
++    <string name="main_welcome_phone_text">Чтобы начать, добавьте подписку UralVPN.</string>
++    <string name="main_welcome_add_subscription">Добавить подписку</string>
++    <string name="main_welcome_add_link">Добавить по ссылке</string>
++    <string name="tv_transfer_welcome_action">Перенести подписку с телефона</string>
++    <string name="tv_transfer_scan_title">Наведите камеру телефона на код</string>
++    <string name="tv_transfer_waiting_phone">Ждём телефон…</string>
++    <string name="tv_transfer_how_title">Как перенести подписку</string>
++    <string name="tv_transfer_step_1">Откройте UralVPN на телефоне.</string>
++    <string name="tv_transfer_step_2">Нажмите «+» в правом верхнем углу.</string>
++    <string name="tv_transfer_step_3">Выберите «Импорт из QR-кода» и наведите камеру на этот код.</string>
++    <string name="tv_transfer_step_4">Выберите подписку на телефоне — она сразу появится на ТВ.</string>
++    <string name="tv_transfer_wifi_note">Телефон и ТВ должны быть в одной сети Wi-Fi.</string>
++    <string name="tv_transfer_open_main">Открыть локации</string>
++    <string name="tv_transfer_success_hint">Локации уже загружены на ТВ. Можно подключаться.</string>
++    <string name="tv_transfer_send_action">Отправить</string>
++    <string name="tv_transfer_sent_hint">Вернитесь к телевизору — подписка уже добавилась.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index f0bdb98..6b75b7e 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -816,10 +816,28 @@
+     <string name="tv_transfer_done">Done</string>
+     <string name="tv_transfer_retry">Try again</string>
+     <string name="tv_transfer_send_title">Send subscription to TV</string>
+-    <string name="tv_transfer_send_intro">TV QR code recognized. Choose a subscription on the phone — the TV will add it.</string>
+-    <string name="tv_transfer_send_hint">Tap a subscription to send it to the TV.</string>
++    <string name="tv_transfer_send_intro">Step 1. Choose a subscription on the phone — the TV will add it.</string>
++    <string name="tv_transfer_send_hint">Tap a subscription below to send it to the TV.</string>
+     <string name="tv_transfer_no_subscriptions">No subscriptions to send from this phone.</string>
+     <string name="tv_transfer_sending">Sending “%1$s” to TV…</string>
+-    <string name="tv_transfer_sent">Subscription “%1$s” sent to TV</string>
++    <string name="tv_transfer_sent">Done! Subscription “%1$s” sent to TV</string>
+     <string name="tv_transfer_send_error">Could not reach the TV. Check that the phone and TV are on the same Wi-Fi network and try again.</string>
++    <string name="main_welcome_title">Welcome to UralVPN</string>
++    <string name="main_welcome_tv_text">Add a subscription to get started. If UralVPN is already set up on your phone, the easiest way is to transfer it by QR code.</string>
++    <string name="main_welcome_phone_text">Add a UralVPN subscription to get started.</string>
++    <string name="main_welcome_add_subscription">Add subscription</string>
++    <string name="main_welcome_add_link">Add by link</string>
++    <string name="tv_transfer_welcome_action">Transfer subscription from phone</string>
++    <string name="tv_transfer_scan_title">Point your phone camera at the code</string>
++    <string name="tv_transfer_waiting_phone">Waiting for phone…</string>
++    <string name="tv_transfer_how_title">How to transfer</string>
++    <string name="tv_transfer_step_1">Open UralVPN on your phone.</string>
++    <string name="tv_transfer_step_2">Tap “+” in the top right corner.</string>
++    <string name="tv_transfer_step_3">Choose “Import from QR code” and point the camera at this code.</string>
++    <string name="tv_transfer_step_4">Choose a subscription on the phone — it will appear on the TV.</string>
++    <string name="tv_transfer_wifi_note">Phone and TV must be on the same Wi-Fi network.</string>
++    <string name="tv_transfer_open_main">Open locations</string>
++    <string name="tv_transfer_success_hint">Locations are already loaded on the TV. You can connect now.</string>
++    <string name="tv_transfer_send_action">Send</string>
++    <string name="tv_transfer_sent_hint">Return to the TV — the subscription has been added.</string>
+ </resources>
