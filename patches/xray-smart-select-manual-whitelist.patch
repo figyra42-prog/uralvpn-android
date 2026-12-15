@@ -1,0 +1,255 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+index cc75263..3ee3cbe 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+@@ -10,6 +10,7 @@ data class SmartSelectTarget(
+     val remark: String,
+     val whitelist: Boolean,
+     val enabled: Boolean = true,
++    val whitelistAuto: Boolean = false,
+ )
+ 
+ enum class SmartSelectReason {
+@@ -82,6 +83,7 @@ object UralSmartSelect {
+     private const val PREF_LAST_DELAY = "pref_uralvpn_smart_select_last_delay"
+     private const val PREF_LAST_TIME = "pref_uralvpn_smart_select_last_time"
+     private const val PREF_EXCLUDED = "pref_uralvpn_smart_select_excluded"
++    private const val PREF_MANUAL_WHITELIST = "pref_uralvpn_smart_select_manual_whitelist"
+ 
+     const val MIN_INTERVAL_SECONDS = 60
+     const val MAX_INTERVAL_SECONDS = 3600
+@@ -126,15 +128,19 @@ object UralSmartSelect {
+     fun candidates(subscriptionId: String): List<SmartSelectTarget> {
+         if (subscriptionId.isBlank()) return emptyList()
+         val excluded = loadExcluded()
++        val manualWhitelist = loadManualWhitelist()
+         return MmkvManager.decodeServerList(subscriptionId).mapNotNull { guid ->
+             val profile = MmkvManager.decodeServerConfig(guid) ?: return@mapNotNull null
+             if (!isSelectable(profile)) return@mapNotNull null
+             val remark = profile.remarks.ifBlank { guid }
++            val key = targetKey(subscriptionId, remark)
++            val auto = isWhitelist(profile)
+             SmartSelectTarget(
+                 guid = guid,
+                 remark = remark,
+-                whitelist = isWhitelist(profile),
+-                enabled = targetKey(subscriptionId, remark) !in excluded,
++                whitelist = auto || key in manualWhitelist,
++                enabled = key !in excluded,
++                whitelistAuto = auto,
+             )
+         }
+     }
+@@ -178,11 +184,26 @@ object UralSmartSelect {
+             "📱" in remarks
+     }
+ 
++    fun setWhitelistMarked(subscriptionId: String, target: SmartSelectTarget, marked: Boolean): Boolean {
++        if (subscriptionId.isBlank() || target.whitelistAuto) return false
++        val manualWhitelist = loadManualWhitelist()
++        val key = targetKey(subscriptionId, target.remark)
++        if (marked) manualWhitelist.add(key) else manualWhitelist.remove(key)
++        return runCatching {
++            val array = JsonArray().apply { manualWhitelist.sorted().forEach { add(it) } }
++            MmkvManager.encodeSettings(PREF_MANUAL_WHITELIST, array.toString())
++        }.isSuccess
++    }
++
+     private fun targetKey(subscriptionId: String, remark: String): String =
+         subscriptionId + "|" + remark.trim()
+ 
+-    private fun loadExcluded(): MutableSet<String> {
+-        val raw = MmkvManager.decodeSettingsString(PREF_EXCLUDED).orEmpty()
++    private fun loadManualWhitelist(): MutableSet<String> = loadKeySet(PREF_MANUAL_WHITELIST)
++
++    private fun loadExcluded(): MutableSet<String> = loadKeySet(PREF_EXCLUDED)
++
++    private fun loadKeySet(pref: String): MutableSet<String> {
++        val raw = MmkvManager.decodeSettingsString(pref).orEmpty()
+         if (raw.isBlank()) return mutableSetOf()
+         return runCatching {
+             JsonParser.parseString(raw).asJsonArray.mapNotNull { element ->
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+index ff91c67..f1f1155 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+@@ -55,6 +55,7 @@ class UralSmartSelectActivity : BaseComponentActivity() {
+             onIntervalChange = viewModel::setInterval,
+             onUrlChange = viewModel::setUrl,
+             onTargetEnabledChange = viewModel::setTargetEnabled,
++            onWhitelistMarkedChange = viewModel::setWhitelistMarked,
+             onSave = { if (viewModel.save()) finish() },
+             onBackClick = { finish() },
+         )
+@@ -75,6 +76,7 @@ fun UralSmartSelectScreen(
+     onIntervalChange: (String) -> Unit,
+     onUrlChange: (String) -> Unit,
+     onTargetEnabledChange: (SmartSelectTarget, Boolean) -> Unit,
++    onWhitelistMarkedChange: (SmartSelectTarget, Boolean) -> Unit,
+     onSave: () -> Unit,
+     onBackClick: () -> Unit,
+ ) {
+@@ -169,6 +171,7 @@ fun UralSmartSelectScreen(
+                         target = if (blockedByWhitelistSwitch) target.copy(enabled = false) else target,
+                         enabled = !blockedByWhitelistSwitch,
+                         onEnabledChange = { enabled -> onTargetEnabledChange(target, enabled) },
++                        onWhitelistMarkedChange = { marked -> onWhitelistMarkedChange(target, marked) },
+                     )
+                 }
+             }
+@@ -193,6 +196,7 @@ private fun TargetRow(
+     target: SmartSelectTarget,
+     enabled: Boolean = true,
+     onEnabledChange: (Boolean) -> Unit,
++    onWhitelistMarkedChange: (Boolean) -> Unit,
+ ) {
+     Row(
+         modifier = Modifier
+@@ -216,9 +220,20 @@ private fun TargetRow(
+                 color = if (enabled) MaterialTheme.colorScheme.onSurface
+                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+             )
+-            if (target.whitelist) {
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                Checkbox(
++                    checked = target.whitelist,
++                    onCheckedChange = onWhitelistMarkedChange,
++                    enabled = enabled && !target.whitelistAuto,
++                    colors = CheckboxDefaults.colors(
++                        checkedColor = MaterialTheme.colorScheme.secondary,
++                    ),
++                )
+                 Text(
+-                    text = stringResource(R.string.smart_select_whitelist_badge),
++                    text = stringResource(
++                        if (target.whitelistAuto) R.string.smart_select_whitelist_auto_badge
++                        else R.string.smart_select_whitelist_badge
++                    ),
+                     style = MaterialTheme.typography.bodySmall,
+                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                 )
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+index ad3541a..015f220 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+@@ -81,6 +81,20 @@ class UralSmartSelectViewModel(application: Application) : BaseViewModel(applica
+         }
+     }
+ 
++    fun setWhitelistMarked(target: SmartSelectTarget, marked: Boolean) {
++        val subId = subscriptionId ?: return
++        if (target.whitelistAuto) return
++        if (!UralSmartSelect.setWhitelistMarked(subId, target, marked)) {
++            toastError(R.string.toast_failure)
++            return
++        }
++        _uiState.update { state ->
++            state.copy(targets = state.targets.map { item ->
++                if (item.guid == target.guid) item.copy(whitelist = marked) else item
++            })
++        }
++    }
++
+     fun save(): Boolean {
+         val state = _uiState.value
+         val interval = state.intervalSeconds.trim().toIntOrNull()
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index c9271c0..8e1fc0a 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -694,4 +694,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index 86bfef9..07c2cc8 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -686,4 +686,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index 0dec9ca..41a4129 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -686,4 +686,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 04d06aa..60988ec 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -686,4 +686,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index 0c829a5..130d48c 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -686,4 +686,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 31f6fe8..32640b6 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -791,4 +791,5 @@
+     <string name="smart_select_reason_excluded">текущий сервер исключён</string>
+     <string name="smart_select_use_whitelist">Использовать белые списки</string>
+     <string name="smart_select_use_whitelist_summary">Если выключено, локации для белых списков не участвуют в выборе.</string>
++    <string name="smart_select_whitelist_auto_badge">Белые списки (авто)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index ad26788..31db95b 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -683,4 +683,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 6fa0b54..91dd8da 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -683,4 +683,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index 857e5fc..f1626c8 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -683,4 +683,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index fafbc43..2702aeb 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -785,4 +785,5 @@
+     <string name="smart_select_reason_excluded">current server excluded</string>
+     <string name="smart_select_use_whitelist">Use whitelist locations</string>
+     <string name="smart_select_use_whitelist_summary">When off, whitelist locations are not considered for automatic selection.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (auto)</string>
+ </resources>
