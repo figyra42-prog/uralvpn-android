@@ -474,4 +474,4 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
-          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1226-release.sh"
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1226-test263.sh"
