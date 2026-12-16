@@ -1,0 +1,53 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index f15ce49..e5a37c1 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -650,11 +650,11 @@ private fun NoSubscriptionWelcome(
+             )
+         } else {
+             Button(
+-                onClick = onAddSubscription,
++                onClick = onImportClipboard,
+                 modifier = Modifier.heightIn(min = 56.dp),
+             ) {
+                 Text(
+-                    text = stringResource(R.string.main_welcome_add_link),
++                    text = stringResource(R.string.menu_item_import_config_clipboard),
+                     style = MaterialTheme.typography.titleMedium,
+                 )
+             }
+@@ -667,10 +667,10 @@ private fun NoSubscriptionWelcome(
+             }
+             Spacer(Modifier.height(8.dp))
+             OutlinedButton(
+-                onClick = onImportClipboard,
++                onClick = onAddSubscription,
+                 modifier = Modifier.heightIn(min = 48.dp),
+             ) {
+-                Text(stringResource(R.string.menu_item_import_config_clipboard))
++                Text(stringResource(R.string.main_welcome_add_link))
+             }
+             Spacer(Modifier.height(16.dp))
+             Text(
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index d64c697..045e730 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -846,5 +846,5 @@
+     <string name="tv_transfer_success_hint">Локации уже загружены на ТВ. Можно подключаться.</string>
+     <string name="tv_transfer_send_action">Отправить</string>
+     <string name="tv_transfer_sent_hint">Вернитесь к телевизору — подписка уже добавилась.</string>
+-    <string name="main_welcome_phone_hint">Ссылку на подписку можно скопировать в боте или на сайте UralVPN. QR-код подойдёт из Happ, INCY или с сайта.</string>
++    <string name="main_welcome_phone_hint">Скопируйте ссылку на подписку в боте или на сайте UralVPN и нажмите «Импорт из буфера обмена». QR-код подойдёт из Happ, INCY или с сайта.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 21b8d59..c8c3e16 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -840,5 +840,5 @@
+     <string name="tv_transfer_success_hint">Locations are already loaded on the TV. You can connect now.</string>
+     <string name="tv_transfer_send_action">Send</string>
+     <string name="tv_transfer_sent_hint">Return to the TV — the subscription has been added.</string>
+-    <string name="main_welcome_phone_hint">Copy the subscription link from the UralVPN bot or website. A QR code works from Happ, INCY, or the website.</string>
++    <string name="main_welcome_phone_hint">Copy the subscription link from the UralVPN bot or website and tap “Import from Clipboard”. A QR code works from Happ, INCY, or the website.</string>
+ </resources>
