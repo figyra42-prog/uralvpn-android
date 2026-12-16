@@ -1,0 +1,37 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
+index 2c6dec3..697fb96 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
+@@ -183,7 +183,9 @@ fun SubEditScreen(
+         contentWindowInsets = WindowInsets(0),
+         topBar = {
+             AppTopBar(
+-                title = stringResource(R.string.title_sub_setting),
++                title = stringResource(
++                    if (editSubId.isEmpty()) R.string.title_sub_add else R.string.title_sub_edit
++                ),
+                 onBackClick = onBackClick,
+                 actions = {
+                     if (editSubId.isNotEmpty()) {
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 045e730..4769567 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -847,4 +847,6 @@
+     <string name="tv_transfer_send_action">Отправить</string>
+     <string name="tv_transfer_sent_hint">Вернитесь к телевизору — подписка уже добавилась.</string>
+     <string name="main_welcome_phone_hint">Скопируйте ссылку на подписку в боте или на сайте UralVPN и нажмите «Импорт из буфера обмена». QR-код подойдёт из Happ, INCY или с сайта.</string>
++    <string name="title_sub_add">Добавить подписку</string>
++    <string name="title_sub_edit">Подписка</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index c8c3e16..691eda8 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -841,4 +841,6 @@
+     <string name="tv_transfer_send_action">Send</string>
+     <string name="tv_transfer_sent_hint">Return to the TV — the subscription has been added.</string>
+     <string name="main_welcome_phone_hint">Copy the subscription link from the UralVPN bot or website and tap “Import from Clipboard”. A QR code works from Happ, INCY, or the website.</string>
++    <string name="title_sub_add">Add subscription</string>
++    <string name="title_sub_edit">Subscription</string>
+ </resources>
