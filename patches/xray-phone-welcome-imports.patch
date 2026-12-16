@@ -1,0 +1,75 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index 97d03ca..f15ce49 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -391,6 +391,8 @@ fun MainScreen(
+                         transferFocusRequester = if (isTv) emptyActionFocusRequester else null,
+                         onTransfer = { onAction(MainAction.OpenTvTransfer) },
+                         onAddSubscription = { onAction(MainAction.OpenAddSubscription) },
++                        onImportQr = { onAction(MainAction.ImportQRcode) },
++                        onImportClipboard = { onAction(MainAction.ImportClipboard) },
+                     )
+                 } else if (!wideLayout) {
+                     val collapsed = collapsedGroups[selectedGroup.id] == true
+@@ -587,6 +589,8 @@ private fun NoSubscriptionWelcome(
+     transferFocusRequester: FocusRequester?,
+     onTransfer: () -> Unit,
+     onAddSubscription: () -> Unit,
++    onImportQr: () -> Unit,
++    onImportClipboard: () -> Unit,
+ ) {
+     Column(
+         modifier = Modifier
+@@ -650,10 +654,31 @@ private fun NoSubscriptionWelcome(
+                 modifier = Modifier.heightIn(min = 56.dp),
+             ) {
+                 Text(
+-                    text = stringResource(R.string.main_welcome_add_subscription),
++                    text = stringResource(R.string.main_welcome_add_link),
+                     style = MaterialTheme.typography.titleMedium,
+                 )
+             }
++            Spacer(Modifier.height(12.dp))
++            OutlinedButton(
++                onClick = onImportQr,
++                modifier = Modifier.heightIn(min = 48.dp),
++            ) {
++                Text(stringResource(R.string.menu_item_import_config_qrcode))
++            }
++            Spacer(Modifier.height(8.dp))
++            OutlinedButton(
++                onClick = onImportClipboard,
++                modifier = Modifier.heightIn(min = 48.dp),
++            ) {
++                Text(stringResource(R.string.menu_item_import_config_clipboard))
++            }
++            Spacer(Modifier.height(16.dp))
++            Text(
++                text = stringResource(R.string.main_welcome_phone_hint),
++                style = MaterialTheme.typography.bodySmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                textAlign = TextAlign.Center,
++            )
+         }
+     }
+ }
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 0a82d6f..d64c697 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -846,4 +846,5 @@
+     <string name="tv_transfer_success_hint">Локации уже загружены на ТВ. Можно подключаться.</string>
+     <string name="tv_transfer_send_action">Отправить</string>
+     <string name="tv_transfer_sent_hint">Вернитесь к телевизору — подписка уже добавилась.</string>
++    <string name="main_welcome_phone_hint">Ссылку на подписку можно скопировать в боте или на сайте UralVPN. QR-код подойдёт из Happ, INCY или с сайта.</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 6b75b7e..21b8d59 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -840,4 +840,5 @@
+     <string name="tv_transfer_success_hint">Locations are already loaded on the TV. You can connect now.</string>
+     <string name="tv_transfer_send_action">Send</string>
+     <string name="tv_transfer_sent_hint">Return to the TV — the subscription has been added.</string>
++    <string name="main_welcome_phone_hint">Copy the subscription link from the UralVPN bot or website. A QR code works from Happ, INCY, or the website.</string>
+ </resources>
