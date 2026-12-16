@@ -1,0 +1,197 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 9e54012..1ccbed3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -74,6 +74,7 @@ class SettingsActivity : BaseComponentActivity() {
+             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                 viewModel.refreshSystemVpnSettings()
+                 viewModel.refreshBatteryOptimizationStatus()
++                viewModel.refreshOrdinaryProfilesPresence()
+             }
+         }
+     }
+@@ -128,10 +129,12 @@ class SettingsActivity : BaseComponentActivity() {
+     override fun ScreenContent() {
+         val alwaysOnState by viewModel.alwaysOnState.collectAsStateWithLifecycle()
+         val batteryOptimizationIgnored by viewModel.batteryOptimizationIgnored.collectAsStateWithLifecycle()
++        val hasOrdinaryProfiles by viewModel.hasOrdinaryProfiles.collectAsStateWithLifecycle()
+         SettingsScreen(
+             viewModel = viewModel,
+             alwaysOnState = alwaysOnState,
+             batteryOptimizationIgnored = batteryOptimizationIgnored,
++            hasOrdinaryProfiles = hasOrdinaryProfiles,
+             onBackClick = { finish() },
+             onModeHelpClicked = { Utils.openUri(this, AppConfig.APP_WIKI_MODE) },
+             onSystemVpnSettingsClicked = ::openSystemVpnSettings,
+@@ -146,6 +149,7 @@ fun SettingsScreen(
+     viewModel: SettingsViewModel,
+     alwaysOnState: AlwaysOnVpnState,
+     batteryOptimizationIgnored: Boolean,
++    hasOrdinaryProfiles: Boolean = true,
+     onBackClick: () -> Unit,
+     onModeHelpClicked: () -> Unit,
+     onSystemVpnSettingsClicked: () -> Unit,
+@@ -452,58 +456,60 @@ fun SettingsScreen(
+                         }
+                     }
+                 )
+-                Text(
+-                    text = stringResource(R.string.routing_dns_title),
+-                    style = MaterialTheme.typography.titleMedium,
+-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+-                )
+-                SettingsListItem(
+-                    title = stringResource(R.string.title_pref_dns_preset),
+-                    entries = dnsPresetEntries,
+-                    values = dnsPresetValues,
+-                    selectedValue = if (dnsCustomSelected) {
+-                        DnsPreset.CUSTOM
+-                    } else {
+-                        DnsPreset.keyFor(remoteDns)
+-                    },
+-                    onSelected = { key ->
+-                        if (key == DnsPreset.CUSTOM) {
+-                            dnsCustomSelected = true
++                if (hasOrdinaryProfiles) {
++                    Text(
++                        text = stringResource(R.string.routing_dns_title),
++                        style = MaterialTheme.typography.titleMedium,
++                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
++                    )
++                    SettingsListItem(
++                        title = stringResource(R.string.title_pref_dns_preset),
++                        entries = dnsPresetEntries,
++                        values = dnsPresetValues,
++                        selectedValue = if (dnsCustomSelected) {
++                            DnsPreset.CUSTOM
+                         } else {
+-                            DnsPreset.addressFor(key)?.let { remoteDns = it }
+-                            dnsCustomSelected = false
++                            DnsPreset.keyFor(remoteDns)
++                        },
++                        onSelected = { key ->
++                            if (key == DnsPreset.CUSTOM) {
++                                dnsCustomSelected = true
++                            } else {
++                                DnsPreset.addressFor(key)?.let { remoteDns = it }
++                                dnsCustomSelected = false
++                            }
++                            localDns = true
+                         }
+-                        localDns = true
++                    )
++                    if (dnsCustomSelected) {
++                        SettingsEditItem(
++                            title = stringResource(R.string.title_pref_custom_dns),
++                            value = remoteDns,
++                            onValueChanged = { remoteDns = it }
++                        )
+                     }
+-                )
+-                if (dnsCustomSelected) {
+                     SettingsEditItem(
+-                        title = stringResource(R.string.title_pref_custom_dns),
+-                        value = remoteDns,
+-                        onValueChanged = { remoteDns = it }
++                        title = stringResource(R.string.title_pref_domestic_dns),
++                        value = routingDirectDns,
++                        dialogTitle = stringResource(R.string.dialog_title_direct_dns),
++                        fieldLabel = stringResource(R.string.field_label_dns_server_address),
++                        onValueChanged = { input ->
++                            val addresses = SettingsManager.parseDirectDnsServers(input)
++                            if (addresses == null) {
++                                viewModel.toastError(R.string.toast_failure)
++                            } else {
++                                routingDirectDns = addresses.joinToString(",")
++                                if (addresses.isNotEmpty()) localDns = true
++                            }
++                        },
++                    )
++                    Text(
++                        text = stringResource(R.string.summary_pref_dns_json_profile),
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                     )
+                 }
+-                SettingsEditItem(
+-                    title = stringResource(R.string.title_pref_domestic_dns),
+-                    value = routingDirectDns,
+-                    dialogTitle = stringResource(R.string.dialog_title_direct_dns),
+-                    fieldLabel = stringResource(R.string.field_label_dns_server_address),
+-                    onValueChanged = { input ->
+-                        val addresses = SettingsManager.parseDirectDnsServers(input)
+-                        if (addresses == null) {
+-                            viewModel.toastError(R.string.toast_failure)
+-                        } else {
+-                            routingDirectDns = addresses.joinToString(",")
+-                            if (addresses.isNotEmpty()) localDns = true
+-                        }
+-                    },
+-                )
+-                Text(
+-                    text = stringResource(R.string.summary_pref_dns_json_profile),
+-                    style = MaterialTheme.typography.bodySmall,
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+-                )
+             }
+ 
+             SettingsMenuItem(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+index 42cdb50..ff90904 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+@@ -7,6 +7,7 @@ import android.os.PowerManager
+ import android.provider.Settings
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
++import com.v2ray.ang.extension.isComplexType
+ import com.v2ray.ang.handler.AlwaysOnVpn
+ import com.v2ray.ang.handler.AlwaysOnVpnState
+ import com.v2ray.ang.handler.MmkvManager
+@@ -29,6 +30,18 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
+     private val _batteryOptimizationIgnored = MutableStateFlow(true)
+     val batteryOptimizationIgnored = _batteryOptimizationIgnored.asStateFlow()
+ 
++    private val _hasOrdinaryProfiles = MutableStateFlow(false)
++    val hasOrdinaryProfiles = _hasOrdinaryProfiles.asStateFlow()
++
++    suspend fun refreshOrdinaryProfilesPresence() {
++        _hasOrdinaryProfiles.value = withContext(Dispatchers.IO) {
++            MmkvManager.decodeAllServerList().any { guid ->
++                val profile = MmkvManager.decodeServerConfig(guid) ?: return@any false
++                !profile.configType.isComplexType()
++            }
++        }
++    }
++
+     suspend fun refreshSystemVpnSettings() {
+         val application = getApplication<Application>()
+         _systemVpnSettingsAvailable.value = withContext(Dispatchers.IO) {
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 4769567..4cea9f0 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -347,7 +347,7 @@
+     <string name="summary_pref_prefer_ipv6">Предпочитать IPv6-адреса при определении доменных имён</string>
+ 
+     <string name="title_pref_remote_dns">Удалённый сервер DNS (UDP/TCP/HTTPS/QUIC) (необязательно)</string>
+-    <string name="title_pref_dns_preset">Основной DNS Xray</string>
++    <string name="title_pref_dns_preset">DNS для обычных профилей</string>
+     <string name="summary_pref_dns_json_profile">Полные JSON-профили используют свои настройки DNS.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 691eda8..5e7e142 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -347,7 +347,7 @@
+     <string name="summary_pref_prefer_ipv6">Prefer IPv6 addresses when resolving domain names</string>
+ 
+     <string name="title_pref_remote_dns">Remote DNS (UDP/TCP/HTTPS/QUIC, optional)</string>
+-    <string name="title_pref_dns_preset">Primary Xray DNS</string>
++    <string name="title_pref_dns_preset">DNS for regular profiles</string>
+     <string name="summary_pref_dns_json_profile">Full JSON profiles use their own DNS settings.</string>
+     <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
+     <string name="dns_preset_google">Google (8.8.8.8)</string>
