@@ -1,0 +1,14 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
+index c4778df..11ee3b3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
+@@ -28,7 +28,8 @@ data class UralServiceCheckResult(
+ object UralServiceCheck {
+     val targets = listOf(
+         UralServiceTarget("chatgpt", "ChatGPT", "https://chatgpt.com/"),
+-        UralServiceTarget("claude", "Claude", "https://claude.ai/"),
++        // claude.ai/ отвечает Cloudflare challenge (403) на обычный запрос; статический файл — 200.
++        UralServiceTarget("claude", "Claude", "https://claude.ai/favicon.ico"),
+         UralServiceTarget("gemini", "Gemini", "https://gemini.google.com/"),
+     )
+ 
