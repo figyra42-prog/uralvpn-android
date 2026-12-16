@@ -12,9 +12,9 @@ install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
 test -n "$install_time"
 adb install -r delivery/UralVPN-universal.apk
 after=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001261 ' <<<"$after"
+grep -Fq 'versionCode=4001262 ' <<<"$after"
 grep -Fq "firstInstallTime=$install_time" <<<"$after"
-echo 'Android accepted the test261 build as an in-place update of 1.2.25.'
+echo 'Android accepted 1.2.26 as an in-place update of 1.2.25.'
 
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
 adb logcat -c
