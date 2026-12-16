@@ -1,0 +1,78 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+index 380a585..ef2a076 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+@@ -72,6 +72,24 @@ fun ImportMenuContent(
+     onSelected = { item -> item.action?.let(onAction) ?: onManualInput() }
+ )
+ 
++@Composable
++fun AddSubscriptionDialog(
++    onDismiss: () -> Unit,
++    onAction: (MainAction) -> Unit,
++    onManualInput: () -> Unit,
++) {
++    SelectListDialog(
++        title = stringResource(R.string.menu_add_subscription),
++        options = ImportMenuAction.entries,
++        optionText = { stringResource(it.labelRes) },
++        onSelected = { item ->
++            onDismiss()
++            item.action?.let(onAction) ?: onManualInput()
++        },
++        onDismiss = onDismiss,
++    )
++}
++
+ @Composable
+ fun ManualProfileTypeDialog(onDismiss: () -> Unit, onAction: (MainAction) -> Unit) {
+     SelectListDialog(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index 206bbe6..b048407 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -115,6 +115,8 @@ fun MainScreen(
+     val drawerFocusRequester = remember { FocusRequester() }
+     val emptyActionFocusRequester = remember { FocusRequester() }
+     var showImportMenu by rememberSaveable { mutableStateOf(false) }
++    var showAddSubscriptionMenu by rememberSaveable { mutableStateOf(false) }
++    var showManualProfileTypes by remember { mutableStateOf(false) }
+     var searchActive by rememberSaveable { mutableStateOf(false) }
+     var locationQuery by rememberSaveable { mutableStateOf("") }
+     var locationFilterName by rememberSaveable { mutableStateOf(LocationFilter.ALL.name) }
+@@ -325,6 +327,22 @@ fun MainScreen(
+     if (shareQRCodeBitmap != null) {
+         QRCodeDialog(bitmap = shareQRCodeBitmap, onDismiss = { onAction(MainAction.DismissQRCodeDialog) })
+     }
++    if (showAddSubscriptionMenu) {
++        AddSubscriptionDialog(
++            onDismiss = { showAddSubscriptionMenu = false },
++            onAction = onAction,
++            onManualInput = {
++                showAddSubscriptionMenu = false
++                showManualProfileTypes = true
++            },
++        )
++    }
++    if (showManualProfileTypes) {
++        ManualProfileTypeDialog(
++            onDismiss = { showManualProfileTypes = false },
++            onAction = onAction,
++        )
++    }
+ 
+     ModalNavigationDrawer(
+         drawerState = drawerState,
+@@ -332,8 +350,10 @@ fun MainScreen(
+             MainDrawerContent(
+                 drawerState = drawerState,
+                 onAddSubscription = {
+-                    scope.launch { drawerState.close() }
+-                    onNavigate(MainDestination.AddSubscription)
++                    scope.launch {
++                        drawerState.close()
++                        showAddSubscriptionMenu = true
++                    }
+                 },
+                 onNavigate = { route ->
+                     scope.launch { drawerState.close() }
