@@ -1,0 +1,205 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+index 1bcce74..54a1eb9 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -1,13 +1,16 @@
+ package com.v2ray.ang.service
+ 
+ import android.app.Service
++import android.content.BroadcastReceiver
+ import android.content.Context
+ import android.content.Intent
++import android.content.IntentFilter
+ import android.net.ConnectivityManager
+ import android.net.Network
+ import android.net.NetworkCapabilities
+ import android.net.NetworkRequest
+ import android.os.IBinder
++import android.os.PowerManager
+ import androidx.core.content.ContextCompat
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+@@ -51,6 +54,13 @@ class UralSmartSelectService : Service() {
+     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+     private var lastNetwork: Network? = null
+     private var hasNetworkBaseline = false
++    private val screenOnReceiver = object : BroadcastReceiver() {
++        override fun onReceive(context: Context?, intent: Intent?) {
++            if (intent?.action == Intent.ACTION_SCREEN_ON) {
++                networkChange.trySend(Unit)
++            }
++        }
++    }
+ 
+     override fun attachBaseContext(newBase: Context?) {
+         super.attachBaseContext(newBase?.let(AppLocaleManager::localizedContext))
+@@ -60,6 +70,7 @@ class UralSmartSelectService : Service() {
+         super.onCreate()
+         CoreNativeManager.initCoreEnv(this)
+         registerNetworkCallback()
++        registerScreenReceiver()
+     }
+ 
+     override fun onBind(intent: Intent?): IBinder? = null
+@@ -67,6 +78,7 @@ class UralSmartSelectService : Service() {
+     override fun onDestroy() {
+         loopJob?.cancel()
+         unregisterNetworkCallback()
++        runCatching { unregisterReceiver(screenOnReceiver) }
+         networkChange.close()
+         scope.cancel()
+         NotificationHelper.stopForeground(this)
+@@ -96,7 +108,7 @@ class UralSmartSelectService : Service() {
+                     } catch (error: Exception) {
+                         LogUtil.e(AppConfig.TAG, "SmartSelect: check failed", error)
+                     }
+-                    val intervalMs = UralSmartSelect.intervalSeconds() * 1000L
++                    val intervalMs = effectiveIntervalMs()
+                     val networkChanged = withTimeoutOrNull(intervalMs) {
+                         networkChange.receive()
+                     } != null
+@@ -245,10 +257,33 @@ class UralSmartSelectService : Service() {
+         connectivityManager = null
+     }
+ 
++    private fun registerScreenReceiver() {
++        runCatching {
++            ContextCompat.registerReceiver(
++                this,
++                screenOnReceiver,
++                IntentFilter(Intent.ACTION_SCREEN_ON),
++                ContextCompat.RECEIVER_NOT_EXPORTED,
++            )
++        }.onFailure { LogUtil.w(AppConfig.TAG, "SmartSelect: screen receiver failed", it) }
++    }
++
++    private fun effectiveIntervalMs(): Long {
++        val base = UralSmartSelect.intervalSeconds() * 1000L
++        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
++        if (powerManager == null || powerManager.isInteractive) return base
++        return minOf(
++            UralSmartSelect.MAX_INTERVAL_SECONDS * 1000L,
++            maxOf(base * SCREEN_OFF_MULTIPLIER, SCREEN_OFF_MIN_INTERVAL_MS),
++        )
++    }
++
+     companion object {
+         private const val INITIAL_DELAY_MS = 10_000L
+         private const val MEASURE_TIMEOUT_MS = 150_000L
+         private const val NETWORK_CHANGE_SETTLE_MS = 1_500L
++        private const val SCREEN_OFF_MULTIPLIER = 3L
++        private const val SCREEN_OFF_MIN_INTERVAL_MS = 15 * 60 * 1000L
+ 
+         fun startIfEnabled(context: Context) {
+             if (!UralSmartSelect.isEnabled()) return
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index 94e292d..97d03ca 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -172,18 +172,30 @@ fun MainScreen(
+     var appReopenTick by remember { mutableIntStateOf(0) }
+     DisposableEffect(Unit) {
+         val owner = ProcessLifecycleOwner.get()
++        mainViewModel.setAppForeground(
++            owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
++        )
+         val observer = LifecycleEventObserver { _, event ->
+             when (event) {
+-                Lifecycle.Event.ON_STOP -> appWasBackgrounded = true
+-                Lifecycle.Event.ON_START -> if (appWasBackgrounded) {
+-                    appWasBackgrounded = false
+-                    appReopenTick++
++                Lifecycle.Event.ON_STOP -> {
++                    appWasBackgrounded = true
++                    mainViewModel.setAppForeground(false)
++                }
++                Lifecycle.Event.ON_START -> {
++                    mainViewModel.setAppForeground(true)
++                    if (appWasBackgrounded) {
++                        appWasBackgrounded = false
++                        appReopenTick++
++                    }
+                 }
+                 else -> Unit
+             }
+         }
+         owner.lifecycle.addObserver(observer)
+-        onDispose { owner.lifecycle.removeObserver(observer) }
++        onDispose {
++            owner.lifecycle.removeObserver(observer)
++            mainViewModel.setAppForeground(false)
++        }
+     }
+     LaunchedEffect(appReopenTick) {
+         if (appReopenTick > 0) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index f3aae78..e283baf 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -131,9 +131,10 @@ class MainViewModel(
+     private var autoPingJob: Job? = null
+     private var pingNetworkVersion = 0L
+     private var lastCompletedPing: AutoPingPolicy.Completed? = null
++    @Volatile
++    private var appForeground: Boolean = false
+ 
+     // ---------- Live speed ----------
+-    private var trafficStatsJob: Job? = null
+     private var lastTrafficAt = 0L
+     private var lastTrafficUp = 0L
+     private var lastTrafficDown = 0L
+@@ -1093,6 +1094,7 @@ class MainViewModel(
+         autoPingJob = viewModelScope.launch {
+             kotlinx.coroutines.delay(delayMillis)
+             autoPingJob = null
++            if (!appForeground) return@launch
+             val groupId = uiState.value.selectedGroupId
+             if (groupId != uiState.value.selectedServerGroupId) return@launch
+             val scope = AutoPingPolicy.Scope(
+@@ -1295,6 +1297,10 @@ class MainViewModel(
+         _uiState.update { it.copy(locateTarget = null) }
+     }
+ 
++    fun setAppForeground(active: Boolean) {
++        appForeground = active
++    }
++
+     // ---------- Running state ----------
+     private fun updateRunningState(
+         running: Boolean,
+@@ -1302,7 +1308,6 @@ class MainViewModel(
+         reportedStartTime: Long? = null,
+     ) {
+         if (!running || clearTestingText) testRequests.invalidateCurrent()
+-        if (running) startTrafficStats() else stopTrafficStats()
+         _uiState.update { state ->
+             val startTime = resolveServiceStartTime(
+                 running = running,
+@@ -1323,27 +1328,7 @@ class MainViewModel(
+         }
+     }
+ 
+-    private fun startTrafficStats() {
+-        if (trafficStatsJob?.isActive == true) return
+-        trafficStatsJob = viewModelScope.launch(ioDispatcher) {
+-            while (isActive) {
+-                dataSource.sendMsg2Service(AppConfig.MSG_QUERY_TRAFFIC_STATS, "")
+-                delay(1000L)
+-            }
+-        }
+-    }
+-
+-    private fun stopTrafficStats() {
+-        trafficStatsJob?.cancel()
+-        trafficStatsJob = null
+-        lastTrafficAt = 0L
+-        lastTrafficUp = 0L
+-        lastTrafficDown = 0L
+-        _uiState.update { it.copy(uplink = 0, downlink = 0) }
+-    }
+-
+     override fun onCleared() {
+-        trafficStatsJob?.cancel()
+         setupGroupJob?.cancel()
+         preloadJob?.cancel()
+         selectedGroupLoadJob?.cancel()
