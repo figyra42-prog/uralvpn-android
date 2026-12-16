@@ -1,0 +1,126 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+index 33f6dec..7277dc6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+@@ -110,25 +110,36 @@ object UralSmartSelect {
+         return trimmed.isEmpty() || trimmed.startsWith("http://") || trimmed.startsWith("https://")
+     }
+ 
+-    fun save(
++    fun saveFlags(
+         enabled: Boolean,
+         preferWhitelist: Boolean,
+         useWhitelist: Boolean,
+-        intervalSeconds: Int,
+-        url: String,
+-        avoidWhitelistOnWifi: Boolean = false,
++        avoidWhitelistOnWifi: Boolean,
+     ): Boolean =
+         runCatching {
+             MmkvManager.encodeSettings(PREF_ENABLED, enabled)
+             MmkvManager.encodeSettings(PREF_PREFER_WHITELIST, preferWhitelist)
+             MmkvManager.encodeSettings(PREF_USE_WHITELIST, useWhitelist)
+             MmkvManager.encodeSettings(PREF_AVOID_WHITELIST_WIFI, avoidWhitelistOnWifi)
++        }.isSuccess
++
++    fun save(
++        enabled: Boolean,
++        preferWhitelist: Boolean,
++        useWhitelist: Boolean,
++        intervalSeconds: Int,
++        url: String,
++        avoidWhitelistOnWifi: Boolean = false,
++    ): Boolean {
++        if (!saveFlags(enabled, preferWhitelist, useWhitelist, avoidWhitelistOnWifi)) return false
++        return runCatching {
+             MmkvManager.encodeSettings(
+                 PREF_INTERVAL,
+                 intervalSeconds.coerceIn(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS).toString(),
+             )
+             MmkvManager.encodeSettings(PREF_URL, url.trim())
+         }.isSuccess
++    }
+ 
+     /** Candidates from the active subscription, excluding Autopilot, hidden/groups and blocked locations. */
+     fun candidates(subscriptionId: String): List<SmartSelectTarget> {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index e5a37c1..9113e28 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -461,7 +461,7 @@ fun MainScreen(
+                     val shortLandscape = containerHeight < 500.dp
+                     val leftPaneWidth = when {
+                         isTv -> 340.dp
+-                        shortLandscape -> if (containerWidth < 720.dp) 220.dp else 280.dp
++                        shortLandscape -> containerWidth * 0.5f
+                         else -> 320.dp
+                     }
+                     val connectDiameter = when {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+index f41ec6b..0a2018c 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+@@ -2,11 +2,12 @@ package com.v2ray.ang.ui.routing
+ 
+ import android.app.Application
+ import com.v2ray.ang.R
++import com.v2ray.ang.core.CoreServiceManager
+ import com.v2ray.ang.handler.MmkvManager
+-import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.handler.SmartSelectLastChoice
+ import com.v2ray.ang.handler.SmartSelectTarget
+ import com.v2ray.ang.handler.UralSmartSelect
++import com.v2ray.ang.service.UralSmartSelectService
+ import com.v2ray.ang.ui.base.BaseViewModel
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+@@ -48,18 +49,41 @@ class UralSmartSelectViewModel(application: Application) : BaseViewModel(applica
+ 
+     fun setEnabled(value: Boolean) {
+         _uiState.value = _uiState.value.copy(enabled = value)
++        persistFlags()
++        val app = getApplication<Application>()
++        if (value) {
++            if (CoreServiceManager.isRunning()) UralSmartSelectService.startIfEnabled(app)
++        } else {
++            UralSmartSelectService.stop(app)
++        }
+     }
+ 
+     fun setPreferWhitelist(value: Boolean) {
+         _uiState.value = _uiState.value.copy(preferWhitelist = value)
++        persistFlags()
+     }
+ 
+     fun setUseWhitelist(value: Boolean) {
+         _uiState.value = _uiState.value.copy(useWhitelist = value)
++        persistFlags()
+     }
+ 
+     fun setAvoidWhitelistOnWifi(value: Boolean) {
+         _uiState.value = _uiState.value.copy(avoidWhitelistOnWifi = value)
++        persistFlags()
++    }
++
++    private fun persistFlags() {
++        val state = _uiState.value
++        if (!UralSmartSelect.saveFlags(
++                state.enabled,
++                state.preferWhitelist,
++                state.useWhitelist,
++                state.avoidWhitelistOnWifi,
++            )
++        ) {
++            toastError(R.string.toast_failure)
++        }
+     }
+ 
+     fun setInterval(value: String) {
+@@ -124,7 +148,6 @@ class UralSmartSelectViewModel(application: Application) : BaseViewModel(applica
+             toastError(R.string.toast_failure)
+             return false
+         }
+-        SettingsChangeManager.makeRestartService()
+         toastSuccess(R.string.toast_success)
+         return true
+     }
