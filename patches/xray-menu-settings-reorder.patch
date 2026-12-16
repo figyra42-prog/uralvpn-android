@@ -1,0 +1,403 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+index 6d560ad..b2eabc5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+@@ -17,7 +17,6 @@ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.ModalDrawerSheet
+ import androidx.compose.material3.NavigationDrawerItem
+ import androidx.compose.material3.NavigationDrawerItemDefaults
+-import androidx.compose.material3.Switch
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+@@ -53,8 +52,8 @@ enum class MainDestination(@DrawableRes val iconRes: Int, @StringRes val labelRe
+ 
+ private val topItems = listOf(
+     MainDestination.Home,
+-    MainDestination.AddSubscription,
+     MainDestination.Subscriptions,
++    MainDestination.AddSubscription,
+     MainDestination.Routing,
+     MainDestination.ServiceCheck,
+     MainDestination.Settings
+@@ -62,7 +61,6 @@ private val topItems = listOf(
+ 
+ private val bottomItems = listOf(
+     MainDestination.CheckUpdate,
+-    MainDestination.Notifications,
+     MainDestination.UralVpnSite,
+     MainDestination.About
+ )
+@@ -76,8 +74,6 @@ private val moreItems = listOf(
+ @Composable
+ fun MainDrawerContent(
+     drawerState: DrawerState,
+-    startOnBoot: Boolean,
+-    onStartOnBootChange: (Boolean) -> Unit,
+     onAddSubscription: () -> Unit,
+     onNavigate: (MainDestination) -> Unit,
+     firstItemFocusRequester: FocusRequester? = null,
+@@ -116,11 +112,6 @@ fun MainDrawerContent(
+                 )
+             }
+ 
+-            DrawerAutostartItem(
+-                startOnBoot = startOnBoot,
+-                onStartOnBootChange = onStartOnBootChange
+-            )
+-
+             bottomItems.forEach { item ->
+                 DrawerItem(item, onAddSubscription, onNavigate)
+             }
+@@ -174,41 +165,3 @@ private fun DrawerItem(
+     )
+ }
+ 
+-@Composable
+-private fun DrawerAutostartItem(
+-    startOnBoot: Boolean,
+-    onStartOnBootChange: (Boolean) -> Unit,
+-) {
+-    var focused by remember { mutableStateOf(false) }
+-    NavigationDrawerItem(
+-        label = { Text(stringResource(R.string.menu_autostart)) },
+-        selected = false,
+-        onClick = { onStartOnBootChange(!startOnBoot) },
+-        icon = {
+-            Icon(
+-                painterResource(R.drawable.ic_power_24dp),
+-                contentDescription = null
+-            )
+-        },
+-        badge = {
+-            Switch(
+-                checked = startOnBoot,
+-                onCheckedChange = onStartOnBootChange
+-            )
+-        },
+-        modifier = Modifier
+-            .padding(NavigationDrawerItemDefaults.ItemPadding)
+-            .onFocusChanged { focused = it.isFocused }
+-            .then(
+-                if (focused) {
+-                    Modifier.border(
+-                        2.dp,
+-                        MaterialTheme.colorScheme.primary,
+-                        RoundedCornerShape(28.dp)
+-                    )
+-                } else {
+-                    Modifier
+-                }
+-            )
+-    )
+-}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index 9113e28..206bbe6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -331,8 +331,6 @@ fun MainScreen(
+         drawerContent = {
+             MainDrawerContent(
+                 drawerState = drawerState,
+-                startOnBoot = uiState.startOnBoot,
+-                onStartOnBootChange = { onAction(MainAction.SetStartOnBoot(it)) },
+                 onAddSubscription = {
+                     scope.launch { drawerState.close() }
+                     onNavigate(MainDestination.AddSubscription)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index 8d05bfc..d105476 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -112,12 +112,6 @@ fun UralRoutingScreen(
+                 subtitle = stringResource(R.string.routing_apps_summary),
+                 onClick = onAppsClick
+             )
+-            SettingsMenuItem(
+-                icon = painterResource(R.drawable.ic_link_24dp),
+-                title = stringResource(R.string.routing_chain_title),
+-                subtitle = stringResource(R.string.routing_chain_summary),
+-                onClick = onChainClick
+-            )
+             SettingsMenuItem(
+                 icon = painterResource(R.drawable.ic_link_24dp),
+                 title = stringResource(R.string.routing_profiles_title),
+@@ -153,6 +147,17 @@ fun UralRoutingScreen(
+                 checked = uiState.fakeDnsEnabled,
+                 onCheckedChange = onFakeDnsChange
+             )
++            Text(
++                text = stringResource(R.string.menu_more),
++                style = MaterialTheme.typography.titleMedium,
++                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
++            )
++            SettingsMenuItem(
++                icon = painterResource(R.drawable.ic_link_24dp),
++                title = stringResource(R.string.routing_chain_title),
++                subtitle = stringResource(R.string.routing_chain_summary),
++                onClick = onChainClick
++            )
+             Text(
+                 text = stringResource(R.string.routing_sites_title),
+                 style = MaterialTheme.typography.titleMedium,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 1ccbed3..5ca9c52 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -125,6 +125,17 @@ class SettingsActivity : BaseComponentActivity() {
+         toastError(R.string.toast_battery_settings_unavailable)
+     }
+ 
++    private fun openNotificationSettings() {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++            startActivity(
++                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
++                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
++            )
++        } else {
++            toastError(R.string.toast_failure)
++        }
++    }
++
+     @Composable
+     override fun ScreenContent() {
+         val alwaysOnState by viewModel.alwaysOnState.collectAsStateWithLifecycle()
+@@ -139,6 +150,7 @@ class SettingsActivity : BaseComponentActivity() {
+             onModeHelpClicked = { Utils.openUri(this, AppConfig.APP_WIKI_MODE) },
+             onSystemVpnSettingsClicked = ::openSystemVpnSettings,
+             onBatteryOptimizationClicked = ::openBatteryOptimizationSettings,
++            onNotificationsClicked = ::openNotificationSettings,
+         )
+     }
+ }
+@@ -154,12 +166,15 @@ fun SettingsScreen(
+     onModeHelpClicked: () -> Unit,
+     onSystemVpnSettingsClicked: () -> Unit,
+     onBatteryOptimizationClicked: () -> Unit,
++    onNotificationsClicked: () -> Unit = {},
+ ) {
+     val scrollState = rememberScrollState()
+     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+     val systemVpnSettingsAvailable by viewModel.systemVpnSettingsAvailable.collectAsStateWithLifecycle()
+     var uiSettingsExpanded by rememberSaveable { mutableStateOf(true) }
+     var vpnSettingsExpanded by rememberSaveable { mutableStateOf(true) }
++    var notificationsSettingsExpanded by rememberSaveable { mutableStateOf(true) }
++    var privacySettingsExpanded by rememberSaveable { mutableStateOf(true) }
+     var developerExpanded by rememberSaveable { mutableStateOf(true) }
+     var devMode by rememberSaveable { mutableStateOf(false) }
+     var versionTaps by rememberSaveable { mutableStateOf(0) }
+@@ -167,7 +182,7 @@ fun SettingsScreen(
+     var muxSettingsExpanded by rememberSaveable { mutableStateOf(false) }
+     var fragmentSettingsExpanded by rememberSaveable { mutableStateOf(false) }
+     var observatorySettingsExpanded by rememberSaveable { mutableStateOf(false) }
+-    var advancedSettingsExpanded by rememberSaveable { mutableStateOf(true) }
++    var advancedSettingsExpanded by rememberSaveable { mutableStateOf(false) }
+     var modeSettingsExpanded by rememberSaveable { mutableStateOf(true) }
+ 
+     var killSwitch by rememberMmkvBool(AppConfig.PREF_KILL_SWITCH, false)
+@@ -319,55 +334,6 @@ fun SettingsScreen(
+                     )
+                 }
+             }
+-            CollapsiblePreferenceGroupHeader(
+-                title = stringResource(R.string.title_ui_settings),
+-                expanded = uiSettingsExpanded,
+-                onExpandedChange = { uiSettingsExpanded = it }
+-            )
+-            if (uiSettingsExpanded) {
+-                SettingsSwitchItem(
+-                    title = stringResource(R.string.title_pref_speed_enabled),
+-                    summary = stringResource(R.string.summary_pref_speed_enabled),
+-                    checked = speedEnabled,
+-                    onCheckedChange = { speedEnabled = it }
+-                )
+-                SettingsSwitchItem(
+-                    title = stringResource(R.string.title_pref_confirm_remove),
+-                    summary = stringResource(R.string.summary_pref_confirm_remove),
+-                    checked = confirmRemove,
+-                    onCheckedChange = { confirmRemove = it }
+-                )
+-                SettingsSwitchItem(
+-                    title = stringResource(R.string.title_pref_double_column_display),
+-                    summary = stringResource(R.string.summary_pref_double_column_display),
+-                    checked = doubleColumnDisplay,
+-                    onCheckedChange = {
+-                        doubleColumnDisplay = it
+-                        SettingsChangeManager.makeSetupGroupTab()
+-                    }
+-                )
+-                SettingsListItem(
+-                    title = stringResource(R.string.title_language),
+-                    entries = languageEntries,
+-                    values = languageValues,
+-                    selectedValue = language,
+-                    onSelected = {
+-                        language = it
+-                        AppLocaleManager.setApplicationLanguage(it)
+-                    }
+-                )
+-                SettingsListItem(
+-                    title = stringResource(R.string.title_pref_ui_mode_night),
+-                    entries = uiModeNightEntries,
+-                    values = uiModeNightValues,
+-                    selectedValue = uiModeNight,
+-                    onSelected = {
+-                        uiModeNight = it
+-                        ThemeManager.setThemeMode(it)
+-                    }
+-                )
+-            }
+-
+             CollapsiblePreferenceGroupHeader(
+                 title = stringResource(R.string.title_vpn_settings),
+                 expanded = vpnSettingsExpanded,
+@@ -413,17 +379,100 @@ fun SettingsScreen(
+                     )
+                 }
+                 SettingsSwitchItem(
+-                    title = stringResource(R.string.title_pref_ipv6_enabled),
+-                    summary = stringResource(R.string.summary_pref_ipv6_enabled),
+-                    checked = ipv6Enabled,
+-                    onCheckedChange = { ipv6Enabled = it }
++                    title = stringResource(R.string.menu_autostart),
++                    summary = stringResource(R.string.summary_pref_autostart),
++                    checked = isBooted,
++                    onCheckedChange = { isBooted = it }
++                )
++            }
++
++            CollapsiblePreferenceGroupHeader(
++                title = stringResource(R.string.title_ui_settings),
++                expanded = uiSettingsExpanded,
++                onExpandedChange = { uiSettingsExpanded = it }
++            )
++            if (uiSettingsExpanded) {
++                SettingsListItem(
++                    title = stringResource(R.string.title_language),
++                    entries = languageEntries,
++                    values = languageValues,
++                    selectedValue = language,
++                    onSelected = {
++                        language = it
++                        AppLocaleManager.setApplicationLanguage(it)
++                    }
++                )
++                SettingsListItem(
++                    title = stringResource(R.string.title_pref_ui_mode_night),
++                    entries = uiModeNightEntries,
++                    values = uiModeNightValues,
++                    selectedValue = uiModeNight,
++                    onSelected = {
++                        uiModeNight = it
++                        ThemeManager.setThemeMode(it)
++                    }
++                )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_double_column_display),
++                    summary = stringResource(R.string.summary_pref_double_column_display),
++                    checked = doubleColumnDisplay,
++                    onCheckedChange = {
++                        doubleColumnDisplay = it
++                        SettingsChangeManager.makeSetupGroupTab()
++                    }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_confirm_remove),
++                    summary = stringResource(R.string.summary_pref_confirm_remove),
++                    checked = confirmRemove,
++                    onCheckedChange = { confirmRemove = it }
++                )
++            }
++
++            CollapsiblePreferenceGroupHeader(
++                title = stringResource(R.string.title_notifications_settings),
++                expanded = notificationsSettingsExpanded,
++                onExpandedChange = { notificationsSettingsExpanded = it }
++            )
++            if (notificationsSettingsExpanded) {
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_speed_enabled),
++                    summary = stringResource(R.string.summary_pref_speed_enabled),
++                    checked = speedEnabled,
++                    onCheckedChange = { speedEnabled = it }
++                )
++                SettingsMenuItem(
++                    title = stringResource(R.string.title_system_notifications),
++                    onClick = onNotificationsClicked
++                )
++            }
++
++            CollapsiblePreferenceGroupHeader(
++                title = stringResource(R.string.title_privacy_settings),
++                expanded = privacySettingsExpanded,
++                onExpandedChange = { privacySettingsExpanded = it }
++            )
++            if (privacySettingsExpanded) {
+                 SettingsSwitchItem(
+                     title = stringResource(R.string.title_pref_sub_send_hwid),
+                     summary = stringResource(R.string.summary_pref_sub_send_hwid),
+                     checked = sendHwid,
+                     onCheckedChange = { sendHwid = it }
+                 )
++            }
++
++            CollapsiblePreferenceGroupHeader(
++                title = stringResource(R.string.title_advanced_settings),
++                expanded = advancedSettingsExpanded,
++                onExpandedChange = { advancedSettingsExpanded = it }
++            )
++            if (advancedSettingsExpanded) {
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_ipv6_enabled),
++                    summary = stringResource(R.string.summary_pref_ipv6_enabled),
++                    checked = ipv6Enabled,
++                    onCheckedChange = { ipv6Enabled = it }
++                )
+                 SettingsSwitchItem(
+                     title = stringResource(R.string.title_pref_use_hev_tunnel),
+                     summary = stringResource(R.string.summary_pref_use_hev_tunnel),
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 4cea9f0..3e1558e 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -267,7 +267,7 @@
+     <string name="other_subscription_switch">Нажмите, чтобы переключиться</string>
+     <string name="menu_home">Главная</string>
+     <string name="menu_add_subscription">Добавить подписку</string>
+-    <string name="menu_my_subscription">Моя подписка</string>
++    <string name="menu_my_subscription">Мои подписки</string>
+     <string name="menu_apps">Прокси по приложениям</string>
+     <string name="menu_logs">Логи</string>
+     <string name="menu_autostart">Автозапуск</string>
+@@ -849,4 +849,9 @@
+     <string name="main_welcome_phone_hint">Скопируйте ссылку на подписку в боте или на сайте UralVPN и нажмите «Импорт из буфера обмена». QR-код подойдёт из Happ, INCY или с сайта.</string>
+     <string name="title_sub_add">Добавить подписку</string>
+     <string name="title_sub_edit">Подписка</string>
++    <string name="title_notifications_settings">Уведомления</string>
++    <string name="title_system_notifications">Настройки уведомлений Android</string>
++    <string name="title_privacy_settings">Приватность</string>
++    <string name="title_advanced_settings">Дополнительно</string>
++    <string name="summary_pref_autostart">Подключать VPN после перезагрузки устройства</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 5e7e142..c0fd422 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -267,7 +267,7 @@
+     <string name="other_subscription_switch">Tap to switch</string>
+     <string name="menu_home">Home</string>
+     <string name="menu_add_subscription">Add subscription</string>
+-    <string name="menu_my_subscription">My subscription</string>
++    <string name="menu_my_subscription">My subscriptions</string>
+     <string name="menu_apps">Per-app proxy</string>
+     <string name="menu_logs">Logs</string>
+     <string name="menu_autostart">Autostart</string>
+@@ -843,4 +843,9 @@
+     <string name="main_welcome_phone_hint">Copy the subscription link from the UralVPN bot or website and tap “Import from Clipboard”. A QR code works from Happ, INCY, or the website.</string>
+     <string name="title_sub_add">Add subscription</string>
+     <string name="title_sub_edit">Subscription</string>
++    <string name="title_notifications_settings">Notifications</string>
++    <string name="title_system_notifications">Android notification settings</string>
++    <string name="title_privacy_settings">Privacy</string>
++    <string name="title_advanced_settings">Advanced</string>
++    <string name="summary_pref_autostart">Connect VPN after device reboot</string>
+ </resources>
