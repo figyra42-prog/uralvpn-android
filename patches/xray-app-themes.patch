@@ -11,7 +11,7 @@ index 2ad4300..a9919ec 100644
      const val PREF_IPV6_ENABLED = "pref_ipv6_enabled"
      const val PREF_PREFER_IPV6 = "pref_prefer_ipv6"
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
-index f784827..4bf4e1e 100644
+index f784827..a66faab 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
 @@ -97,6 +97,155 @@ private val DarkColor = darkColorScheme(
@@ -204,10 +204,22 @@ index f784827..4bf4e1e 100644
          _dynamicColorEnabled.value =
              MmkvManager.decodeSettingsBool(AppConfig.PREF_DYNAMIC_COLOR, true)
      }
-@@ -156,17 +318,27 @@ fun resolveDarkTheme(): Boolean {
+@@ -156,17 +318,39 @@ fun resolveDarkTheme(): Boolean {
  }
  
  val LocalDarkTheme = compositionLocalOf { false }
++fun appThemeButtonAccent(themeStyle: String): Color? = when (themeStyle) {
++    "pink" -> Color(0xFFD63384)
++    "site" -> Color(0xFF4F5D32)
++    else -> null
++}
++
++fun appThemeButtonContentColor(themeStyle: String): Color? = when (themeStyle) {
++    "pink" -> Color.White
++    "site" -> Color(0xFFF8F2E4)
++    else -> null
++}
++
 +val LocalAppTheme = compositionLocalOf { "default" }
  
  // Like the old app: lime at good ping in the dark theme, green in the light one.
@@ -234,7 +246,7 @@ index f784827..4bf4e1e 100644
      val snackbarController = rememberAppSnackbarController()
  
      val view = LocalView.current
-@@ -183,6 +355,7 @@ fun AppTheme(
+@@ -183,6 +367,7 @@ fun AppTheme(
  
      CompositionLocalProvider(
          LocalDarkTheme provides darkTheme,
@@ -243,24 +255,28 @@ index f784827..4bf4e1e 100644
      ) {
          MaterialTheme(
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
-index b352bcb..4160b3f 100644
+index b352bcb..2658feb 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ConnectButton.kt
-@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
+@@ -36,6 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
  import androidx.compose.ui.unit.Dp
  import androidx.compose.ui.unit.dp
  import com.v2ray.ang.R
 +import com.v2ray.ang.ui.compose.LocalAppTheme
++import com.v2ray.ang.ui.compose.appThemeButtonAccent
++import com.v2ray.ang.ui.compose.appThemeButtonContentColor
  import kotlinx.coroutines.delay
  import kotlin.math.roundToInt
  
-@@ -47,34 +48,51 @@ fun ConnectButton(
+@@ -47,34 +50,54 @@ fun ConnectButton(
      modifier: Modifier = Modifier,
      diameter: Dp = 196.dp,
  ) {
 +    val appTheme = LocalAppTheme.current
 +    val isDefaultTheme = appTheme == "default"
 +    val scheme = MaterialTheme.colorScheme
++    val customAccent = appThemeButtonAccent(appTheme)
++    val customContent = appThemeButtonContentColor(appTheme)
      val innerBrush = if (isRunning) {
 -        Brush.radialGradient(
 -            colorStops = arrayOf(
@@ -285,7 +301,7 @@ index b352bcb..4160b3f 100644
              )
 -        )
 +        } else {
-+            themeButtonBrush(scheme.primary)
++            themeButtonBrush(customAccent ?: scheme.primary)
 +        }
      } else {
 -        Brush.radialGradient(
@@ -311,17 +327,18 @@ index b352bcb..4160b3f 100644
              )
 -        )
 +        } else {
-+            themeButtonBrush(lerp(scheme.primary, scheme.surfaceVariant, 0.62f))
++            val idleBase = if (appTheme == "pink") Color(0xFF8A6175) else Color(0xFF706A58)
++            themeButtonBrush(idleBase)
 +        }
 +    }
 +    val glow = if (isRunning) {
 +        if (isDefaultTheme) Color(0xFFC6FF3D).copy(alpha = 0.40f)
-+        else scheme.primary.copy(alpha = 0.38f)
++        else (customAccent ?: scheme.primary).copy(alpha = 0.34f)
 +    } else Color.Black.copy(alpha = 0.60f)
 +    val textColor = if (isRunning) {
-+        if (isDefaultTheme) Color(0xFF1C2A00) else scheme.onPrimary
++        if (isDefaultTheme) Color(0xFF1C2A00) else (customContent ?: scheme.onPrimary)
 +    } else {
-+        if (isDefaultTheme) Color(0xFFE2E0EA) else scheme.onSurface
++        if (isDefaultTheme) Color(0xFFE2E0EA) else (customContent ?: scheme.onSurface)
      }
 -    val glow = if (isRunning) Color(0xFFC6FF3D).copy(alpha = 0.40f)
 -    else Color.Black.copy(alpha = 0.60f)
@@ -329,50 +346,53 @@ index b352bcb..4160b3f 100644
      val ringBase = MaterialTheme.colorScheme.surfaceContainerHighest
      val ringDark = lerp(ringBase, Color.Black, 0.45f)
      val ringMid = lerp(ringBase, Color.Black, 0.15f)
-@@ -199,3 +217,14 @@ private fun DeepPowerIcon(tint: Color, sizeDp: Int) {
+@@ -199,3 +222,14 @@ private fun DeepPowerIcon(tint: Color, sizeDp: Int) {
          )
      }
  }
 +
 +private fun themeButtonBrush(base: Color): Brush = Brush.radialGradient(
 +    colorStops = arrayOf(
-+        0.00f to lerp(base, Color.White, 0.36f),
-+        0.28f to lerp(base, Color.White, 0.12f),
++        0.00f to lerp(base, Color.White, 0.22f),
++        0.30f to lerp(base, Color.White, 0.07f),
 +        0.55f to base,
-+        0.78f to lerp(base, Color.Black, 0.24f),
-+        0.94f to lerp(base, Color.Black, 0.42f),
-+        1.00f to lerp(base, Color.Black, 0.52f)
++        0.78f to lerp(base, Color.Black, 0.20f),
++        0.94f to lerp(base, Color.Black, 0.36f),
++        1.00f to lerp(base, Color.Black, 0.44f)
 +    )
 +)
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainBottomBar.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainBottomBar.kt
-index 85d36da..5092cd5 100644
+index 85d36da..6a67945 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainBottomBar.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainBottomBar.kt
-@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
+@@ -36,6 +36,9 @@ import androidx.compose.ui.semantics.semantics
  import androidx.compose.ui.unit.dp
  import com.v2ray.ang.R
  import com.v2ray.ang.ui.compose.AppDivider
 +import com.v2ray.ang.ui.compose.LocalAppTheme
++import com.v2ray.ang.ui.compose.appThemeButtonAccent
++import com.v2ray.ang.ui.compose.appThemeButtonContentColor
  import com.v2ray.ang.ui.compose.colorFabActive
  import com.v2ray.ang.ui.compose.colorFabInactiveDark
  import com.v2ray.ang.ui.compose.colorFabInactiveLight
-@@ -83,6 +84,15 @@ fun MainBottomBar(
+@@ -83,6 +86,16 @@ fun MainBottomBar(
                  )
              }
          }
 +        val appTheme = LocalAppTheme.current
-+        val customActive = isRunning && appTheme != "default"
++        val customAccent = appThemeButtonAccent(appTheme)
++        val customActive = isRunning && customAccent != null
 +        val fabContainer = when {
-+            customActive -> MaterialTheme.colorScheme.primary
++            customActive -> customAccent!!
 +            isRunning -> colorFabActive
 +            isDarkTheme -> colorFabInactiveDark
 +            else -> colorFabInactiveLight
 +        }
-+        val fabContent = if (customActive) MaterialTheme.colorScheme.onPrimary else Color.White
++        val fabContent = if (customActive) appThemeButtonContentColor(appTheme) ?: Color.White else Color.White
          FloatingActionButton(
              onClick = {
                  if (!isRunning) {
-@@ -100,9 +110,8 @@ fun MainBottomBar(
+@@ -100,9 +113,8 @@ fun MainBottomBar(
                  .padding(end = 24.dp)
                  .offset(y = (-28).dp)
                  .navigationBarsPadding(),
@@ -384,7 +404,7 @@ index 85d36da..5092cd5 100644
          ) {
              Icon(
                  painter = if (isRunning) painterResource(R.drawable.ic_stop_24dp)
-@@ -110,7 +119,7 @@ fun MainBottomBar(
+@@ -110,7 +122,7 @@ fun MainBottomBar(
                  contentDescription = stringResource(
                      if (isRunning) R.string.acc_stop else R.string.acc_start
                  ),
