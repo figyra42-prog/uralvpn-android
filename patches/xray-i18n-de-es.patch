@@ -1,0 +1,1657 @@
+diff --git a/V2rayNG/app/build.gradle.kts b/V2rayNG/app/build.gradle.kts
+index bf640f1..5596163 100644
+--- a/V2rayNG/app/build.gradle.kts
++++ b/V2rayNG/app/build.gradle.kts
+@@ -169,7 +169,9 @@ android {
+             "ar",
+             "az",
+             "bn",
+-            "bqi-rIR"
++            "bqi-rIR",
++            "de",
++            "es"
+         )
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/enums/Language.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/enums/Language.kt
+index e79f822..2db68de 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/enums/Language.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/enums/Language.kt
+@@ -14,7 +14,9 @@ enum class Language(val code: String, val languageTag: String) {
+     ARABIC("ar", "ar"),
+     AZERBAIJANI("az", "az"),
+     BANGLA("bn", "bn"),
+-    BAKHTIARI("bqi-rIR", "bqi-IR");
++    BAKHTIARI("bqi-rIR", "bqi-IR"),
++    GERMAN("de", "de"),
++    SPANISH("es", "es");
+ 
+     val locale: Locale?
+         get() = languageTag.takeIf { it.isNotEmpty() }?.let(Locale::forLanguageTag)
+@@ -52,6 +54,8 @@ enum class Language(val code: String, val languageTag: String) {
+                 "az" -> AZERBAIJANI
+                 "bn" -> BANGLA
+                 "bqi" -> BAKHTIARI
++                "de" -> GERMAN
++                "es" -> SPANISH
+                 else -> AUTO
+             }
+         }
+diff --git a/V2rayNG/app/src/main/res/values-de/strings.xml b/V2rayNG/app/src/main/res/values-de/strings.xml
+new file mode 100644
+index 0000000..1795158
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-de/strings.xml
+@@ -0,0 +1,792 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="app_name" translatable="false">UralVPN</string>
++    <string name="app_widget_name">Umschalten</string>
++    <string name="app_tile_name">Umschalten</string>
++    <string name="app_tile_first_use">Füge ein Profil in der App hinzu, bevor du diese Funktion nutzt.</string>
++    <string name="navigation_drawer_open">Navigationsmenü öffnen</string>
++    <string name="navigation_drawer_close">Navigationsmenü schließen</string>
++    <string name="migration_success">Daten wurden erfolgreich migriert!</string>
++    <string name="action_stop_service">Dienst stoppen</string>
++    <string name="action_ok">OK</string>
++    <string name="action_cancel">Abbrechen</string>
++    <string name="migration_fail">Datenmigration fehlgeschlagen!</string>
++    <string name="pull_down_to_refresh">Zum Aktualisieren nach unten ziehen!</string>
++    <string name="notification_channel_service">UralVPN-Dienst</string>
++    <string name="notification_channel_subscription_updates">Abonnement-Updates</string>
++    <string name="notification_channel_connection_checks">Verbindungsprüfungen</string>
++    <string name="notification_action_stop_v2ray">Stoppen</string>
++    <string name="toast_permission_denied">Berechtigung verweigert</string>
++    <string name="toast_permission_denied_notification">Benachrichtigungsberechtigung verweigert</string>
++    <string name="notification_action_more">Tippen für mehr</string>
++    <string name="toast_services_start">Dienst wird gestartet</string>
++    <string name="toast_services_stop">Dienst wird gestoppt</string>
++    <string name="toast_services_success">Dienst erfolgreich gestartet</string>
++    <string name="toast_services_failure">Dienst konnte nicht gestartet werden</string>
++    <string name="toast_local_proxy_port_busy">Port %1$d ist belegt. Wähle in den VPN-Einstellungen einen anderen lokalen Proxy-Port und verbinde dich erneut.</string>
++    <string name="toast_vless_encryption_required">Xray hat dieses VLESS-Profil abgelehnt, weil es keine Verschlüsselung enthält. Fordere beim Anbieter ein sicheres Profil an.</string>
++    <string name="toast_proxy_chain_incomplete">Die Proxy-Kette ist unvollständig. Prüfe alle ihre Profile.</string>
++    <string name="import_amnezia_unsupported">AmneziaWG-Konfigurationen werden nicht unterstützt.</string>
++    <string name="title_server">Konfiguration</string>
++    <string name="menu_item_add_config">Konfiguration hinzufügen</string>
++    <string name="menu_item_save_config">Konfiguration speichern</string>
++    <string name="menu_item_edit_config">Konfiguration bearbeiten</string>
++    <string name="menu_item_del_config">Konfiguration löschen</string>
++    <string name="menu_item_import_config_qrcode">Aus QR-Code importieren</string>
++    <string name="menu_item_import_config_clipboard">Aus der Zwischenablage importieren</string>
++    <string name="menu_item_import_config_local">Aus lokaler Datei importieren</string>
++    <string name="menu_item_import_config_manual">Manuelle Eingabe</string>
++    <string name="menu_item_import_config_policy_group">[Richtliniengruppe] hinzufügen</string>
++    <string name="menu_item_import_config_proxy_chain">[Proxy-Kette] hinzufügen</string>
++    <string name="menu_item_import_config_manually_vmess">[VMess] hinzufügen</string>
++    <string name="menu_item_import_config_manually_vless">[VLESS] hinzufügen</string>
++    <string name="menu_item_import_config_manually_ss">[Shadowsocks] hinzufügen</string>
++    <string name="menu_item_import_config_manually_socks">[SOCKS] hinzufügen</string>
++    <string name="menu_item_import_config_manually_http">[HTTP] hinzufügen</string>
++    <string name="menu_item_import_config_manually_trojan">[Trojan] hinzufügen</string>
++    <string name="menu_item_import_config_manually_wireguard">[WireGuard] hinzufügen</string>
++    <string name="menu_item_import_config_manually_hysteria2">[Hysteria2] hinzufügen</string>
++    <string name="confirm_delete_visible_profiles">Möchtest du wirklich alle derzeit angezeigten Profile löschen?</string>
++    <string name="confirm_delete_duplicate_profiles">Möchtest du wirklich alle derzeit angezeigten doppelten Profile löschen?</string>
++    <string name="confirm_delete_invalid_profiles">Teste die Profile zuerst. Möchtest du wirklich alle derzeit angezeigten ungültigen Profile löschen?</string>
++    <string name="confirm_delete_profile">Möchtest du dieses Profil wirklich löschen?</string>
++    <string name="confirm_delete_policy_group">Möchtest du diese Richtliniengruppe wirklich löschen?</string>
++    <string name="confirm_delete_proxy_chain_member">Möchtest du dieses Mitglied der Kette wirklich löschen?</string>
++    <string name="confirm_delete_subscription_group">Möchtest du diese Abonnementgruppe wirklich löschen?</string>
++    <string name="server_lab_remarks">Bemerkung</string>
++    <string name="server_lab_address">Adresse</string>
++    <string name="server_lab_port">Port</string>
++    <string name="server_lab_id">ID</string>
++    <string name="server_lab_alterid">alterId</string>
++    <string name="server_lab_security">Sicherheit</string>
++    <string name="server_lab_network">Netzwerk</string>
++    <string name="server_lab_more_function">Transport</string>
++    <string name="server_lab_head_type">Header-Typ</string>
++    <string name="server_lab_mode_type">gRPC-Modus</string>
++    <string name="server_lab_request_host">Host</string>
++    <string name="server_lab_request_host_http">HTTP-Host</string>
++    <string name="server_lab_request_host_ws">WS-Host</string>
++    <string name="server_lab_request_host_httpupgrade">HTTPUpgrade-Host</string>
++    <string name="server_lab_request_host_xhttp">xHTTP-Host</string>
++    <string name="server_lab_request_host_h2">H2-Host</string>
++    <string name="server_lab_request_host_quic">QUIC-Sicherheit</string>
++    <string name="server_lab_request_host_grpc">gRPC-Autorität</string>
++    <string name="server_lab_path">Pfad</string>
++    <string name="server_lab_path_ws">WS-Pfad</string>
++    <string name="server_lab_path_httpupgrade">HTTPUpgrade-Pfad</string>
++    <string name="server_lab_path_xhttp">xHTTP-Pfad</string>
++    <string name="server_lab_path_h2">H2-Pfad</string>
++    <string name="server_lab_path_quic">QUIC-Schlüssel</string>
++    <string name="server_lab_path_kcp">KCP-Seed</string>
++    <string name="server_lab_path_grpc">gRPC serviceName</string>
++    <string name="server_lab_stream_security" translatable="false">TLS</string>
++    <string name="server_lab_stream_fingerprint">Fingerprint</string>
++    <string name="server_lab_stream_alpn" translatable="false">ALPN</string>
++    <string name="server_lab_allow_insecure">allowInsecure</string>
++    <string name="server_lab_sni" translatable="false">SNI</string>
++    <string name="server_lab_address3">Adresse</string>
++    <string name="server_lab_port3">Port</string>
++    <string name="server_lab_id3">Passwort</string>
++    <string name="server_lab_security3">Sicherheit</string>
++    <string name="server_lab_id4">Passwort (optional)</string>
++    <string name="server_lab_security4">Benutzer (optional)</string>
++    <string name="server_lab_encryption">Verschlüsselung</string>
++    <string name="server_lab_flow">Flow</string>
++    <string name="server_lab_public_key">PublicKey</string>
++    <string name="server_lab_preshared_key">PreSharedKey (optional)</string>
++    <string name="server_lab_short_id">ShortId</string>
++    <string name="server_lab_spider_x" translatable="false">SpiderX</string>
++    <string name="server_lab_mldsa65_verify" translatable="false">mldsa65Verify</string>
++    <string name="server_lab_secret_key">SecretKey</string>
++    <string name="server_lab_reserved">Reserviert (optional, durch Kommas getrennt)</string>
++    <string name="server_lab_local_address">Lokale Adresse (optional IPv4/IPv6, durch Kommas getrennt)</string>
++    <string name="server_lab_local_mtu">MTU (optional, Standard 1420)</string>
++    <string name="server_lab_remote_dns">remoteDNS (optional, IPv4/IPv6 durch Kommas getrennt)</string>
++    <string name="server_lab_remote_dns_hint">Wenn leer, wird %1$s verwendet. IPv6-Adressen werden nur bei aktiviertem IPv6 genutzt.</string>
++    <string name="server_lab_kcp_mtu">mKCP-MTU (optional, Standard 1350)</string>
++    <string name="server_lab_kcp_tti">mKCP-TTI (optional, Standard 50 ms)</string>
++    <string name="toast_success">Erfolg</string>
++    <string name="toast_failure">Fehler</string>
++    <string name="toast_none_data">Keine Daten verfügbar</string>
++    <string name="toast_incorrect_protocol">Falsches Protokoll</string>
++    <string name="toast_decoding_failed">Dekodierung fehlgeschlagen</string>
++    <string name="title_file_chooser">Konfiguration auswählen</string>
++    <string name="toast_require_file_manager">Bitte einen Dateimanager installieren.</string>
++    <string name="server_customize_config">Konfiguration anpassen</string>
++    <string name="toast_config_file_invalid">Ungültige Konfiguration</string>
++    <string name="server_lab_content">Inhalt</string>
++    <string name="toast_none_data_clipboard">Die Zwischenablage enthält keine Daten</string>
++    <string name="toast_invalid_url">Ungültige URL</string>
++    <string name="toast_insecure_url_protocol">Keine unsichere HTTP-Abonnement-URL verwenden</string>
++    <string name="server_lab_need_inbound">Der Inbound-Port muss mit den Einstellungen übereinstimmen</string>
++    <string name="toast_malformed_json">Ungültige Konfiguration.</string>
++    <string name="server_lab_request_host6">Host (SNI) (optional)</string>
++    <string name="toast_action_not_allowed">Aktion nicht erlaubt</string>
++    <string name="server_obfs_password">Obfs-Passwort</string>
++    <string name="server_lab_port_hop">Port-Hopping (überschreibt den Port)</string>
++    <string name="server_lab_port_hop_interval">Port-Hopping-Intervall (Sekunden)</string>
++    <string name="server_lab_bandwidth_down">Download-Bandbreite (Einheiten: k/m/g/t)</string>
++    <string name="server_lab_bandwidth_up">Upload-Bandbreite (Einheiten: k/m/g/t)</string>
++    <string name="server_lab_xhttp_mode">XHTTP-Modus</string>
++    <string name="server_lab_xhttp_extra">XHTTP Extra als Roh-JSON, Format: { XHTTPObject }</string>
++    <string name="server_lab_final_mask">finalMask als Roh-JSON, Format: { FinalMaskObject }</string>
++    <string name="server_lab_ech_config_list" translatable="false">echConfigList</string>
++    <string name="server_lab_verify_peer_cert_by_name">Peer-Zertifikat nach Namen prüfen</string>
++    <string name="server_lab_pinned_ca256">Zertifikat-Fingerprint (SHA-256)</string>
++    <string name="server_lab_browser_dialer">Browser Dialer aktivieren</string>
++    <string name="server_lab_browser_dialer_tip">Unterstützt nur xhttp (packet-up) und ws als Outbound; TLS-Einstellungen können ignoriert werden oder sich widersprechen</string>
++    <string name="toast_allow_insecure_deprecated">Der aktuelle Knoten verwendet eine unverschlüsselte Verbindung. Deine Kommunikation kann von zwischengeschalteten Netzwerkgeräten autoritärer Regierungen direkt eingesehen werden.\nAus Sicherheitsgründen können solche Knoten nicht über Xray-Core 26.2.6+ verbunden werden.\nBei einem selbst betriebenen Knoten aktiviere eine sichere Verschlüsselung wie TLS oder pinne das Zertifikat mit pinnedCA256.\nBei einem Anbieter-Knoten bitte den Anbieter um das technische Upgrade bitten. Wenn der Anbieter nicht kooperiert, empfiehlt sich ein Wechsel zu einem Anbieter, der mehr Wert auf Sicherheit legt.\nWeitere Informationen: https://github.com/2dust/v2rayN/discussions/9460</string>
++    <string name="pinned_ca256_action_fetch">Zertifikat-Fingerprint abrufen</string>
++    <string name="toast_fetch_cert_sha256_success">Zertifikat-Fingerprint erfolgreich abgerufen</string>
++    <string name="toast_fetch_cert_sha256_failed">Zertifikat-Fingerprint konnte nicht abgerufen werden</string>
++    <string name="menu_item_add_asset">Asset hinzufügen</string>
++    <string name="menu_item_scan_qrcode">QR-Code scannen</string>
++    <string name="menu_item_download_file">Dateien herunterladen</string>
++    <string name="msg_dialog_progress">Laden</string>
++    <string name="menu_item_search">Suchen</string>
++    <string name="menu_item_select_all">Alle auswählen</string>
++    <string name="menu_item_invert_selection">Auswahl umkehren</string>
++    <string name="msg_enter_keywords">Stichwörter eingeben</string>
++    <string name="switch_bypass_apps_mode">Umgehungsmodus</string>
++    <string name="menu_item_select_proxy_app">Apps automatisch für den Proxy auswählen</string>
++    <string name="menu_item_export_proxy_app">In die Zwischenablage exportieren</string>
++    <string name="menu_item_import_proxy_app">Aus der Zwischenablage importieren</string>
++    <string name="per_app_proxy_settings">Proxy pro App</string>
++    <string name="per_app_proxy_settings_enable">Proxy pro App aktivieren</string>
++    <string name="per_app_proxy_rus_apps">Russische Apps umgehen</string>
++    <string name="per_app_proxy_rus_apps_summary">Banken, Behörden-Apps und andere russische Apps verbinden sich direkt, außerhalb des VPN.</string>
++    <string name="per_app_proxy_enable_summary">Datenverkehr pro App routen</string>
++    <string name="per_app_proxy_mode_bypass_title">Umgehen</string>
++    <string name="per_app_proxy_mode_bypass_summary">Ausgewählte Apps umgehen den Tunnel</string>
++    <string name="per_app_proxy_mode_tunnel_title">Nur Tunnel</string>
++    <string name="per_app_proxy_mode_tunnel_summary">Nur ausgewählte Apps nutzen den Tunnel</string>
++    <string name="per_app_proxy_reconnect_hint">Zum Übernehmen der Änderungen neu verbinden</string>
++    <string name="per_app_proxy_hide_system">System-Apps ausblenden</string>
++    <string name="per_app_proxy_selected_count">Ausgewählte Apps: %1$d</string>
++    <string name="per_app_proxy_clear_all">Alle löschen</string>
++    <string name="per_app_proxy_import">Importieren</string>
++    <string name="per_app_proxy_export">Exportieren</string>
++    <string name="per_app_proxy_search_hint">Apps suchen…</string>
++    <string name="per_app_proxy_empty">Keine Apps gefunden</string>
++    <string name="routing_rules_title">Routing-Regeln</string>
++    <string name="routing_rules_summary">Regeln aktivieren und festlegen, wie der Datenverkehr geroutet wird</string>
++    <string name="rules_intro">Aktivierte Regeln gelten von oben nach unten. Die globale Regel steht am Ende und übernimmt den restlichen Datenverkehr.</string>
++    <string name="rules_add">Regel hinzufügen</string>
++    <string name="rules_add_custom">Eigene Regel</string>
++    <string name="rules_add_russia">Russische Regel hinzufügen</string>
++    <string name="rules_russia_exists">Die russische Regel ist bereits vorhanden</string>
++    <string name="rules_russia_added">Russische Regel hinzugefügt</string>
++    <string name="rules_untitled">Regel</string>
++    <string name="routing_profiles_title">Routing-Profile</string>
++    <string name="routing_profiles_summary">Regeldateien von Happ, INCY und v2RayTun: URL, Zwischenablage oder QR</string>
++    <string name="remote_rules_title">Regeln per Link</string>
++    <string name="remote_rules_summary">Domain- und IP-Listen per URL, auch Clash und sing-box</string>
++    <string name="subscription_rules_title">Abonnement-Regeln</string>
++    <string name="subscription_rules_summary">In das aktive Clash- oder sing-box-Abonnement eingebettete Regeln</string>
++    <string name="subscription_rules_intro">Diese Regeln werden mit dem Abonnement importiert und gelten, wenn dessen Profil aktiv ist.</string>
++    <string name="subscription_rules_enabled">Abonnement-Regeln anwenden</string>
++    <string name="subscription_rules_enabled_summary">Ausschalten, um alle aus Abonnements importierten Regeln zu ignorieren</string>
++    <string name="subscription_rules_source">Quelle: %1$s</string>
++    <string name="subscription_rules_unknown_source">Aktives Abonnement</string>
++    <string name="subscription_rules_empty">Das aktive Abonnement enthält keine eingebetteten Regeln</string>
++    <string name="subscription_rules_no_subscription">Das aktive Profil ist mit keinem Abonnement verknüpft</string>
++    <string name="subscription_rules_group_counts">Domains: %1$d, Adressen: %2$d</string>
++    <string name="remote_rules_intro">Füge eine einfache Domain- oder IP-Liste, eine Clash-Rule-Provider-Datei oder ein sing-box-Rule-Set per URL hinzu. Die Liste wird nach dem aktiven Profil und vor deinen manuellen Regeln angewendet.</string>
++    <string name="remote_rules_empty">Noch keine Regel-Listen</string>
++    <string name="remote_rules_add">Regel-Liste hinzufügen</string>
++    <string name="remote_rules_import_title">Regel-Liste hinzufügen</string>
++    <string name="remote_rules_url">URL der Regel-Liste</string>
++    <string name="remote_rules_name">Name (optional)</string>
++    <string name="remote_rules_name_placeholder">Zum Beispiel russische Seiten</string>
++    <string name="remote_rules_import_action">Herunterladen</string>
++    <string name="remote_rules_import_done">Regel-Liste hinzugefügt</string>
++    <string name="remote_rules_import_failed">Regel-Liste konnte nicht geladen werden</string>
++    <string name="remote_rules_invalid">Gib einen Link mit http:// oder https:// ein</string>
++    <string name="remote_rules_refresh">Aktualisieren</string>
++    <string name="remote_rules_edit">Bearbeiten</string>
++    <string name="remote_rules_edit_title">Regel-Liste bearbeiten</string>
++    <string name="remote_rules_move_up">Nach oben</string>
++    <string name="remote_rules_move_down">Nach unten</string>
++    <string name="remote_rules_delete_confirm">Diese Regel-Liste löschen?</string>
++    <string name="remote_rules_updated">Aktualisiert: %1$s</string>
++    <string name="remote_rules_counts">%1$d Domains, %2$d Adressen</string>
++    <string name="profiles_intro">Füge eine JSON-Profil-URL von Happ oder INCY, einen Deeplink oder das JSON selbst hinzu. Die Geo-Dateien des Profils werden automatisch heruntergeladen.</string>
++    <string name="profiles_add">Profil hinzufügen</string>
++    <string name="profiles_import_title">Profil hinzufügen</string>
++    <string name="profiles_import_label">URL, Deeplink oder JSON</string>
++    <string name="profiles_import_hint">Ein Link auf raw.githubusercontent.com, ein Happ-, INCY- oder v2RayTun-Deeplink oder das Profil-JSON selbst. Du kannst es aus der Zwischenablage einfügen oder einen QR-Code scannen.</string>
++    <string name="profiles_import_action">Importieren</string>
++    <string name="profiles_import_invalid">Das sieht nicht nach einem Routing-Profil aus</string>
++    <string name="profiles_import_done">Profil hinzugefügt</string>
++    <string name="profiles_import_failed">Profil konnte nicht geladen werden</string>
++    <string name="profiles_refresh">Aktualisieren</string>
++    <string name="profiles_delete_confirm">Dieses Profil löschen?</string>
++    <string name="profiles_source_manual">Manuell hinzugefügt</string>
++    <string name="profiles_updated">Aktualisiert: %1$s</string>
++    <string name="profiles_empty">Noch keine Profile</string>
++    <string name="rules_new">Neue Regel</string>
++    <string name="rules_edit">Regel bearbeiten</string>
++    <string name="rules_field_name">Name</string>
++    <string name="rules_field_type">Regeltyp</string>
++    <string name="rules_field_values">Werte, einer pro Zeile</string>
++    <string name="rules_field_action">Weiterleiten an</string>
++    <string name="rules_type_domain">Domains und Websites</string>
++    <string name="rules_type_ip">IP-Adressen</string>
++    <string name="rules_action_direct">Direkt</string>
++    <string name="rules_action_proxy">Über VPN</string>
++    <string name="rules_action_block">Blockieren</string>
++    <string name="rules_reset">Standard</string>
++    <string name="rules_delete_confirm">Diese Regel löschen?</string>
++    <string name="rules_empty">Keine Regeln</string>
++    <string name="rules_default_lan_title">LAN umgehen</string>
++    <string name="rules_default_lan_summary">Lokale Adressen und Domains gehen direkt</string>
++    <string name="rules_default_russia_title">Russland</string>
++    <string name="rules_default_russia_summary">Russische Seiten und Adressen gehen direkt</string>
++    <string name="rules_default_global_title">Global</string>
++    <string name="rules_default_global_summary">Der gesamte übrige Datenverkehr geht durch das VPN</string>
++    <string name="app_picker_unknown_app">Unbekannte App (UID nicht erkannt)</string>
++    <string name="title_settings">Einstellungen</string>
++    <string name="settings_version">Version %1$s</string>
++    <string name="title_developer">Entwickler</string>
++    <string name="title_pref_simulate_block">Blockieren direkter Standorte simulieren</string>
++    <string name="summary_pref_simulate_block">Direkte Standorte erhalten einen geschlossenen Port; nur CDN bleibt. Zum Testen des Autopiloten.</string>
++    <string name="toast_developer_mode">Entwicklermodus aktiviert</string>
++    <string name="toast_simulation_updated">Abonnement aktualisiert. VPN neu verbinden.</string>
++    <string name="toast_simulation_failed">Abonnement konnte nicht aktualisiert werden</string>
++    <string name="main_speed_format">↓ %1$s   ↑ %2$s</string>
++    <string name="other_subscriptions_title">Weitere Abonnements</string>
++    <string name="other_subscription_switch">Tippen zum Wechseln</string>
++    <string name="menu_home">Start</string>
++    <string name="menu_add_subscription">Abonnement hinzufügen</string>
++    <string name="menu_my_subscription">Meine Abonnements</string>
++    <string name="menu_apps">Proxy pro App</string>
++    <string name="menu_logs">Protokolle</string>
++    <string name="menu_autostart">Autostart</string>
++    <string name="menu_updates">Updates</string>
++    <string name="menu_notifications">Benachrichtigungen</string>
++    <string name="menu_uralvpn_site">UralVPN-Website</string>
++    <string name="menu_more">Mehr</string>
++    <string name="menu_about">Über</string>
++    <string name="connect_button_connected">Verbunden</string>
++    <string name="title_advanced">Erweiterte Einstellungen</string>
++    <string name="title_core_settings">Core-Einstellungen</string>
++    <string name="title_vpn_settings">VPN-Einstellungen</string>
++    <string name="title_pref_per_app_proxy">Proxy pro App</string>
++    <string name="summary_pref_per_app_proxy">Proxy pro App aktivieren: ausgewählte Apps nutzen den Proxy, nicht ausgewählte verbinden sich direkt;\nProxy pro App + Umgehungsmodus aktivieren: ausgewählte Apps verbinden sich direkt, nicht ausgewählte nutzen den Proxy.\nDie Option, Apps automatisch für den Proxy auszuwählen, findest du im Menü.</string>
++    <string name="per_app_proxy_mode_off">App-Auswahl ist aus: Alle Apps nutzen das VPN.</string>
++    <string name="per_app_proxy_mode_selected">Aktuell: Ausgewählte Apps nutzen das VPN, der Rest verbindet sich direkt.</string>
++    <string name="per_app_proxy_mode_bypass">Aktuell: Ausgewählte Apps verbinden sich direkt, der Rest nutzt das VPN.</string>
++    <string name="per_app_proxy_mode_hint_enable">Nach dem Aktivieren: Ausgewählte Apps nutzen das VPN, der Rest verbindet sich direkt.</string>
++    <string name="per_app_proxy_mode_hint_bypass_on">Mit «Umgehungsmodus» an: Ausgewählte Apps verbinden sich direkt, der Rest nutzt das VPN.</string>
++    <string name="per_app_proxy_mode_hint_bypass_off">Ohne «Umgehungsmodus»: Ausgewählte Apps nutzen das VPN, der Rest verbindet sich direkt.</string>
++    <string name="per_app_proxy_mode_auto">Das Menü kann Apps automatisch für die Proxy-Nutzung auswählen.</string>
++    <string name="title_pref_is_booted">Nach dem Gerätestart verbinden</string>
++    <string name="summary_pref_is_booted">Automatisch mit dem ausgewählten Server nach dem Gerätestart verbinden. Android kann Starts im Hintergrund einschränken.</string>
++    <string name="title_system_vpn_settings">System-VPN-Einstellungen</string>
++    <string name="summary_system_vpn_settings">Öffne die Android-VPN-Einstellungen, um Always-on-VPN einzurichten, falls das Gerät es unterstützt.</string>
++    <string name="toast_system_vpn_settings_unavailable">System-VPN-Einstellungen sind nicht verfügbar.</string>
++    <string name="title_pref_kill_switch">Schutz vor Datenlecks</string>
++    <string name="summary_pref_kill_switch">Vor dem Trennen der VPN um Bestätigung bitten. Für vollen Schutz aktiviere in den Android-Einstellungen Always-on-VPN und Blockieren von Verbindungen ohne VPN.</string>
++    <string name="summary_pref_kill_switch_lockdown">Systemschutz ist aktiv: Ohne VPN ist kein Internetzugang möglich.</string>
++    <string name="title_pref_always_on_vpn">Always-on-VPN</string>
++    <string name="summary_always_on_vpn_off">Nicht aktiviert. Öffne die Android-Einstellungen und aktiviere Always-on-VPN für UralVPN.</string>
++    <string name="summary_always_on_vpn_on">Aktiviert: Android startet die VPN nach einem Fehler und Neustart.</string>
++    <string name="summary_always_on_vpn_lockdown">Mit Lockdown aktiviert: Ohne VPN funktioniert das Internet nicht.</string>
++    <string name="summary_always_on_vpn_other">Always-on-VPN ist für eine andere App konfiguriert.</string>
++    <string name="dialog_kill_switch_title">VPN trennen?</string>
++    <string name="dialog_kill_switch_message">Schutz vor Datenlecks ist aktiv: Nach dem Trennen geht der Datenverkehr direkt ohne VPN.</string>
++    <string name="action_disconnect">Trennen</string>
++    <string name="subscription_updater_job_tips">Die Aufgabe läuft im Hintergrund; Fortschritte werden in der Benachrichtigung angezeigt.</string>
++    <string name="title_pref_auto_test_after_update_subscription">Automatisch nach dem Aktualisieren des Abonnements testen</string>
++    <string name="summary_pref_auto_test_after_update_subscription">Automatische Tests dauern lange. Wenn aktiviert, läuft die Aufgabe im Hintergrund; sonst auf der aktuellen Seite.</string>
++    <string name="title_pref_auto_remove_invalid_after_test">Ungültige Konfigurationen nach dem Test automatisch löschen</string>
++    <string name="summary_pref_auto_remove_invalid_after_test">Testergebnisse können ungenau sein; gelöschte Konfigurationen lassen sich nicht wiederherstellen.</string>
++    <string name="title_pref_auto_sort_after_test">Nach dem Test automatisch sortieren</string>
++    <string name="summary_pref_auto_sort_after_test">Testergebnisse können ungenau sein;</string>
++    <string name="title_mux_settings">Mux-Einstellungen</string>
++    <string name="title_pref_mux_enabled">Mux aktivieren</string>
++    <string name="summary_pref_mux_enabled">Schneller, kann aber die Verbindung instabil machen\nLege unten fest, wie TCP, UDP und QUIC behandelt werden</string>
++    <string name="title_pref_mux_concurrency">TCP-Verbindungen (Bereich -1 bis 1024)</string>
++    <string name="title_pref_mux_xudp_concurrency">XUDP-Verbindungen (Bereich -1 bis 1024)</string>
++    <string name="title_pref_mux_xudp_quic">Behandlung von QUIC im Mux-Tunnel</string>
++    <string-array name="mux_xudp_quic_entries">
++        <item>ablehnen</item>
++        <item>erlauben</item>
++        <item>überspringen</item>
++    </string-array>
++    <string name="title_pref_speed_enabled">Geschwindigkeitsanzeige aktivieren</string>
++    <string name="summary_pref_speed_enabled">Aktuelle Geschwindigkeiten in der Benachrichtigung anzeigen.\nDas Symbol zeigt an, ob Proxy- oder Direktverkehr überwiegt.</string>
++    <string name="title_pref_sniffing_enabled">Sniffing aktivieren</string>
++    <string name="summary_pref_sniffing_enabled">Ziel-Domains aus dem Datenverkehr erkennen (standardmäßig aktiviert).</string>
++    <string name="title_pref_route_only_enabled">routeOnly aktivieren</string>
++    <string name="summary_pref_route_only_enabled">Die erkannte Domain nur für das Routing verwenden und die Zieladresse als IP-Adresse beibehalten.</string>
++    <string name="title_pref_local_dns_enabled">Lokales DNS aktivieren</string>
++    <string name="summary_pref_local_dns_enabled">DNS wird vom DNS-Modul des Cores verarbeitet (empfohlen, wenn du LAN- und lokale Adressen am Proxy vorbei routen willst)</string>
++    <string name="title_pref_fake_dns_enabled">FakeDNS aktivieren</string>
++    <string name="summary_pref_fake_dns_enabled">FakeDNS liefert synthetische IP-Adressen für Domain-Abfragen (schneller, kann aber bei manchen Apps nicht funktionieren).</string>
++    <string name="title_pref_ipv6_enabled">IPv6 aktivieren</string>
++    <string name="summary_pref_ipv6_enabled">IPv6-Adresse und Routen zur VPN-Schnittstelle hinzufügen</string>
++    <string name="title_pref_prefer_ipv6">IPv6 bevorzugen</string>
++    <string name="summary_pref_prefer_ipv6">IPv6-Adressen bei der Auflösung von Domainnamen bevorzugen</string>
++    <string name="title_pref_remote_dns">Remote-DNS (UDP/TCP/HTTPS/QUIC, optional)</string>
++    <string name="title_pref_dns_preset">DNS für normale Profile</string>
++    <string name="summary_pref_dns_json_profile">Vollständige JSON-Profile nutzen ihre eigenen DNS-Einstellungen.</string>
++    <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
++    <string name="dns_preset_google">Google (8.8.8.8)</string>
++    <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
++    <string name="dns_preset_adguard">AdGuard mit Werbeblockierung</string>
++    <string name="dns_preset_custom">Eigener Server</string>
++    <string name="title_pref_custom_dns">Eigener DNS-Server</string>
++    <string name="summary_pref_remote_dns" translatable="false">DNS</string>
++    <string name="title_pref_vpn_dns">VPN-DNS (nur IPv4/IPv6)</string>
++    <string name="title_pref_vpn_bypass_lan">LAN im VPN-Modus umgehen</string>
++    <string name="title_pref_vpn_interface_address">Adresse der VPN-Schnittstelle</string>
++    <string name="title_pref_vpn_mtu">VPN-MTU (Standard 1500)</string>
++    <string name="title_pref_domestic_dns">Direktes DNS (optional)</string>
++    <string name="dialog_title_direct_dns">Direktes DNS</string>
++    <string name="field_label_dns_server_address">Adresse des DNS-Servers</string>
++    <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
++    <string name="title_pref_dns_hosts">DNS-Host-Zuordnungen (Format: domain:address,…)</string>
++    <string name="summary_pref_dns_hosts">domain:address,…</string>
++    <string name="title_pref_delay_test_url">URL für echten Verzögerungstest</string>
++    <string name="summary_pref_delay_test_url" translatable="false">URL</string>
++    <string name="title_pref_real_ping_concurrency">Gleichzeitige echte Verzögerungstests</string>
++    <string name="title_pref_ip_api_url">Test-URL für aktuelle Verbindungsinfo</string>
++    <string name="summary_pref_ip_api_url" translatable="false">URL</string>
++    <string name="title_pref_proxy_sharing_enabled">Verbindungen aus dem LAN zulassen</string>
++    <string name="summary_pref_proxy_sharing_enabled">Andere Geräte können über deine IP-Adresse den lokalen Proxy nutzen. Nur in vertrauenswürdigen Netzwerken aktivieren, um unbefugte Verbindungen zu vermeiden</string>
++    <string name="toast_warning_pref_proxysharing_short">Verbindungen aus dem LAN zulassen. Stelle sicher, dass du in einem vertrauenswürdigen Netzwerk bist</string>
++    <string name="title_pref_socks_port">Lokaler Proxy-Port</string>
++    <string name="title_pref_enable_local_proxy">Lokalen Proxy aktivieren</string>
++    <string name="summary_pref_enable_local_proxy">Wenn deaktiviert, ist kein SOCKS-Proxy verfügbar; Abonnement-Updates und ähnliche Aktionen können dann nicht über den Proxy laufen</string>
++    <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
++    <string name="summary_pref_socks_enable_udp">Die SOCKS5-Authentifizierung ist bei UDP nicht vollständig sicher.</string>
++    <string name="summary_pref_socks_port">Lokaler Proxy-Port</string>
++    <string name="title_pref_dynamic_socks_port">Dynamischen lokalen Proxy-Port aktivieren</string>
++    <string name="summary_pref_dynamic_socks_port">Für jeden Inbound einen zufälligen lokalen Proxy-Port verwenden</string>
++    <string name="title_pref_socks_username">Benutzername für lokalen Proxy (optional)</string>
++    <string name="summary_pref_socks_username">Benutzername</string>
++    <string name="title_pref_socks_password">Passwort für lokalen Proxy (optional)</string>
++    <string name="summary_pref_socks_password">Passwort</string>
++    <string name="title_pref_local_dns_port">Lokaler DNS-Port</string>
++    <string name="summary_pref_local_dns_port">Lokaler DNS-Port</string>
++    <string name="title_pref_confirm_remove">Bestätigung beim Löschen von Konfigurationen</string>
++    <string name="summary_pref_confirm_remove">Ob das Löschen einer Konfiguration eine zweite Bestätigung durch den Nutzer erfordert</string>
++    <string name="title_pref_append_http_proxy">HTTP-Proxy zum VPN hinzufügen</string>
++    <string name="summary_pref_append_http_proxy">Browsern und unterstützten Apps erlauben, den HTTP-Proxy direkt statt der virtuellen Netzwerkschnittstelle zu nutzen (Android 10+).</string>
++    <string name="title_pref_double_column_display">Zweispaltiges Layout verwenden</string>
++    <string name="summary_pref_double_column_display">Die Profilliste zweispaltig anzeigen, um mehr Inhalt auf dem Bildschirm unterzubringen.</string>
++    <string name="title_pref_group_all_display">Registerkarte «Alle» für Gruppen anzeigen</string>
++    <string name="summary_pref_group_all_display">Profile aller Abonnementgruppen in einer Registerkarte zusammenfassen.</string>
++    <string name="title_pref_feedback">Feedback</string>
++    <string name="summary_pref_feedback">Verbesserungen vorschlagen oder Fehler auf GitHub melden</string>
++    <string name="summary_pref_tg_group">Der Telegram-Gruppe beitreten</string>
++    <string name="toast_tg_app_not_found">Telegram-App nicht gefunden</string>
++    <string name="title_privacy_policy">Datenschutzerklärung</string>
++    <string name="title_qr_code">QR-Code</string>
++    <string name="title_about">Über</string>
++    <string name="title_source_code">Quellcode</string>
++    <string name="title_oss_license">Open-Source-Lizenzen</string>
++    <string name="title_translators">Übersetzer</string>
++    <string name="title_tg_channel">Telegram-Kanal</string>
++    <string name="title_pref_auto_update_subscription">Abonnements automatisch aktualisieren</string>
++    <string name="summary_pref_auto_update_subscription">Aktualisiere deine Abonnements automatisch in festen Abständen im Hintergrund. Je nach Gerät funktioniert dies möglicherweise nicht immer</string>
++    <string name="title_pref_auto_update_interval">Intervall für automatische Aktualisierung (Minuten; mindestens 15)</string>
++    <string name="title_core_loglevel">Protokollstufe</string>
++    <string name="title_outbound_domain_resolve_method">Domainauflösung für Outbounds</string>
++    <string name="title_mode">Modus</string>
++    <string name="title_mode_help">Für weitere Hilfe hier tippen</string>
++    <string name="title_language">Sprache</string>
++    <string name="title_ui_settings">Oberfläche</string>
++    <string name="title_pref_ui_mode_night">Einstellungen für Oberflächenmodus</string>
++    <string name="title_pref_dynamic_color">Dynamische Farben aktivieren</string>
++    <string name="summary_pref_dynamic_color">Funktioniert nur auf Geräten mit Android 12+</string>
++    <string name="title_pref_use_hev_tunnel">Hev TUN verwenden</string>
++    <string name="summary_pref_use_hev_tunnel">Wenn aktiviert, nutzt TUN hev-socks5-tunnel; andernfalls xray-core.</string>
++    <string name="title_pref_hev_tunnel_loglevel">Hev-TUN-Protokollstufe</string>
++    <string name="title_pref_hev_tunnel_rw_timeout">Hev-TUN-Lese-/Schreibtimeout (Sekunden; TCP/UDP-Standard: 300/60)</string>
++    <string name="title_mode_settings">Moduseinstellungen</string>
++    <string name="title_root_mode_enabled">Root-Modus aktivieren (Root-Benutzer)</string>
++    <string name="summary_root_mode_enabled">Root-Zugriff für transparentes Proxying auf niedriger Ebene verwenden. Der Root-Modus verarbeitet Netzwerkverkehr direkt statt über den Android-VPN-Dienst. Standardmodus, Routing pro App und VPN-bezogene Einstellungen gelten bei aktiviertem Root-Modus nicht.</string>
++    <string name="toast_root_required">Für diese Funktion ist Root-Zugriff erforderlich</string>
++    <string name="title_root_lan_sharing">VPN mit LAN-/Tethering-Geräten teilen (Root-Benutzer)</string>
++    <string name="summary_root_lan_sharing">Datenverkehr von Wi-Fi-Hotspot- und USB-Tethering-Geräten durch das VPN routen.</string>
++    <string name="title_logcat" translatable="false">Logcat</string>
++    <string name="logcat_copy">Kopieren</string>
++    <string name="logcat_clear">Leeren</string>
++    <string name="logcat_share">Protokoll teilen</string>
++    <string name="title_service_restart">Dienst neu starten</string>
++    <string name="title_del_all_config">Konfigurationen löschen</string>
++    <string name="title_del_duplicate_config">Doppelte Konfigurationen löschen</string>
++    <string name="title_del_invalid_config">Ungültige Konfigurationen löschen</string>
++    <string name="title_export_all">Konfigurationen in die Zwischenablage exportieren</string>
++    <string name="title_sub_setting">Abonnements</string>
++    <string name="sub_setting_remarks">Bemerkungen</string>
++    <string name="sub_setting_url">Optionale URL</string>
++    <string name="sub_setting_user_agent" translatable="false">User Agent</string>
++    <string name="sub_setting_request_headers">Anfrage-Header (JSON-Format)</string>
++    <string name="sub_setting_filter">Bemerkungsfilter (regulärer Ausdruck)</string>
++    <string name="sub_setting_enable">Aktualisierung aktivieren</string>
++    <string name="sub_auto_update">Automatische Aktualisierung aktivieren</string>
++    <string name="sub_allow_insecure_url">Unsichere HTTP-Adresse zulassen</string>
++    <string name="sub_setting_pre_profile">Eingangs-Proxy</string>
++    <string name="sub_setting_next_profile">Ausgangs-Proxy</string>
++    <string name="sub_setting_pre_profile_tip">Stelle sicher, dass die Konfigurationsbemerkungen existieren und eindeutig sind</string>
++    <string name="sub_setting_entry_proxy_tip">Der ausgewählte Proxy wird vor jedes Profil dieses Abonnements als Eingangsglied der Proxy-Kette für dieses Profil gesetzt.</string>
++    <string name="sub_setting_exit_proxy_tip">Der ausgewählte Proxy wird nach jedes Profil dieses Abonnements als Ausgangsglied der Proxy-Kette für dieses Profil gesetzt.</string>
++    <string name="toast_invalid_update_interval">Ungültiges Aktualisierungsintervall. Minimum sind 15 Minuten.</string>
++    <string name="title_sub_update">Abonnement aktualisieren</string>
++    <string name="title_ping_all_server">TCP-Verzögerungen testen (TCPing)</string>
++    <string name="title_real_ping_all_server">Echte Verzögerungen testen</string>
++    <string name="title_sort_by_test_results">Nach Testergebnissen sortieren</string>
++    <string name="title_filter_config">Konfigurationen filtern</string>
++    <string name="filter_config_all">Alle</string>
++    <string name="summary_scan_qrcode">Tippe auf den Bildschirm, um die Kamera zu öffnen und zu scannen</string>
++    <string name="title_del_duplicate_config_count">%d doppelte Konfigurationen löschen</string>
++    <string name="title_del_config_count">%d Konfigurationen löschen</string>
++    <string name="title_import_config_count">%d Konfigurationen importieren</string>
++    <string name="title_export_config_count">%d Konfigurationen exportieren</string>
++    <plurals name="title_update_config_count">
++        <item quantity="one">%1$d Konfiguration aktualisiert</item>
++        <item quantity="other">%1$d Konfigurationen aktualisiert</item>
++    </plurals>
++    <plurals name="main_updated_locations">
++        <item quantity="one">%1$d Standort aktualisiert</item>
++        <item quantity="other">%1$d Standorte aktualisiert</item>
++    </plurals>
++    <string name="title_update_subscription_result">%1$d Konfigurationen aktualisiert (%2$d erfolgreich, %3$d fehlgeschlagen, %4$d übersprungen)</string>
++    <string name="title_update_subscription_no_subscription">Keine Abonnements</string>
++    <string name="toast_server_not_found_in_group">Ausgewählter Server wurde in der aktuellen Gruppe nicht gefunden</string>
++    <string name="title_locate_selected_config">Ausgewählte Konfiguration finden</string>
++    <string name="tasker_start_service">Dienst starten</string>
++    <string name="tasker_setting_confirm">Bestätigen</string>
++    <string name="connection_test_pending">Konnektivität prüfen</string>
++    <string name="connection_test_testing">Teste…</string>
++    <string name="connection_test_testing_count">Teste %d Konfigurationen…</string>
++    <string name="connection_test_available">Verbindung erfolgreich in %1$s</string>
++    <string name="server_test_delay_value">%1$d ms</string>
++    <string name="server_ping_this">Diesen Standort testen</string>
++    <string name="server_test_delay_na">k. A.</string>
++    <string name="connection_test_error">Verbindungstest fehlgeschlagen: %s</string>
++    <string name="connection_test_fail">Kein Internet verfügbar</string>
++    <string name="connection_test_error_status_code">Fehlercode: #%d</string>
++    <string name="connection_connected">Verbunden. Tippen, um die Verbindung zu prüfen.</string>
++    <string name="connection_not_connected">Nicht verbunden</string>
++    <string name="connection_running_task_left">Laufende Tests: %s</string>
++    <string name="main_status_disconnected">Getrennt</string>
++    <string name="main_status_connected">Verbunden</string>
++    <string name="main_status_connected_with">Verbunden · %1$s</string>
++    <string name="main_status_no_subscription">Abonnement hinzufügen</string>
++    <string name="main_status_testing">Ping wird getestet</string>
++    <string name="main_menu">Menü</string>
++    <string name="import_subscription_success">Abonnement erfolgreich importiert</string>
++    <string name="import_subscription_failure">Abonnement-Import fehlgeschlagen</string>
++    <string name="import_subscription_check_link">Abonnement konnte nicht geladen werden. Prüfe den Link und versuche es erneut.</string>
++    <string name="title_fragment_settings">Fragment-Einstellungen</string>
++    <string name="title_pref_fragment_packets">Fragment-Pakete</string>
++    <string name="title_pref_fragment_length">Fragmentlänge (min-max)</string>
++    <string name="title_pref_fragment_interval">Fragmentintervall (min-max)</string>
++    <string name="title_pref_fragment_enabled">Fragment aktivieren</string>
++    <string name="title_pref_fragment_maxsplit">Maximale Fragmentteilung</string>
++    <string name="title_observatory_settings">Observatory-Einstellungen</string>
++    <string name="title_pref_observatory_least_ping_interval">leastPing-Intervall</string>
++    <string name="title_pref_observatory_least_load_interval">leastLoad-Intervall</string>
++    <string name="title_pref_observatory_least_load_method">leastLoad-HTTP-Methode</string>
++    <string name="title_pref_observatory_least_load_sampling">leastLoad-Sampling</string>
++    <string name="title_pref_observatory_least_load_timeout">leastLoad-Timeout</string>
++    <string name="toast_invalid_observatory_duration">Ungültige Dauer. Verwende einen Wert wie 3m oder 30s.</string>
++    <string name="toast_invalid_observatory_sampling">Ungültige Stichprobe. Verwende eine positive Zahl.</string>
++    <string name="update_check_for_update">Nach Updates suchen</string>
++    <string name="update_already_latest_version">Bereits die neueste Version</string>
++    <string name="update_new_version_found">Neue Version gefunden: %s</string>
++    <string name="update_now">Jetzt aktualisieren</string>
++    <string name="update_download_delta">Update-Patch wird heruntergeladen</string>
++    <string name="update_download_full">Vollständiges APK wird heruntergeladen</string>
++    <string name="update_check_pre_release">Vorabversionen prüfen</string>
++    <string name="update_checking_for_update">Suche nach Updates…</string>
++    <string name="title_policy_group_type">Typ der Richtliniengruppe</string>
++    <string name="title_policy_group_subscription_id">Aus Abonnementgruppe</string>
++    <string name="title_policy_group_subscription_filter">Bemerkungs-Regex-Filter</string>
++    <string name="title_policy_group_test_outbounds">Outbounds testen</string>
++    <string name="title_policy_group_fallback">Fallback-Outbound (optional)</string>
++    <string name="server_proxy_chain_members">Mitglieder der Proxy-Kette</string>
++    <string name="server_proxy_chain_pick_members">Hier tippen, um ein Mitglied auszuwählen</string>
++    <string name="server_proxy_chain_member_unselected">Mitglied auswählen</string>
++    <string name="server_proxy_chain_members_unselected">Bitte für jede Kettenzeile ein Mitglied auswählen</string>
++    <string name="server_proxy_chain_members_insufficient">Zu wenige Mitglieder</string>
++    <string name="server_proxy_chain_members_invalid">Ungültige Kettenmitglieder: %1$s</string>
++    <string name="title_configuration_backup_restore">Sichern &amp; Wiederherstellen</string>
++    <string name="title_configuration_backup">Konfiguration sichern</string>
++    <string name="title_configuration_restore">Konfiguration wiederherstellen</string>
++    <string name="title_profile_storage_cleanup">Profil-Speicher reparieren</string>
++    <string name="summary_profile_storage_cleanup">Ungenutzte Profildaten entfernen</string>
++    <string name="message_profile_storage_cleanup">Profildaten löschen, die von keiner Gruppe mehr genutzt werden? Ausgewählte Profile und Daten, die nicht sicher zugeordnet werden können, bleiben erhalten.</string>
++    <string name="toast_profile_storage_cleanup">Ungenutzte Profile entfernt: %1$d</string>
++    <string name="toast_profile_storage_cleanup_skipped">Der Profilspeicher konnte nicht sicher zugeordnet werden. Es wurde nichts entfernt.</string>
++    <string name="title_configuration_share">Konfiguration teilen</string>
++    <string name="title_webdav_config_setting">WebDAV-Einstellungen</string>
++    <string name="title_webdav_config_setting_unknown">Bitte zuerst WebDAV konfigurieren.</string>
++    <string name="title_webdav_url">WebDAV-Server-URL</string>
++    <string name="title_webdav_user">Benutzername</string>
++    <string name="title_webdav_pass">Passwort</string>
++    <string name="title_webdav_remote_path">Remote-Verzeichnis (optional)</string>
++    <string name="share_method_qrcode">QR-Code</string>
++    <string name="share_method_clipboard">Profillink kopieren</string>
++    <string name="share_method_full_content">Vollständige Konfiguration kopieren</string>
++    <string name="action_edit">Bearbeiten</string>
++    <string name="action_delete">Löschen</string>
++    <string name="action_close">Schließen</string>
++    <string name="share_subscription_qrcode">QR-Code</string>
++    <string name="share_subscription_clipboard">In die Zwischenablage exportieren</string>
++    <string-array name="mode_entries">
++        <item>VPN</item>
++        <item>Nur Proxy</item>
++    </string-array>
++    <string-array name="browser_dialer_mode">
++        <item>Deaktivieren</item>
++        <item>OkHttp</item>
++        <item>WebView</item>
++    </string-array>
++    <string-array name="ui_mode_night">
++        <item>System folgen</item>
++        <item>Hell</item>
++        <item>Dunkel</item>
++    </string-array>
++    <string-array name="vpn_bypass_lan">
++        <item>Konfiguration folgen</item>
++        <item>Umgehen</item>
++        <item>Nicht umgehen</item>
++    </string-array>
++    <string-array name="outbound_domain_resolve_method">
++        <item>Nicht auflösen</item>
++        <item>Auflösen und zu DNS-Hosts hinzufügen</item>
++        <item>Auflösen und Domain ersetzen</item>
++    </string-array>
++    <string-array name="policy_group_type">
++        <item>Least Ping</item>
++        <item>Least Load</item>
++        <item>Zufällig</item>
++        <item>Round Robin</item>
++    </string-array>
++    <string name="backup_location_local">Lokal</string>
++    <string name="backup_location_webdav" translatable="false">WebDAV</string>
++    <string name="acc_refresh">Protokoll aktualisieren</string>
++    <string name="toast_permission_denied_for">%1$s-Berechtigung verweigert</string>
++    <string name="acc_add_subscription">Abonnement hinzufügen</string>
++    <string name="toast_malformed_json_detail">Ungültige Konfiguration: %1$s</string>
++    <string name="acc_qr_code">QR-Code</string>
++    <string name="acc_copy_log">Protokoll kopieren</string>
++    <string name="acc_clear_log">Protokoll leeren</string>
++    <string name="acc_start">Dienst starten</string>
++    <string name="acc_stop">Dienst stoppen</string>
++    <string name="acc_back">Zurück</string>
++    <string name="acc_search">Suchen</string>
++    <string name="acc_add">Konfiguration hinzufügen</string>
++    <string name="acc_more">Weitere Optionen</string>
++    <string name="acc_drag_handle">Verschieben</string>
++    <string name="acc_selected_server">Ausgewählt</string>
++    <string name="acc_share_subscription">Abonnement-Link teilen</string>
++    <string name="acc_share_log">Protokoll teilen</string>
++    <string name="acc_remove">Mitglied der Proxy-Kette entfernen</string>
++    <string name="acc_add_member">Mitglied der Proxy-Kette hinzufügen</string>
++    <string name="acc_start_scanner">QR-Scanner starten</string>
++    <string name="acc_stop_scanner">QR-Scanner stoppen</string>
++    <string name="acc_turn_torch_on">Taschenlampe einschalten</string>
++    <string name="acc_turn_torch_off">Taschenlampe ausschalten</string>
++    <string name="acc_select_image">Bild zum Scannen auswählen</string>
++    <string name="acc_open_menu">Navigationsmenü öffnen</string>
++    <string name="acc_edit">Bearbeiten</string>
++    <string name="acc_delete">Löschen</string>
++    <string name="acc_save">Speichern</string>
++    <string name="acc_update_subscriptions">Abonnements aktualisieren</string>
++    <string name="acc_per_app_proxy_information">Informationen zum Proxy pro App</string>
++    <string name="permission_camera">Kamera</string>
++    <string name="permission_notification">Benachrichtigung</string>
++    <string name="permission_local_network">Lokales Netzwerk</string>
++    <string name="subscription_update_updating">Abonnement wird aktualisiert: %1$s</string>
++    <string name="subscription_update_progress">Teste %2$s: %1$s</string>
++    <string name="tasker_blurb_start">%1$s starten</string>
++    <string name="tasker_blurb_stop">%1$s stoppen</string>
++    <string name="connection_test_empty_message">keine Details verfügbar</string>
++    <string name="value_unknown">unbekannt</string>
++    <string name="sub_info_open_support">Support-Link öffnen</string>
++    <string name="sub_info_open_page">Abonnement-Seite öffnen</string>
++    <string name="sub_info_traffic">Traffic: %1$s / %2$s</string>
++    <string name="sub_info_traffic_label">Traffic:</string>
++    <string name="sub_info_expiry_label">Abonnement bis:</string>
++    <string name="sub_info_updated">Abonnement aktualisiert: %1$s</string>
++    <string name="sub_info_unlimited">Unbegrenzt</string>
++    <string name="sub_info_sort_by_ping">Server nach Ping sortieren</string>
++    <string name="sub_info_collapse">Serverliste einklappen</string>
++    <string name="sub_info_expand">Serverliste ausklappen</string>
++    <string name="sub_info_expiry">Abonnement bis: %1$s</string>
++    <string name="sub_info_download" translatable="false">↓ %1$s</string>
++    <string name="sub_info_upload" translatable="false">↑ %1$s</string>
++    <string name="sub_info_status_active">Abonnementstatus | ✅ AKTIV</string>
++    <string name="sub_info_status_expired">Abonnementstatus | ❌ ABGELAUFEN</string>
++    <string name="sub_info_remaining">Verbleibend: %1$d Tage</string>
++    <string name="title_pref_battery_optimization">Akku-Optimierung</string>
++    <string name="summary_pref_battery_optimization_on">Ausnahme erteilt: Das System versetzt die VPN nicht in den Ruhezustand.</string>
++    <string name="summary_pref_battery_optimization_off">Hintergrundarbeit erlauben, sonst kann Android die VPN beenden.</string>
++    <string name="toast_battery_settings_unavailable">Akku-Einstellungen können nicht geöffnet werden.</string>
++    <string name="toast_simulation_direct_blocked">Direkte Standorte sind durch die Blocksimulation deaktiviert.</string>
++    <string name="title_ural_routing">Routing</string>
++    <string name="summary_ural_routing">Deine Websites direkt oder immer über VPN</string>
++    <string name="summary_ural_routing_domains">Eine Domain pro Zeile, zum Beispiel: example.com</string>
++    <string name="title_ural_routing_direct">Websites direkt</string>
++    <string name="title_ural_routing_proxy">Websites nur über VPN</string>
++    <string name="summary_ural_routing_priority">Steht eine Domain in beiden Listen, gewinnt die Regel «nur über VPN».</string>
++    <string name="sub_info_traffic_compact">%1$s / %2$s</string>
++    <string name="sub_info_traffic_unlimited_compact">%1$s · %2$s</string>
++    <string name="sub_info_unlimited_compact">Unbegrenzt</string>
++    <string name="sub_info_expiry_compact">Bis %1$s</string>
++    <string name="sub_info_updated_compact">Aktualisiert: %1$s</string>
++    <string name="server_mobile_whitelist_hint">Wenn mobile Whitelists aktiviert sind</string>
++    <plurals name="sub_info_active_days_compact">
++        <item quantity="one">Aktiv · noch %1$d Tag</item>
++        <item quantity="other">Aktiv · noch %1$d Tage</item>
++    </plurals>
++    <string-array name="sub_info_traffic_units_compact">
++        <item>B</item>
++        <item>KB</item>
++        <item>MB</item>
++        <item>GB</item>
++        <item>TB</item>
++        <item>PB</item>
++    </string-array>
++    <string name="main_show_hint">Hinweis anzeigen</string>
++    <string name="routing_apps_title">Apps über VPN</string>
++    <string name="routing_apps_summary">Wähle, welche Apps das VPN nutzen und welche sich direkt verbinden.</string>
++    <string name="routing_chain_title">Proxy-Kette</string>
++    <string name="routing_chain_summary">Eine Verbindung über zwei oder mehr Profile herstellen.</string>
++    <string name="routing_chain_help">Der Datenverkehr läuft in Listenreihenfolge durch die Profile. Das erste ist der Eingang, das letzte der Ausgang zu Websites. Wähle mindestens zwei vorhandene Profile. Vollständige JSON-Profile werden separat konfiguriert und sind in dieser Liste nicht verfügbar.</string>
++    <string name="routing_chain_profile">Profil auswählen</string>
++    <string name="routing_sites_title">Website-Regeln</string>
++    <string name="routing_dns_title">DNS</string>
++    <string name="title_ural_fakedns">Virtuelles DNS (FakeDNS)</string>
++    <string name="summary_ural_fakedns">Sofortige DNS-Antworten. Schalte es aus, wenn sich eine App falsch verhält.</string>
++    <string name="menu_service_check">Dienstprüfung</string>
++    <string name="service_check_title">Dienstprüfung</string>
++    <string name="service_check_intro">Prüft ChatGPT, Claude und Gemini über den ausgewählten Server.</string>
++    <string name="service_check_server">Server: %1$s</string>
++    <string name="service_check_unknown_server">Ausgewählter Server</string>
++    <string name="service_check_no_server">Wähle zuerst einen Server</string>
++    <string name="service_check_checking">Prüfe…</string>
++    <string name="service_check_available">Verfügbar</string>
++    <string name="service_check_unavailable">Nicht verfügbar</string>
++    <string name="service_check_error">Prüfung nicht möglich</string>
++    <string name="service_check_retry">Erneut prüfen</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">HWID an Abonnements senden</string>
++    <string name="summary_pref_sub_send_hwid">Geräte-ID an Abonnement-Anbieter senden, um Gerätebegrenzungen zu verfolgen. Nur über HTTPS.</string>
++    <string name="subscription_hwid_required">Der Abonnement-Anbieter verlangt HWID: aktiviere «HWID senden»</string>
++    <string name="routing_subscription_dns_title">Abonnement-DNS</string>
++    <string name="routing_subscription_dns_summary">DNS-Server pro Abonnement wählen</string>
++    <string name="subscription_dns_intro">DNS für ein Abonnement wählen. «Standard» behält das Abonnement-DNS oder die App-Einstellungen.</string>
++    <string name="subscription_dns_default">Standard</string>
++    <string name="subscription_dns_default_summary">Aktuell (Abonnement- oder App-DNS)</string>
++    <string name="subscription_dns_custom">Eigener Server</string>
++    <string name="subscription_dns_dialog_title">DNS für %1$s</string>
++    <string name="subscription_dns_custom_label">DNS-Server</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 oder https://...</string>
++    <string name="subscription_dns_invalid">Ungültige DNS-Adresse</string>
++    <string name="subscription_dns_empty">Noch keine Abonnements</string>
++    <string name="profiles_import_clipboard">Aus der Zwischenablage</string>
++    <string name="profiles_import_qr">QR scannen</string>
++    <string name="profiles_qr">QR-Code anzeigen</string>
++    <string name="profiles_qr_too_large">Profil ist zu groß für einen QR-Code</string>
++    <string name="rules_conflict_warning">Konflikt mit %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Intelligente Auswahl</string>
++    <string name="smart_select_title">Intelligente Auswahl</string>
++    <string name="smart_select_summary">Automatisch den besten Standort im Abonnement wählen</string>
++    <string name="smart_select_intro">Eigenständiger Modus: prüft Standorte des aktiven Abonnements und wechselt zum schnellsten. Greift nicht in den Autopiloten ein und ändert keine Abonnement-Konfigurationen.</string>
++    <string name="smart_select_enabled">Intelligente Auswahl aktivieren</string>
++    <string name="smart_select_enabled_summary">Standorte des ausgewählten Abonnements prüfen und zum besten wechseln.</string>
++    <string name="smart_select_prefer_whitelist">Whitelist-Standorte bevorzugen</string>
++    <string name="smart_select_prefer_whitelist_summary">Standorte für mobile Whitelists zuerst wählen, wenn sie verfügbar sind.</string>
++    <string name="smart_select_interval">Prüfintervall, Sek.</string>
++    <string name="smart_select_interval_hint">Von 60 bis 3600 Sekunden</string>
++    <string name="smart_select_url">Prüf-URL</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">Das Intervall muss zwischen 60 und 3600 Sekunden liegen</string>
++    <string name="smart_select_invalid_url">Gib einen Link mit http:// oder https:// ein</string>
++    <string name="smart_select_autopilot_note">Die intelligente Auswahl ist deaktiviert, solange der Autopilot ausgewählt ist.</string>
++    <string name="smart_select_last_choice">Letzte Wahl: %1$s — %2$s, Ping %3$d ms</string>
++    <string name="smart_select_last_time">Zeit: %1$s</string>
++    <string name="smart_select_no_last_choice">Noch keine Serverwechsel</string>
++    <string name="smart_select_notification_switched">%1$s ausgewählt: %2$s, Ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">niedrigster Ping</string>
++    <string name="smart_select_reason_whitelist">Whitelist-Priorität</string>
++    <string name="smart_select_reason_current_down">Aktueller Server hat nicht geantwortet</string>
++    <string name="smart_select_checking">Server werden geprüft…</string>
++    <string name="smart_select_targets_title">Standorte in der intelligenten Auswahl</string>
++    <string name="smart_select_targets_hint">Das Kontrollkästchen links nimmt den Standort in die intelligente Auswahl auf (abwählen zum Ausschließen). Schalte den «Whitelist»-Schalter rechts ein, wenn der Standort über mobile Betreiber-Whitelists funktioniert; die obigen Whitelist-Schalter gelten dafür.</string>
++    <string name="smart_select_targets_empty">Keine verfügbaren Standorte im aktiven Abonnement</string>
++    <string name="smart_select_whitelist_badge">Whitelists</string>
++    <string name="smart_select_reason_excluded">Aktueller Server ausgeschlossen</string>
++    <string name="smart_select_use_whitelist">Whitelist-Standorte verwenden</string>
++    <string name="smart_select_use_whitelist_summary">Wenn aus, werden Whitelist-Standorte nicht für die automatische Auswahl berücksichtigt.</string>
++    <string name="smart_select_whitelist_auto_badge">Whitelist (automatisch)</string>
++    <string name="menu_item_add_subscription_link">Abonnement per Link hinzufügen</string>
++    <string name="location_search">Standorte suchen</string>
++    <string name="location_search_hint">Standorte suchen…</string>
++    <string name="location_filter_all">Alle</string>
++    <string name="location_filter_direct">Direkt</string>
++    <string name="location_filter_whitelist">Whitelists</string>
++    <string name="location_search_empty">Keine Standorte gefunden</string>
++    <string name="server_info_connection">Verbindung: %1$s</string>
++    <string name="server_info_type">Standorttyp: %1$s</string>
++    <string name="server_info_direct">Direkt</string>
++    <string name="server_info_whitelist">Whitelists</string>
++    <string name="sub_pin">Abonnement anheften</string>
++    <string name="sub_unpin">Abonnement lösen</string>
++    <string name="smart_select_avoid_whitelist_wifi">Keine Whitelist-Standorte im WLAN wählen</string>
++    <string name="smart_select_avoid_whitelist_wifi_summary">Bei WLAN-Verbindung überspringt die intelligente Auswahl Whitelist- und mobile Standorte, wenn direkte Standorte verfügbar sind.</string>
++    <string name="sub_edit_happ_hint">Wechsel von Happ? Kopiere den Abonnement-Link in Happ und füge ihn hier ein — die Standorte werden automatisch hinzugefügt. Routing-Regeln können unter Routing → Routing-Profile importiert werden.</string>
++    <string name="menu_item_tv_transfer">Vom Telefon übertragen</string>
++    <string name="tv_transfer_title">Abonnement auf den TV übertragen</string>
++    <string name="tv_transfer_loading">Vorbereiten…</string>
++    <string name="tv_transfer_scan_hint">Öffne UralVPN auf deinem Telefon, tippe auf „+“ → „QR-Code importieren“ und richte die Kamera auf den Code.</string>
++    <string name="tv_transfer_qr_description">QR-Code für die Abonnement-Übertragung</string>
++    <string name="tv_transfer_phone_hint">Telefon und TV müssen im selben WLAN-Netzwerk sein. Wenn die Kamera den Link direkt öffnet, funktioniert das auch.</string>
++    <string name="tv_transfer_address">Verbindungsadresse: %1$s</string>
++    <string name="tv_transfer_importing">Abonnement „%1$s“ wird hinzugefügt…</string>
++    <string name="tv_transfer_success">Abonnement „%1$s“ zum TV hinzugefügt</string>
++    <string name="tv_transfer_error">Abonnement konnte nicht empfangen werden. Prüfe, ob Telefon und TV im selben Netzwerk sind, und versuche es erneut.</string>
++    <string name="tv_transfer_qr_failed">QR-Code konnte nicht erstellt werden</string>
++    <string name="tv_transfer_done">Fertig</string>
++    <string name="tv_transfer_retry">Erneut versuchen</string>
++    <string name="tv_transfer_send_title">Abonnement an TV senden</string>
++    <string name="tv_transfer_send_intro">Schritt 1. Wähle ein Abonnement auf dem Telefon — der TV fügt es hinzu.</string>
++    <string name="tv_transfer_send_hint">Tippe unten auf ein Abonnement, um es an den TV zu senden.</string>
++    <string name="tv_transfer_no_subscriptions">Keine Abonnements zum Senden von diesem Telefon.</string>
++    <string name="tv_transfer_sending">„%1$s“ wird an den TV gesendet…</string>
++    <string name="tv_transfer_sent">Fertig! Abonnement „%1$s“ an den TV gesendet</string>
++    <string name="tv_transfer_send_error">TV konnte nicht erreicht werden. Prüfe, ob Telefon und TV im selben WLAN-Netzwerk sind, und versuche es erneut.</string>
++    <string name="main_welcome_title">Willkommen bei UralVPN</string>
++    <string name="main_welcome_tv_text">Füge ein Abonnement hinzu, um zu starten. Wenn UralVPN auf deinem Telefon bereits eingerichtet ist, ist die Übertragung per QR-Code am einfachsten.</string>
++    <string name="main_welcome_phone_text">Füge ein UralVPN-Abonnement hinzu, um zu starten.</string>
++    <string name="main_welcome_add_subscription">Abonnement hinzufügen</string>
++    <string name="main_welcome_add_link">Per Link hinzufügen</string>
++    <string name="tv_transfer_welcome_action">Abonnement vom Telefon übertragen</string>
++    <string name="tv_transfer_scan_title">Richte die Handykamera auf den Code</string>
++    <string name="tv_transfer_waiting_phone">Warte auf Telefon…</string>
++    <string name="tv_transfer_how_title">So wird übertragen</string>
++    <string name="tv_transfer_step_1">Öffne UralVPN auf deinem Telefon.</string>
++    <string name="tv_transfer_step_2">Tippe oben rechts auf „+“.</string>
++    <string name="tv_transfer_step_3">Wähle „Aus QR-Code importieren“ und richte die Kamera auf diesen Code.</string>
++    <string name="tv_transfer_step_4">Wähle ein Abonnement auf dem Telefon — es erscheint auf dem TV.</string>
++    <string name="tv_transfer_wifi_note">Telefon und TV müssen im selben WLAN-Netzwerk sein.</string>
++    <string name="tv_transfer_open_main">Standorte öffnen</string>
++    <string name="tv_transfer_success_hint">Die Standorte sind auf dem TV bereits geladen. Du kannst jetzt verbinden.</string>
++    <string name="tv_transfer_send_action">Senden</string>
++    <string name="tv_transfer_sent_hint">Kehre zum TV zurück — das Abonnement wurde hinzugefügt.</string>
++    <string name="main_welcome_phone_hint">Kopiere den Abonnement-Link vom UralVPN-Bot oder von der Website und tippe auf „Aus der Zwischenablage importieren“. Ein QR-Code funktioniert aus Happ, INCY oder von der Website.</string>
++    <string name="title_sub_add">Abonnement hinzufügen</string>
++    <string name="title_sub_edit">Abonnement</string>
++    <string name="title_notifications_settings">Benachrichtigungen</string>
++    <string name="title_system_notifications">Android-Benachrichtigungseinstellungen</string>
++    <string name="title_privacy_settings">Datenschutz</string>
++    <string name="title_advanced_settings">Erweitert</string>
++    <string name="summary_pref_autostart">VPN nach dem Neustart des Geräts verbinden</string>
++</resources>
+diff --git a/V2rayNG/app/src/main/res/values-es/strings.xml b/V2rayNG/app/src/main/res/values-es/strings.xml
+new file mode 100644
+index 0000000..9a97f16
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-es/strings.xml
+@@ -0,0 +1,792 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="app_name" translatable="false">UralVPN</string>
++    <string name="app_widget_name">Cambiar</string>
++    <string name="app_tile_name">Cambiar</string>
++    <string name="app_tile_first_use">Añade un perfil en la aplicación antes de usar esta función.</string>
++    <string name="navigation_drawer_open">Abrir menú de navegación</string>
++    <string name="navigation_drawer_close">Cerrar menú de navegación</string>
++    <string name="migration_success">¡Datos migrados correctamente!</string>
++    <string name="action_stop_service">Detener servicio</string>
++    <string name="action_ok">OK</string>
++    <string name="action_cancel">Cancelar</string>
++    <string name="migration_fail">¡Error al migrar los datos!</string>
++    <string name="pull_down_to_refresh">¡Desliza hacia abajo para actualizar!</string>
++    <string name="notification_channel_service">Servicio de UralVPN</string>
++    <string name="notification_channel_subscription_updates">Actualizaciones de suscripción</string>
++    <string name="notification_channel_connection_checks">Comprobaciones de conexión</string>
++    <string name="notification_action_stop_v2ray">Detener</string>
++    <string name="toast_permission_denied">Permiso denegado</string>
++    <string name="toast_permission_denied_notification">Permiso de notificaciones denegado</string>
++    <string name="notification_action_more">Toca para ver más</string>
++    <string name="toast_services_start">Iniciando servicio</string>
++    <string name="toast_services_stop">Deteniendo servicio</string>
++    <string name="toast_services_success">Servicio iniciado correctamente</string>
++    <string name="toast_services_failure">No se pudo iniciar el servicio</string>
++    <string name="toast_local_proxy_port_busy">El puerto %1$d está en uso. Elige otro puerto de proxy local en los ajustes de VPN y vuelve a conectar.</string>
++    <string name="toast_vless_encryption_required">Xray rechazó este perfil VLESS porque no tiene cifrado. Pide al proveedor un perfil seguro.</string>
++    <string name="toast_proxy_chain_incomplete">La cadena de proxy está incompleta. Revisa todos sus perfiles.</string>
++    <string name="import_amnezia_unsupported">Las configuraciones de AmneziaWG no son compatibles.</string>
++    <string name="title_server">Configuración</string>
++    <string name="menu_item_add_config">Añadir configuración</string>
++    <string name="menu_item_save_config">Guardar configuración</string>
++    <string name="menu_item_edit_config">Editar configuración</string>
++    <string name="menu_item_del_config">Eliminar configuración</string>
++    <string name="menu_item_import_config_qrcode">Importar desde código QR</string>
++    <string name="menu_item_import_config_clipboard">Importar desde el portapapeles</string>
++    <string name="menu_item_import_config_local">Importar desde un archivo local</string>
++    <string name="menu_item_import_config_manual">Entrada manual</string>
++    <string name="menu_item_import_config_policy_group">Añadir [Grupo de políticas]</string>
++    <string name="menu_item_import_config_proxy_chain">Añadir [Cadena de proxy]</string>
++    <string name="menu_item_import_config_manually_vmess">Añadir [VMess]</string>
++    <string name="menu_item_import_config_manually_vless">Añadir [VLESS]</string>
++    <string name="menu_item_import_config_manually_ss">Añadir [Shadowsocks]</string>
++    <string name="menu_item_import_config_manually_socks">Añadir [SOCKS]</string>
++    <string name="menu_item_import_config_manually_http">Añadir [HTTP]</string>
++    <string name="menu_item_import_config_manually_trojan">Añadir [Trojan]</string>
++    <string name="menu_item_import_config_manually_wireguard">Añadir [WireGuard]</string>
++    <string name="menu_item_import_config_manually_hysteria2">Añadir [Hysteria2]</string>
++    <string name="confirm_delete_visible_profiles">¿Seguro que quieres eliminar todos los perfiles mostrados?</string>
++    <string name="confirm_delete_duplicate_profiles">¿Seguro que quieres eliminar todos los perfiles duplicados mostrados?</string>
++    <string name="confirm_delete_invalid_profiles">Primero prueba los perfiles. ¿Seguro que quieres eliminar todos los perfiles no válidos mostrados?</string>
++    <string name="confirm_delete_profile">¿Seguro que quieres eliminar este perfil?</string>
++    <string name="confirm_delete_policy_group">¿Seguro que quieres eliminar este grupo de políticas?</string>
++    <string name="confirm_delete_proxy_chain_member">¿Seguro que quieres eliminar este miembro de la cadena?</string>
++    <string name="confirm_delete_subscription_group">¿Seguro que quieres eliminar este grupo de suscripción?</string>
++    <string name="server_lab_remarks">Observaciones</string>
++    <string name="server_lab_address">Dirección</string>
++    <string name="server_lab_port">Puerto</string>
++    <string name="server_lab_id">ID</string>
++    <string name="server_lab_alterid">alterId</string>
++    <string name="server_lab_security">Seguridad</string>
++    <string name="server_lab_network">Red</string>
++    <string name="server_lab_more_function">Transporte</string>
++    <string name="server_lab_head_type">Tipo de encabezado</string>
++    <string name="server_lab_mode_type">Modo gRPC</string>
++    <string name="server_lab_request_host">Host</string>
++    <string name="server_lab_request_host_http">Host HTTP</string>
++    <string name="server_lab_request_host_ws">Host WS</string>
++    <string name="server_lab_request_host_httpupgrade">Host HTTPUpgrade</string>
++    <string name="server_lab_request_host_xhttp">Host xHTTP</string>
++    <string name="server_lab_request_host_h2">Host H2</string>
++    <string name="server_lab_request_host_quic">Seguridad QUIC</string>
++    <string name="server_lab_request_host_grpc">Autoridad gRPC</string>
++    <string name="server_lab_path">Ruta</string>
++    <string name="server_lab_path_ws">Ruta WS</string>
++    <string name="server_lab_path_httpupgrade">Ruta HTTPUpgrade</string>
++    <string name="server_lab_path_xhttp">Ruta xHTTP</string>
++    <string name="server_lab_path_h2">Ruta H2</string>
++    <string name="server_lab_path_quic">Clave QUIC</string>
++    <string name="server_lab_path_kcp">Semilla KCP</string>
++    <string name="server_lab_path_grpc">serviceName de gRPC</string>
++    <string name="server_lab_stream_security" translatable="false">TLS</string>
++    <string name="server_lab_stream_fingerprint">Huella digital</string>
++    <string name="server_lab_stream_alpn" translatable="false">ALPN</string>
++    <string name="server_lab_allow_insecure">allowInsecure</string>
++    <string name="server_lab_sni" translatable="false">SNI</string>
++    <string name="server_lab_address3">Dirección</string>
++    <string name="server_lab_port3">Puerto</string>
++    <string name="server_lab_id3">Contraseña</string>
++    <string name="server_lab_security3">Seguridad</string>
++    <string name="server_lab_id4">Contraseña (opcional)</string>
++    <string name="server_lab_security4">Usuario (opcional)</string>
++    <string name="server_lab_encryption">Cifrado</string>
++    <string name="server_lab_flow">Flow</string>
++    <string name="server_lab_public_key">PublicKey</string>
++    <string name="server_lab_preshared_key">PreSharedKey (opcional)</string>
++    <string name="server_lab_short_id">ShortId</string>
++    <string name="server_lab_spider_x" translatable="false">SpiderX</string>
++    <string name="server_lab_mldsa65_verify" translatable="false">mldsa65Verify</string>
++    <string name="server_lab_secret_key">SecretKey</string>
++    <string name="server_lab_reserved">Reservado (opcional, separado por comas)</string>
++    <string name="server_lab_local_address">Dirección local (opcional IPv4/IPv6, separada por comas)</string>
++    <string name="server_lab_local_mtu">MTU (opcional, predeterminado 1420)</string>
++    <string name="server_lab_remote_dns">remoteDNS (opcional, IPv4/IPv6 separado por comas)</string>
++    <string name="server_lab_remote_dns_hint">Si está vacío, se usa %1$s. Las direcciones IPv6 solo se usan si IPv6 está activado.</string>
++    <string name="server_lab_kcp_mtu">MTU de mKCP (opcional, predeterminado 1350)</string>
++    <string name="server_lab_kcp_tti">TTI de mKCP (opcional, predeterminado 50 ms)</string>
++    <string name="toast_success">Correcto</string>
++    <string name="toast_failure">Error</string>
++    <string name="toast_none_data">No hay datos disponibles</string>
++    <string name="toast_incorrect_protocol">Protocolo incorrecto</string>
++    <string name="toast_decoding_failed">Error de decodificación</string>
++    <string name="title_file_chooser">Seleccionar una configuración</string>
++    <string name="toast_require_file_manager">Instala un administrador de archivos.</string>
++    <string name="server_customize_config">Personalizar configuración</string>
++    <string name="toast_config_file_invalid">Configuración no válida</string>
++    <string name="server_lab_content">Contenido</string>
++    <string name="toast_none_data_clipboard">No hay datos en el portapapeles</string>
++    <string name="toast_invalid_url">URL no válida</string>
++    <string name="toast_insecure_url_protocol">No uses una URL de suscripción HTTP no segura</string>
++    <string name="server_lab_need_inbound">El puerto de entrada debe coincidir con la configuración</string>
++    <string name="toast_malformed_json">Configuración no válida.</string>
++    <string name="server_lab_request_host6">Host (SNI) (opcional)</string>
++    <string name="toast_action_not_allowed">Acción no permitida</string>
++    <string name="server_obfs_password">Contraseña de Obfs</string>
++    <string name="server_lab_port_hop">Salto de puertos (anula el puerto)</string>
++    <string name="server_lab_port_hop_interval">Intervalo de salto de puertos (segundos)</string>
++    <string name="server_lab_bandwidth_down">Ancho de banda de descarga (unidades: k/m/g/t)</string>
++    <string name="server_lab_bandwidth_up">Ancho de banda de subida (unidades: k/m/g/t)</string>
++    <string name="server_lab_xhttp_mode">Modo XHTTP</string>
++    <string name="server_lab_xhttp_extra">XHTTP Extra JSON sin procesar, formato: { XHTTPObject }</string>
++    <string name="server_lab_final_mask">finalMask JSON sin procesar, formato: { FinalMaskObject }</string>
++    <string name="server_lab_ech_config_list" translatable="false">echConfigList</string>
++    <string name="server_lab_verify_peer_cert_by_name">Verificar certificado del servidor por nombre</string>
++    <string name="server_lab_pinned_ca256">Huella del certificado (SHA-256)</string>
++    <string name="server_lab_browser_dialer">Activar Browser Dialer</string>
++    <string name="server_lab_browser_dialer_tip">Solo admite xhttp (packet-up) y ws como salida; los ajustes TLS pueden ignorarse o entrar en conflicto</string>
++    <string name="toast_allow_insecure_deprecated">El nodo actual usa una conexión sin cifrar. Un intermediario de red controlado por gobiernos autoritarios podría ver tu tráfico directamente.\nPor seguridad, estos nodos no se pueden conectar con Xray Core 26.2.6+.\nSi es un nodo propio, activa un cifrado seguro como TLS o fija el certificado con pinnedCA256.\nSi es un nodo de un proveedor, pídele que complete la actualización técnica. Si el proveedor no coopera, se recomienda cambiar a uno que se preocupe más por la seguridad del usuario.\nMás información: https://github.com/2dust/v2rayN/discussions/9460</string>
++    <string name="pinned_ca256_action_fetch">Obtener huella del certificado</string>
++    <string name="toast_fetch_cert_sha256_success">Huella del certificado obtenida correctamente</string>
++    <string name="toast_fetch_cert_sha256_failed">No se pudo obtener la huella del certificado</string>
++    <string name="menu_item_add_asset">Añadir recurso</string>
++    <string name="menu_item_scan_qrcode">Escanear código QR</string>
++    <string name="menu_item_download_file">Descargar archivos</string>
++    <string name="msg_dialog_progress">Cargando</string>
++    <string name="menu_item_search">Buscar</string>
++    <string name="menu_item_select_all">Seleccionar todo</string>
++    <string name="menu_item_invert_selection">Invertir selección</string>
++    <string name="msg_enter_keywords">Introduce palabras clave</string>
++    <string name="switch_bypass_apps_mode">Modo de omisión</string>
++    <string name="menu_item_select_proxy_app">Seleccionar automáticamente apps para el proxy</string>
++    <string name="menu_item_export_proxy_app">Exportar al portapapeles</string>
++    <string name="menu_item_import_proxy_app">Importar desde el portapapeles</string>
++    <string name="per_app_proxy_settings">Proxy por aplicación</string>
++    <string name="per_app_proxy_settings_enable">Activar por aplicación</string>
++    <string name="per_app_proxy_rus_apps">Omitir apps rusas</string>
++    <string name="per_app_proxy_rus_apps_summary">Bancos, servicios públicos y otras apps rusas se conectan directamente, fuera de la VPN.</string>
++    <string name="per_app_proxy_enable_summary">Enrutar el tráfico por aplicación</string>
++    <string name="per_app_proxy_mode_bypass_title">Omitir</string>
++    <string name="per_app_proxy_mode_bypass_summary">Las apps seleccionadas omiten el túnel</string>
++    <string name="per_app_proxy_mode_tunnel_title">Solo túnel</string>
++    <string name="per_app_proxy_mode_tunnel_summary">Solo las apps seleccionadas usan el túnel</string>
++    <string name="per_app_proxy_reconnect_hint">Vuelve a conectar para aplicar los cambios</string>
++    <string name="per_app_proxy_hide_system">Ocultar apps del sistema</string>
++    <string name="per_app_proxy_selected_count">Apps seleccionadas: %1$d</string>
++    <string name="per_app_proxy_clear_all">Borrar todo</string>
++    <string name="per_app_proxy_import">Importar</string>
++    <string name="per_app_proxy_export">Exportar</string>
++    <string name="per_app_proxy_search_hint">Buscar apps…</string>
++    <string name="per_app_proxy_empty">No se encontraron apps</string>
++    <string name="routing_rules_title">Reglas de enrutamiento</string>
++    <string name="routing_rules_summary">Activa reglas y elige cómo se enruta el tráfico</string>
++    <string name="rules_intro">Las reglas activas se aplican de arriba abajo. La regla global va al final y recibe el resto del tráfico.</string>
++    <string name="rules_add">Añadir regla</string>
++    <string name="rules_add_custom">Regla personalizada</string>
++    <string name="rules_add_russia">Añadir regla rusa</string>
++    <string name="rules_russia_exists">La regla rusa ya está añadida</string>
++    <string name="rules_russia_added">Regla rusa añadida</string>
++    <string name="rules_untitled">Regla</string>
++    <string name="routing_profiles_title">Perfiles de enrutamiento</string>
++    <string name="routing_profiles_summary">Archivos de reglas de Happ, INCY y v2RayTun: URL, portapapeles o QR</string>
++    <string name="remote_rules_title">Reglas por enlace</string>
++    <string name="remote_rules_summary">Listas de dominios e IP por URL, incluidas Clash y sing-box</string>
++    <string name="subscription_rules_title">Reglas de suscripción</string>
++    <string name="subscription_rules_summary">Reglas integradas en la suscripción activa de Clash o sing-box</string>
++    <string name="subscription_rules_intro">Estas reglas se importan con la suscripción y se aplican cuando su perfil está activo.</string>
++    <string name="subscription_rules_enabled">Aplicar reglas de suscripción</string>
++    <string name="subscription_rules_enabled_summary">Desactívalo para ignorar todas las reglas importadas de suscripciones</string>
++    <string name="subscription_rules_source">Origen: %1$s</string>
++    <string name="subscription_rules_unknown_source">Suscripción activa</string>
++    <string name="subscription_rules_empty">La suscripción activa no tiene reglas integradas</string>
++    <string name="subscription_rules_no_subscription">El perfil activo no está vinculado a ninguna suscripción</string>
++    <string name="subscription_rules_group_counts">Dominios: %1$d, direcciones: %2$d</string>
++    <string name="remote_rules_intro">Añade una lista simple de dominios o IP, un archivo rule-provider de Clash o un rule-set de sing-box mediante URL. La lista se aplica después del perfil activo y antes de tus reglas manuales.</string>
++    <string name="remote_rules_empty">Todavía no hay listas de reglas</string>
++    <string name="remote_rules_add">Añadir lista de reglas</string>
++    <string name="remote_rules_import_title">Añadir lista de reglas</string>
++    <string name="remote_rules_url">URL de la lista de reglas</string>
++    <string name="remote_rules_name">Nombre (opcional)</string>
++    <string name="remote_rules_name_placeholder">Por ejemplo, sitios rusos</string>
++    <string name="remote_rules_import_action">Descargar</string>
++    <string name="remote_rules_import_done">Lista de reglas añadida</string>
++    <string name="remote_rules_import_failed">No se pudo cargar la lista de reglas</string>
++    <string name="remote_rules_invalid">Introduce un enlace http:// o https://</string>
++    <string name="remote_rules_refresh">Actualizar</string>
++    <string name="remote_rules_edit">Editar</string>
++    <string name="remote_rules_edit_title">Editar lista de reglas</string>
++    <string name="remote_rules_move_up">Subir</string>
++    <string name="remote_rules_move_down">Bajar</string>
++    <string name="remote_rules_delete_confirm">¿Eliminar esta lista de reglas?</string>
++    <string name="remote_rules_updated">Actualizado: %1$s</string>
++    <string name="remote_rules_counts">%1$d dominios, %2$d direcciones</string>
++    <string name="profiles_intro">Añade una URL de perfil JSON de Happ o INCY, un enlace profundo o el propio JSON. Los archivos geo del perfil se descargan automáticamente.</string>
++    <string name="profiles_add">Añadir perfil</string>
++    <string name="profiles_import_title">Añadir perfil</string>
++    <string name="profiles_import_label">URL, enlace o JSON</string>
++    <string name="profiles_import_hint">Un enlace de raw.githubusercontent.com, un enlace de Happ, INCY o v2RayTun, o el propio JSON del perfil. Puedes pegarlo del portapapeles o escanear un código QR.</string>
++    <string name="profiles_import_action">Importar</string>
++    <string name="profiles_import_invalid">Esto no parece un perfil de enrutamiento</string>
++    <string name="profiles_import_done">Perfil añadido</string>
++    <string name="profiles_import_failed">No se pudo cargar el perfil</string>
++    <string name="profiles_refresh">Actualizar</string>
++    <string name="profiles_delete_confirm">¿Eliminar este perfil?</string>
++    <string name="profiles_source_manual">Añadido manualmente</string>
++    <string name="profiles_updated">Actualizado: %1$s</string>
++    <string name="profiles_empty">Todavía no hay perfiles</string>
++    <string name="rules_new">Nueva regla</string>
++    <string name="rules_edit">Editar regla</string>
++    <string name="rules_field_name">Nombre</string>
++    <string name="rules_field_type">Tipo de regla</string>
++    <string name="rules_field_values">Valores, uno por línea</string>
++    <string name="rules_field_action">Enrutar a</string>
++    <string name="rules_type_domain">Dominios y sitios</string>
++    <string name="rules_type_ip">Direcciones IP</string>
++    <string name="rules_action_direct">Directo</string>
++    <string name="rules_action_proxy">Por VPN</string>
++    <string name="rules_action_block">Bloquear</string>
++    <string name="rules_reset">Predeterminado</string>
++    <string name="rules_delete_confirm">¿Eliminar esta regla?</string>
++    <string name="rules_empty">No hay reglas</string>
++    <string name="rules_default_lan_title">Omitir LAN</string>
++    <string name="rules_default_lan_summary">Las direcciones y dominios locales van directamente</string>
++    <string name="rules_default_russia_title">Rusia</string>
++    <string name="rules_default_russia_summary">Los sitios y direcciones rusas van directamente</string>
++    <string name="rules_default_global_title">Global</string>
++    <string name="rules_default_global_summary">Todo el tráfico restante va por la VPN</string>
++    <string name="app_picker_unknown_app">App desconocida (UID no reconocido)</string>
++    <string name="title_settings">Ajustes</string>
++    <string name="settings_version">Versión %1$s</string>
++    <string name="title_developer">Desarrollador</string>
++    <string name="title_pref_simulate_block">Simular bloqueo de ubicaciones directas</string>
++    <string name="summary_pref_simulate_block">Las ubicaciones directas reciben un puerto cerrado; solo queda CDN. Para probar el piloto automático.</string>
++    <string name="toast_developer_mode">Modo desarrollador activado</string>
++    <string name="toast_simulation_updated">Suscripción actualizada. Vuelve a conectar la VPN.</string>
++    <string name="toast_simulation_failed">No se pudo actualizar la suscripción</string>
++    <string name="main_speed_format">↓ %1$s   ↑ %2$s</string>
++    <string name="other_subscriptions_title">Otras suscripciones</string>
++    <string name="other_subscription_switch">Toca para cambiar</string>
++    <string name="menu_home">Inicio</string>
++    <string name="menu_add_subscription">Añadir suscripción</string>
++    <string name="menu_my_subscription">Mis suscripciones</string>
++    <string name="menu_apps">Proxy por aplicación</string>
++    <string name="menu_logs">Registros</string>
++    <string name="menu_autostart">Inicio automático</string>
++    <string name="menu_updates">Actualizaciones</string>
++    <string name="menu_notifications">Notificaciones</string>
++    <string name="menu_uralvpn_site">Sitio web de UralVPN</string>
++    <string name="menu_more">Más</string>
++    <string name="menu_about">Acerca de</string>
++    <string name="connect_button_connected">Conectado</string>
++    <string name="title_advanced">Ajustes avanzados</string>
++    <string name="title_core_settings">Ajustes del núcleo</string>
++    <string name="title_vpn_settings">Ajustes de VPN</string>
++    <string name="title_pref_per_app_proxy">Proxy por aplicación</string>
++    <string name="summary_pref_per_app_proxy">Activar por aplicación: las apps marcadas usan el proxy y las no marcadas se conectan directamente;\nActivar por aplicación + Modo de omisión: las apps marcadas se conectan directamente y las no marcadas usan el proxy.\nLa opción para seleccionar automáticamente las apps que deben usar el proxy está en el menú.</string>
++    <string name="per_app_proxy_mode_off">La selección de apps está desactivada: todas las apps usan la VPN.</string>
++    <string name="per_app_proxy_mode_selected">Actual: las apps seleccionadas usan la VPN, el resto se conecta directamente.</string>
++    <string name="per_app_proxy_mode_bypass">Actual: las apps seleccionadas se conectan directamente, el resto usa la VPN.</string>
++    <string name="per_app_proxy_mode_hint_enable">Al activarlo: las apps seleccionadas usan la VPN, el resto se conecta directamente.</string>
++    <string name="per_app_proxy_mode_hint_bypass_on">Con «Modo de omisión» activado: las apps seleccionadas se conectan directamente, el resto usa la VPN.</string>
++    <string name="per_app_proxy_mode_hint_bypass_off">Sin «Modo de omisión»: las apps seleccionadas usan la VPN, el resto se conecta directamente.</string>
++    <string name="per_app_proxy_mode_auto">El menú puede seleccionar automáticamente las apps que deben usar el proxy.</string>
++    <string name="title_pref_is_booted">Conectar al iniciar el dispositivo</string>
++    <string name="summary_pref_is_booted">Conectarse automáticamente al servidor seleccionado tras iniciar el dispositivo. Android puede restringir los inicios en segundo plano.</string>
++    <string name="title_system_vpn_settings">Ajustes de VPN del sistema</string>
++    <string name="summary_system_vpn_settings">Abre los ajustes de VPN de Android para configurar Always-on VPN, si el dispositivo lo admite.</string>
++    <string name="toast_system_vpn_settings_unavailable">Los ajustes de VPN del sistema no están disponibles.</string>
++    <string name="title_pref_kill_switch">Protección contra fugas</string>
++    <string name="summary_pref_kill_switch">Pedir confirmación antes de desconectar la VPN. Para una protección completa, activa Always-on VPN y Bloquear conexiones sin VPN en los ajustes de Android.</string>
++    <string name="summary_pref_kill_switch_lockdown">La protección del sistema está activa: sin la VPN se bloquea el acceso a internet.</string>
++    <string name="title_pref_always_on_vpn">VPN siempre activa</string>
++    <string name="summary_always_on_vpn_off">No está activado. Abre los ajustes de Android y activa VPN siempre activa para UralVPN.</string>
++    <string name="summary_always_on_vpn_on">Activado: Android inicia la VPN tras un fallo y un reinicio.</string>
++    <string name="summary_always_on_vpn_lockdown">Activado con bloqueo: internet no funciona sin la VPN.</string>
++    <string name="summary_always_on_vpn_other">VPN siempre activa está configurada para otra aplicación.</string>
++    <string name="dialog_kill_switch_title">¿Desconectar la VPN?</string>
++    <string name="dialog_kill_switch_message">La protección contra fugas está activa: tras desconectar, el tráfico va directamente sin la VPN.</string>
++    <string name="action_disconnect">Desconectar</string>
++    <string name="subscription_updater_job_tips">La tarea se ejecutará en segundo plano y el progreso se mostrará en la notificación.</string>
++    <string name="title_pref_auto_test_after_update_subscription">Probar automáticamente al actualizar la suscripción</string>
++    <string name="summary_pref_auto_test_after_update_subscription">Las pruebas automáticas tardan mucho. Si está activado, la tarea se ejecuta en segundo plano; si no, en la página actual.</string>
++    <string name="title_pref_auto_remove_invalid_after_test">Eliminar automáticamente las configuraciones no válidas tras la prueba</string>
++    <string name="summary_pref_auto_remove_invalid_after_test">Los resultados pueden no ser exactos; una configuración eliminada no se puede recuperar.</string>
++    <string name="title_pref_auto_sort_after_test">Ordenar automáticamente tras la prueba</string>
++    <string name="summary_pref_auto_sort_after_test">Los resultados pueden no ser exactos;</string>
++    <string name="title_mux_settings">Ajustes de Mux</string>
++    <string name="title_pref_mux_enabled">Activar Mux</string>
++    <string name="summary_pref_mux_enabled">Más rápido, pero puede causar inestabilidad en la conexión\nConfigura abajo cómo tratar TCP, UDP y QUIC</string>
++    <string name="title_pref_mux_concurrency">Conexiones TCP (rango -1 a 1024)</string>
++    <string name="title_pref_mux_xudp_concurrency">Conexiones XUDP (rango -1 a 1024)</string>
++    <string name="title_pref_mux_xudp_quic">Tratamiento de QUIC en el túnel mux</string>
++    <string-array name="mux_xudp_quic_entries">
++        <item>rechazar</item>
++        <item>permitir</item>
++        <item>omitir</item>
++    </string-array>
++    <string name="title_pref_speed_enabled">Activar visualización de velocidad</string>
++    <string name="summary_pref_speed_enabled">Mostrar velocidades actuales en la notificación.\nEl icono indica si predomina el tráfico del proxy o el directo.</string>
++    <string name="title_pref_sniffing_enabled">Activar sniffing</string>
++    <string name="summary_pref_sniffing_enabled">Detectar dominios de destino del tráfico (activado por defecto).</string>
++    <string name="title_pref_route_only_enabled">Activar routeOnly</string>
++    <string name="summary_pref_route_only_enabled">Usar el dominio detectado solo para el enrutamiento y conservar la dirección de destino como IP.</string>
++    <string name="title_pref_local_dns_enabled">Activar DNS local</string>
++    <string name="summary_pref_local_dns_enabled">DNS procesado por el módulo DNS del núcleo (recomendado si necesitas enrutar LAN y direcciones locales sin pasar por el proxy)</string>
++    <string name="title_pref_fake_dns_enabled">Activar FakeDNS</string>
++    <string name="summary_pref_fake_dns_enabled">FakeDNS devuelve direcciones IP sintéticas para consultas de dominio (más rápido, pero puede no funcionar con algunas apps).</string>
++    <string name="title_pref_ipv6_enabled">Activar IPv6</string>
++    <string name="summary_pref_ipv6_enabled">Añadir dirección y rutas IPv6 a la interfaz VPN</string>
++    <string name="title_pref_prefer_ipv6">Preferir IPv6</string>
++    <string name="summary_pref_prefer_ipv6">Preferir direcciones IPv6 al resolver nombres de dominio</string>
++    <string name="title_pref_remote_dns">DNS remoto (UDP/TCP/HTTPS/QUIC, opcional)</string>
++    <string name="title_pref_dns_preset">DNS para perfiles normales</string>
++    <string name="summary_pref_dns_json_profile">Los perfiles JSON completos usan sus propios ajustes de DNS.</string>
++    <string name="dns_preset_cloudflare">Cloudflare (1.1.1.1)</string>
++    <string name="dns_preset_google">Google (8.8.8.8)</string>
++    <string name="dns_preset_quad9">Quad9 (9.9.9.9)</string>
++    <string name="dns_preset_adguard">AdGuard con bloqueo de anuncios</string>
++    <string name="dns_preset_custom">Servidor personalizado</string>
++    <string name="title_pref_custom_dns">Servidor DNS personalizado</string>
++    <string name="summary_pref_remote_dns" translatable="false">DNS</string>
++    <string name="title_pref_vpn_dns">DNS de VPN (solo IPv4/IPv6)</string>
++    <string name="title_pref_vpn_bypass_lan">Omitir LAN en modo VPN</string>
++    <string name="title_pref_vpn_interface_address">Dirección de la interfaz VPN</string>
++    <string name="title_pref_vpn_mtu">MTU de VPN (predeterminado 1500)</string>
++    <string name="title_pref_domestic_dns">DNS directo (opcional)</string>
++    <string name="dialog_title_direct_dns">DNS directo</string>
++    <string name="field_label_dns_server_address">Dirección del servidor DNS</string>
++    <string name="summary_pref_domestic_dns" translatable="false">DNS</string>
++    <string name="title_pref_dns_hosts">Asignaciones de hosts DNS (formato: domain:address,…)</string>
++    <string name="summary_pref_dns_hosts">domain:address,…</string>
++    <string name="title_pref_delay_test_url">URL de prueba de retraso real</string>
++    <string name="summary_pref_delay_test_url" translatable="false">URL</string>
++    <string name="title_pref_real_ping_concurrency">Pruebas simultáneas de retraso real</string>
++    <string name="title_pref_ip_api_url">URL de prueba de información de conexión actual</string>
++    <string name="summary_pref_ip_api_url" translatable="false">URL</string>
++    <string name="title_pref_proxy_sharing_enabled">Permitir conexiones desde la LAN</string>
++    <string name="summary_pref_proxy_sharing_enabled">Otros dispositivos pueden conectarse al proxy mediante tu dirección IP a través del proxy local. Actívalo solo en redes de confianza para evitar conexiones no autorizadas</string>
++    <string name="toast_warning_pref_proxysharing_short">Permitir conexiones desde la LAN. Asegúrate de estar en una red de confianza</string>
++    <string name="title_pref_socks_port">Puerto de proxy local</string>
++    <string name="title_pref_enable_local_proxy">Activar proxy local</string>
++    <string name="summary_pref_enable_local_proxy">Si está desactivado, no hay proxy SOCKS disponible, por lo que las actualizaciones de suscripción y acciones similares no podrán usar el proxy</string>
++    <string name="title_pref_socks_enable_udp" translatable="false">SOCKS5 UDP</string>
++    <string name="summary_pref_socks_enable_udp">La autenticación SOCKS5 no es completamente segura al usar UDP.</string>
++    <string name="summary_pref_socks_port">Puerto de proxy local</string>
++    <string name="title_pref_dynamic_socks_port">Activar puerto de proxy local dinámico</string>
++    <string name="summary_pref_dynamic_socks_port">Usar un puerto de proxy local aleatorio para cada entrada</string>
++    <string name="title_pref_socks_username">Usuario del proxy local (opcional)</string>
++    <string name="summary_pref_socks_username">Usuario</string>
++    <string name="title_pref_socks_password">Contraseña del proxy local (opcional)</string>
++    <string name="summary_pref_socks_password">Contraseña</string>
++    <string name="title_pref_local_dns_port">Puerto DNS local</string>
++    <string name="summary_pref_local_dns_port">Puerto DNS local</string>
++    <string name="title_pref_confirm_remove">Confirmación al eliminar configuración</string>
++    <string name="summary_pref_confirm_remove">Si al eliminar una configuración se requiere una segunda confirmación del usuario</string>
++    <string name="title_pref_append_http_proxy">Añadir proxy HTTP a la VPN</string>
++    <string name="summary_pref_append_http_proxy">Permitir que los navegadores y apps compatibles usen el proxy HTTP directamente en lugar de la interfaz de red virtual (Android 10+).</string>
++    <string name="title_pref_double_column_display">Usar diseño de dos columnas</string>
++    <string name="summary_pref_double_column_display">Mostrar la lista de perfiles en dos columnas para ver más contenido en pantalla.</string>
++    <string name="title_pref_group_all_display">Mostrar pestaña de grupo «Todos»</string>
++    <string name="summary_pref_group_all_display">Combinar los perfiles de todos los grupos de suscripción en una pestaña.</string>
++    <string name="title_pref_feedback">Comentarios</string>
++    <string name="summary_pref_feedback">Sugerir mejoras o informar errores en GitHub</string>
++    <string name="summary_pref_tg_group">Unirse al grupo de Telegram</string>
++    <string name="toast_tg_app_not_found">App de Telegram no encontrada</string>
++    <string name="title_privacy_policy">Política de privacidad</string>
++    <string name="title_qr_code">Código QR</string>
++    <string name="title_about">Acerca de</string>
++    <string name="title_source_code">Código fuente</string>
++    <string name="title_oss_license">Licencias de código abierto</string>
++    <string name="title_translators">Traductores</string>
++    <string name="title_tg_channel">Canal de Telegram</string>
++    <string name="title_pref_auto_update_subscription">Actualizar suscripciones automáticamente</string>
++    <string name="summary_pref_auto_update_subscription">Actualiza tus suscripciones automáticamente en segundo plano a intervalos fijos. Según el dispositivo, puede que no siempre funcione</string>
++    <string name="title_pref_auto_update_interval">Intervalo de actualización automática (minutos; mínimo 15)</string>
++    <string name="title_core_loglevel">Nivel de registro</string>
++    <string name="title_outbound_domain_resolve_method">Resolución de dominios de salida</string>
++    <string name="title_mode">Modo</string>
++    <string name="title_mode_help">Toca aquí para más ayuda</string>
++    <string name="title_language">Idioma</string>
++    <string name="title_ui_settings">Interfaz</string>
++    <string name="title_pref_ui_mode_night">Ajustes del modo de interfaz</string>
++    <string name="title_pref_dynamic_color">Activar colores dinámicos</string>
++    <string name="summary_pref_dynamic_color">Solo funciona en dispositivos con Android 12+</string>
++    <string name="title_pref_use_hev_tunnel">Usar Hev TUN</string>
++    <string name="summary_pref_use_hev_tunnel">Si está activado, TUN usará hev-socks5-tunnel; de lo contrario, xray-core.</string>
++    <string name="title_pref_hev_tunnel_loglevel">Nivel de registro de Hev TUN</string>
++    <string name="title_pref_hev_tunnel_rw_timeout">Tiempo de espera de lectura/escritura de Hev TUN (segundos; valores por defecto TCP/UDP: 300/60)</string>
++    <string name="title_mode_settings">Ajustes de modo</string>
++    <string name="title_root_mode_enabled">Activar modo root (usuarios root)</string>
++    <string name="summary_root_mode_enabled">Usar acceso root para proxying transparente de bajo nivel. El modo root maneja el tráfico de red directamente en lugar de usar el servicio VPN de Android. El modo estándar, el enrutamiento por app y los ajustes relacionados con VPN no se aplican con el modo root activado.</string>
++    <string name="toast_root_required">Se requiere acceso root para esta función</string>
++    <string name="title_root_lan_sharing">Compartir VPN con dispositivos LAN / en anclaje (usuarios root)</string>
++    <string name="summary_root_lan_sharing">Enrutar el tráfico de dispositivos conectados por punto de acceso Wi-Fi y anclaje USB a través de la VPN.</string>
++    <string name="title_logcat" translatable="false">Logcat</string>
++    <string name="logcat_copy">Copiar</string>
++    <string name="logcat_clear">Borrar</string>
++    <string name="logcat_share">Compartir registro</string>
++    <string name="title_service_restart">Reiniciar servicio</string>
++    <string name="title_del_all_config">Eliminar configuraciones</string>
++    <string name="title_del_duplicate_config">Eliminar configuraciones duplicadas</string>
++    <string name="title_del_invalid_config">Eliminar configuraciones no válidas</string>
++    <string name="title_export_all">Exportar configuraciones al portapapeles</string>
++    <string name="title_sub_setting">Suscripciones</string>
++    <string name="sub_setting_remarks">Observaciones</string>
++    <string name="sub_setting_url">URL opcional</string>
++    <string name="sub_setting_user_agent" translatable="false">User Agent</string>
++    <string name="sub_setting_request_headers">Encabezados de solicitud (formato JSON)</string>
++    <string name="sub_setting_filter">Filtro de observaciones (expresión regular)</string>
++    <string name="sub_setting_enable">Activar actualización</string>
++    <string name="sub_auto_update">Activar actualización automática</string>
++    <string name="sub_allow_insecure_url">Permitir dirección HTTP no segura</string>
++    <string name="sub_setting_pre_profile">Proxy de entrada</string>
++    <string name="sub_setting_next_profile">Proxy de salida</string>
++    <string name="sub_setting_pre_profile_tip">Asegúrate de que las observaciones de configuración existan y sean únicas</string>
++    <string name="sub_setting_entry_proxy_tip">El proxy seleccionado se añade antes de cada perfil de esta suscripción como eslabón de entrada de la cadena de proxy de ese perfil.</string>
++    <string name="sub_setting_exit_proxy_tip">El proxy seleccionado se añade después de cada perfil de esta suscripción como eslabón de salida de la cadena de proxy de ese perfil.</string>
++    <string name="toast_invalid_update_interval">Intervalo de actualización no válido. El mínimo es de 15 minutos.</string>
++    <string name="title_sub_update">Actualizar suscripción</string>
++    <string name="title_ping_all_server">Probar retardos TCP (TCPing)</string>
++    <string name="title_real_ping_all_server">Probar retardos reales</string>
++    <string name="title_sort_by_test_results">Ordenar por resultados de prueba</string>
++    <string name="title_filter_config">Filtrar configuraciones</string>
++    <string name="filter_config_all">Todo</string>
++    <string name="summary_scan_qrcode">Toca la pantalla para abrir la cámara y escanear</string>
++    <string name="title_del_duplicate_config_count">Eliminar %d configuraciones duplicadas</string>
++    <string name="title_del_config_count">Eliminar %d configuraciones</string>
++    <string name="title_import_config_count">Importar %d configuraciones</string>
++    <string name="title_export_config_count">Exportar %d configuraciones</string>
++    <plurals name="title_update_config_count">
++        <item quantity="one">%1$d configuración actualizada</item>
++        <item quantity="other">%1$d configuraciones actualizadas</item>
++    </plurals>
++    <plurals name="main_updated_locations">
++        <item quantity="one">%1$d ubicación actualizada</item>
++        <item quantity="other">%1$d ubicaciones actualizadas</item>
++    </plurals>
++    <string name="title_update_subscription_result">%1$d configuraciones actualizadas (%2$d correctas, %3$d fallidas, %4$d omitidas)</string>
++    <string name="title_update_subscription_no_subscription">No hay suscripciones</string>
++    <string name="toast_server_not_found_in_group">No se encontró el servidor seleccionado en el grupo actual</string>
++    <string name="title_locate_selected_config">Buscar configuración seleccionada</string>
++    <string name="tasker_start_service">Iniciar servicio</string>
++    <string name="tasker_setting_confirm">Confirmar</string>
++    <string name="connection_test_pending">Comprobar conectividad</string>
++    <string name="connection_test_testing">Probando…</string>
++    <string name="connection_test_testing_count">Probando %d configuraciones…</string>
++    <string name="connection_test_available">Conexión correcta en %1$s</string>
++    <string name="server_test_delay_value">%1$d ms</string>
++    <string name="server_ping_this">Probar esta ubicación</string>
++    <string name="server_test_delay_na">n/d</string>
++    <string name="connection_test_error">Error en la prueba de conexión: %s</string>
++    <string name="connection_test_fail">Internet no disponible</string>
++    <string name="connection_test_error_status_code">Código de error: #%d</string>
++    <string name="connection_connected">Conectado. Toca para comprobar la conexión.</string>
++    <string name="connection_not_connected">No conectado</string>
++    <string name="connection_running_task_left">Pruebas en curso: %s</string>
++    <string name="main_status_disconnected">Desconectado</string>
++    <string name="main_status_connected">Conectado</string>
++    <string name="main_status_connected_with">Conectado · %1$s</string>
++    <string name="main_status_no_subscription">Añadir una suscripción</string>
++    <string name="main_status_testing">Probando ping</string>
++    <string name="main_menu">Menú</string>
++    <string name="import_subscription_success">Suscripción importada correctamente</string>
++    <string name="import_subscription_failure">Error al importar la suscripción</string>
++    <string name="import_subscription_check_link">No se pudo cargar la suscripción. Comprueba el enlace e inténtalo de nuevo.</string>
++    <string name="title_fragment_settings">Ajustes de fragmentación</string>
++    <string name="title_pref_fragment_packets">Paquetes de fragmento</string>
++    <string name="title_pref_fragment_length">Longitud del fragmento (mín-máx)</string>
++    <string name="title_pref_fragment_interval">Intervalo del fragmento (mín-máx)</string>
++    <string name="title_pref_fragment_enabled">Activar fragmento</string>
++    <string name="title_pref_fragment_maxsplit">División máxima del fragmento</string>
++    <string name="title_observatory_settings">Ajustes de Observatory</string>
++    <string name="title_pref_observatory_least_ping_interval">Intervalo de leastPing</string>
++    <string name="title_pref_observatory_least_load_interval">Intervalo de leastLoad</string>
++    <string name="title_pref_observatory_least_load_method">Método HTTP de leastLoad</string>
++    <string name="title_pref_observatory_least_load_sampling">Muestreo de leastLoad</string>
++    <string name="title_pref_observatory_least_load_timeout">Tiempo de espera de leastLoad</string>
++    <string name="toast_invalid_observatory_duration">Duración no válida. Usa un valor como 3m o 30s.</string>
++    <string name="toast_invalid_observatory_sampling">Muestreo no válido. Usa un número positivo.</string>
++    <string name="update_check_for_update">Buscar actualizaciones</string>
++    <string name="update_already_latest_version">Ya tienes la última versión</string>
++    <string name="update_new_version_found">Nueva versión encontrada: %s</string>
++    <string name="update_now">Actualizar ahora</string>
++    <string name="update_download_delta">Descargando parche de actualización</string>
++    <string name="update_download_full">Descargando APK completo</string>
++    <string name="update_check_pre_release">Buscar versiones preliminares</string>
++    <string name="update_checking_for_update">Buscando actualizaciones…</string>
++    <string name="title_policy_group_type">Tipo de grupo de políticas</string>
++    <string name="title_policy_group_subscription_id">Desde grupo de suscripción</string>
++    <string name="title_policy_group_subscription_filter">Filtro de expresiones regulares de observaciones</string>
++    <string name="title_policy_group_test_outbounds">Probar salidas</string>
++    <string name="title_policy_group_fallback">Salida alternativa (opcional)</string>
++    <string name="server_proxy_chain_members">Miembros de la cadena de proxy</string>
++    <string name="server_proxy_chain_pick_members">Toca aquí para elegir un miembro</string>
++    <string name="server_proxy_chain_member_unselected">Seleccionar un miembro</string>
++    <string name="server_proxy_chain_members_unselected">Selecciona un miembro para cada fila de la cadena</string>
++    <string name="server_proxy_chain_members_insufficient">Miembros insuficientes</string>
++    <string name="server_proxy_chain_members_invalid">Miembros de cadena no válidos: %1$s</string>
++    <string name="title_configuration_backup_restore">Copia de seguridad y restauración</string>
++    <string name="title_configuration_backup">Copiar configuración</string>
++    <string name="title_configuration_restore">Restaurar configuración</string>
++    <string name="title_profile_storage_cleanup">Reparar almacenamiento de perfiles</string>
++    <string name="summary_profile_storage_cleanup">Eliminar datos de perfiles no usados</string>
++    <string name="message_profile_storage_cleanup">¿Eliminar los datos de perfiles que ya no usa ningún grupo? Se conservarán los perfiles seleccionados y los datos que no se puedan clasificar con seguridad.</string>
++    <string name="toast_profile_storage_cleanup">Perfiles no usados eliminados: %1$d</string>
++    <string name="toast_profile_storage_cleanup_skipped">No se pudo clasificar con seguridad el almacenamiento de perfiles. No se eliminó nada.</string>
++    <string name="title_configuration_share">Compartir configuración</string>
++    <string name="title_webdav_config_setting">Ajustes de WebDAV</string>
++    <string name="title_webdav_config_setting_unknown">Configura WebDAV primero.</string>
++    <string name="title_webdav_url">URL del servidor WebDAV</string>
++    <string name="title_webdav_user">Usuario</string>
++    <string name="title_webdav_pass">Contraseña</string>
++    <string name="title_webdav_remote_path">Directorio remoto (opcional)</string>
++    <string name="share_method_qrcode">Código QR</string>
++    <string name="share_method_clipboard">Copiar enlace del perfil</string>
++    <string name="share_method_full_content">Copiar configuración completa</string>
++    <string name="action_edit">Editar</string>
++    <string name="action_delete">Eliminar</string>
++    <string name="action_close">Cerrar</string>
++    <string name="share_subscription_qrcode">Código QR</string>
++    <string name="share_subscription_clipboard">Exportar al portapapeles</string>
++    <string-array name="mode_entries">
++        <item>VPN</item>
++        <item>Solo proxy</item>
++    </string-array>
++    <string-array name="browser_dialer_mode">
++        <item>Desactivado</item>
++        <item>OkHttp</item>
++        <item>WebView</item>
++    </string-array>
++    <string-array name="ui_mode_night">
++        <item>Seguir sistema</item>
++        <item>Claro</item>
++        <item>Oscuro</item>
++    </string-array>
++    <string-array name="vpn_bypass_lan">
++        <item>Seguir configuración</item>
++        <item>Omitir</item>
++        <item>No omitir</item>
++    </string-array>
++    <string-array name="outbound_domain_resolve_method">
++        <item>No resolver</item>
++        <item>Resolver y añadir a hosts DNS</item>
++        <item>Resolver y reemplazar dominio</item>
++    </string-array>
++    <string-array name="policy_group_type">
++        <item>Least Ping</item>
++        <item>Least Load</item>
++        <item>Aleatorio</item>
++        <item>Round Robin</item>
++    </string-array>
++    <string name="backup_location_local">Local</string>
++    <string name="backup_location_webdav" translatable="false">WebDAV</string>
++    <string name="acc_refresh">Actualizar registro</string>
++    <string name="toast_permission_denied_for">Permiso de %1$s denegado</string>
++    <string name="acc_add_subscription">Añadir suscripción</string>
++    <string name="toast_malformed_json_detail">Configuración no válida: %1$s</string>
++    <string name="acc_qr_code">Código QR</string>
++    <string name="acc_copy_log">Copiar registro</string>
++    <string name="acc_clear_log">Borrar registro</string>
++    <string name="acc_start">Iniciar servicio</string>
++    <string name="acc_stop">Detener servicio</string>
++    <string name="acc_back">Atrás</string>
++    <string name="acc_search">Buscar</string>
++    <string name="acc_add">Añadir configuración</string>
++    <string name="acc_more">Más opciones</string>
++    <string name="acc_drag_handle">Mover</string>
++    <string name="acc_selected_server">Seleccionado</string>
++    <string name="acc_share_subscription">Compartir enlace de suscripción</string>
++    <string name="acc_share_log">Compartir registro</string>
++    <string name="acc_remove">Eliminar miembro de la cadena de proxy</string>
++    <string name="acc_add_member">Añadir miembro de la cadena de proxy</string>
++    <string name="acc_start_scanner">Iniciar escáner QR</string>
++    <string name="acc_stop_scanner">Detener escáner QR</string>
++    <string name="acc_turn_torch_on">Encender linterna</string>
++    <string name="acc_turn_torch_off">Apagar linterna</string>
++    <string name="acc_select_image">Seleccionar imagen para escanear</string>
++    <string name="acc_open_menu">Abrir menú de navegación</string>
++    <string name="acc_edit">Editar</string>
++    <string name="acc_delete">Eliminar</string>
++    <string name="acc_save">Guardar</string>
++    <string name="acc_update_subscriptions">Actualizar suscripciones</string>
++    <string name="acc_per_app_proxy_information">Información del proxy por aplicación</string>
++    <string name="permission_camera">Cámara</string>
++    <string name="permission_notification">Notificación</string>
++    <string name="permission_local_network">Red local</string>
++    <string name="subscription_update_updating">Actualizando suscripción: %1$s</string>
++    <string name="subscription_update_progress">Probando %2$s: %1$s</string>
++    <string name="tasker_blurb_start">Iniciar %1$s</string>
++    <string name="tasker_blurb_stop">Detener %1$s</string>
++    <string name="connection_test_empty_message">no hay detalles disponibles</string>
++    <string name="value_unknown">desconocido</string>
++    <string name="sub_info_open_support">Abrir enlace de soporte</string>
++    <string name="sub_info_open_page">Abrir página de suscripción</string>
++    <string name="sub_info_traffic">Tráfico: %1$s / %2$s</string>
++    <string name="sub_info_traffic_label">Tráfico:</string>
++    <string name="sub_info_expiry_label">Suscripción hasta:</string>
++    <string name="sub_info_updated">Suscripción actualizada: %1$s</string>
++    <string name="sub_info_unlimited">Ilimitado</string>
++    <string name="sub_info_sort_by_ping">Ordenar servidores por ping</string>
++    <string name="sub_info_collapse">Contraer lista de servidores</string>
++    <string name="sub_info_expand">Expandir lista de servidores</string>
++    <string name="sub_info_expiry">Suscripción hasta: %1$s</string>
++    <string name="sub_info_download" translatable="false">↓ %1$s</string>
++    <string name="sub_info_upload" translatable="false">↑ %1$s</string>
++    <string name="sub_info_status_active">Estado de suscripción | ✅ ACTIVA</string>
++    <string name="sub_info_status_expired">Estado de suscripción | ❌ CADUCADA</string>
++    <string name="sub_info_remaining">Restante: %1$d días</string>
++    <string name="title_pref_battery_optimization">Optimización de batería</string>
++    <string name="summary_pref_battery_optimization_on">Excepción concedida: el sistema no suspenderá la VPN.</string>
++    <string name="summary_pref_battery_optimization_off">Permite el trabajo en segundo plano; de lo contrario, Android puede detener la VPN.</string>
++    <string name="toast_battery_settings_unavailable">No se pueden abrir los ajustes de batería.</string>
++    <string name="toast_simulation_direct_blocked">Las ubicaciones directas están desactivadas por la simulación de bloqueo.</string>
++    <string name="title_ural_routing">Enrutamiento</string>
++    <string name="summary_ural_routing">Tus sitios directamente o siempre por VPN</string>
++    <string name="summary_ural_routing_domains">Un dominio por línea, por ejemplo: example.com</string>
++    <string name="title_ural_routing_direct">Sitios directamente</string>
++    <string name="title_ural_routing_proxy">Sitios solo por VPN</string>
++    <string name="summary_ural_routing_priority">Si un dominio está en ambas listas, prevalece la regla de solo VPN.</string>
++    <string name="sub_info_traffic_compact">%1$s / %2$s</string>
++    <string name="sub_info_traffic_unlimited_compact">%1$s · %2$s</string>
++    <string name="sub_info_unlimited_compact">Ilimitado</string>
++    <string name="sub_info_expiry_compact">Hasta %1$s</string>
++    <string name="sub_info_updated_compact">Actualizado: %1$s</string>
++    <string name="server_mobile_whitelist_hint">Cuando las listas blancas móviles están activadas</string>
++    <plurals name="sub_info_active_days_compact">
++        <item quantity="one">Activa · queda %1$d día</item>
++        <item quantity="other">Activa · quedan %1$d días</item>
++    </plurals>
++    <string-array name="sub_info_traffic_units_compact">
++        <item>B</item>
++        <item>KB</item>
++        <item>MB</item>
++        <item>GB</item>
++        <item>TB</item>
++        <item>PB</item>
++    </string-array>
++    <string name="main_show_hint">Mostrar sugerencia</string>
++    <string name="routing_apps_title">Apps por VPN</string>
++    <string name="routing_apps_summary">Elige qué apps usan la VPN y cuáles se conectan directamente.</string>
++    <string name="routing_chain_title">Cadena de proxy</string>
++    <string name="routing_chain_summary">Crear una conexión a través de dos o más perfiles.</string>
++    <string name="routing_chain_help">El tráfico pasa por los perfiles en el orden de la lista. El primero es la entrada y el último la salida a los sitios web. Elige al menos dos perfiles existentes. Los perfiles JSON completos se configuran por separado y no están disponibles en esta lista.</string>
++    <string name="routing_chain_profile">Seleccionar un perfil</string>
++    <string name="routing_sites_title">Reglas de sitios web</string>
++    <string name="routing_dns_title">DNS</string>
++    <string name="title_ural_fakedns">DNS virtual (FakeDNS)</string>
++    <string name="summary_ural_fakedns">Respuestas DNS instantáneas. Desactívalo si alguna app se comporta de forma extraña.</string>
++    <string name="menu_service_check">Comprobación de servicios</string>
++    <string name="service_check_title">Comprobación de servicios</string>
++    <string name="service_check_intro">Comprueba ChatGPT, Claude y Gemini a través del servidor seleccionado.</string>
++    <string name="service_check_server">Servidor: %1$s</string>
++    <string name="service_check_unknown_server">Servidor seleccionado</string>
++    <string name="service_check_no_server">Selecciona primero un servidor</string>
++    <string name="service_check_checking">Comprobando…</string>
++    <string name="service_check_available">Disponible</string>
++    <string name="service_check_unavailable">No disponible</string>
++    <string name="service_check_error">No se pudo comprobar</string>
++    <string name="service_check_retry">Comprobar de nuevo</string>
++    <string name="service_check_latency">%1$d ms</string>
++    <string name="title_pref_sub_send_hwid">Enviar HWID a las suscripciones</string>
++    <string name="summary_pref_sub_send_hwid">Enviar el ID del dispositivo a los proveedores de suscripción para controlar el límite de dispositivos. Solo por HTTPS.</string>
++    <string name="subscription_hwid_required">El proveedor de la suscripción requiere HWID: activa «Enviar HWID»</string>
++    <string name="routing_subscription_dns_title">DNS de suscripción</string>
++    <string name="routing_subscription_dns_summary">Elegir un servidor DNS por suscripción</string>
++    <string name="subscription_dns_intro">Elige el DNS de una suscripción. «Predeterminado» mantiene el DNS de la suscripción o los ajustes generales de la app.</string>
++    <string name="subscription_dns_default">Predeterminado</string>
++    <string name="subscription_dns_default_summary">Actual (DNS de suscripción o de la app)</string>
++    <string name="subscription_dns_custom">Servidor personalizado</string>
++    <string name="subscription_dns_dialog_title">DNS para %1$s</string>
++    <string name="subscription_dns_custom_label">Servidor DNS</string>
++    <string name="subscription_dns_custom_hint">1.1.1.1 o https://...</string>
++    <string name="subscription_dns_invalid">Dirección DNS no válida</string>
++    <string name="subscription_dns_empty">Todavía no hay suscripciones</string>
++    <string name="profiles_import_clipboard">Desde el portapapeles</string>
++    <string name="profiles_import_qr">Escanear QR</string>
++    <string name="profiles_qr">Mostrar código QR</string>
++    <string name="profiles_qr_too_large">El perfil es demasiado grande para un código QR</string>
++    <string name="rules_conflict_warning">Conflicto con %1$s: %2$s</string>
++    <string name="notification_channel_smart_select">Selección inteligente</string>
++    <string name="smart_select_title">Selección inteligente</string>
++    <string name="smart_select_summary">Elegir automáticamente la mejor ubicación de una suscripción</string>
++    <string name="smart_select_intro">Modo independiente: comprueba las ubicaciones de la suscripción activa y cambia a la más rápida. No interfiere con el piloto automático ni cambia las configuraciones de la suscripción.</string>
++    <string name="smart_select_enabled">Activar selección inteligente</string>
++    <string name="smart_select_enabled_summary">Comprueba las ubicaciones de la suscripción seleccionada y cambia a la mejor.</string>
++    <string name="smart_select_prefer_whitelist">Preferir ubicaciones de lista blanca</string>
++    <string name="smart_select_prefer_whitelist_summary">Elegir primero las ubicaciones para listas blancas móviles cuando estén disponibles.</string>
++    <string name="smart_select_interval">Intervalo de comprobación, s</string>
++    <string name="smart_select_interval_hint">De 60 a 3600 segundos</string>
++    <string name="smart_select_url">URL de comprobación</string>
++    <string name="smart_select_url_hint">https://cp.cloudflare.com/generate_204</string>
++    <string name="smart_select_invalid_interval">El intervalo debe estar entre 60 y 3600 segundos</string>
++    <string name="smart_select_invalid_url">Introduce un enlace http:// o https://</string>
++    <string name="smart_select_autopilot_note">La selección inteligente está desactivada mientras el piloto automático esté seleccionado.</string>
++    <string name="smart_select_last_choice">Última elección: %1$s — %2$s, ping %3$d ms</string>
++    <string name="smart_select_last_time">Hora: %1$s</string>
++    <string name="smart_select_no_last_choice">Todavía no hay cambios de servidor</string>
++    <string name="smart_select_notification_switched">%1$s seleccionado: %2$s, ping %3$d ms</string>
++    <string name="smart_select_reason_lowest">ping más bajo</string>
++    <string name="smart_select_reason_whitelist">prioridad de lista blanca</string>
++    <string name="smart_select_reason_current_down">el servidor actual no respondió</string>
++    <string name="smart_select_checking">Comprobando servidores…</string>
++    <string name="smart_select_targets_title">Ubicaciones en la selección inteligente</string>
++    <string name="smart_select_targets_hint">La casilla de la izquierda incluye la ubicación en la selección inteligente (desmárcala para excluirla). Activa el interruptor «Lista blanca» a la derecha si la ubicación funciona a través de listas blancas de operadores móviles; los interruptores de lista blanca de arriba se aplican a ella.</string>
++    <string name="smart_select_targets_empty">No hay ubicaciones disponibles en la suscripción activa</string>
++    <string name="smart_select_whitelist_badge">Listas blancas</string>
++    <string name="smart_select_reason_excluded">servidor actual excluido</string>
++    <string name="smart_select_use_whitelist">Usar ubicaciones de lista blanca</string>
++    <string name="smart_select_use_whitelist_summary">Si está desactivado, las ubicaciones de lista blanca no se consideran para la selección automática.</string>
++    <string name="smart_select_whitelist_auto_badge">Lista blanca (automática)</string>
++    <string name="menu_item_add_subscription_link">Añadir suscripción por enlace</string>
++    <string name="location_search">Buscar ubicaciones</string>
++    <string name="location_search_hint">Buscar ubicaciones…</string>
++    <string name="location_filter_all">Todo</string>
++    <string name="location_filter_direct">Directo</string>
++    <string name="location_filter_whitelist">Listas blancas</string>
++    <string name="location_search_empty">No se encontraron ubicaciones</string>
++    <string name="server_info_connection">Conexión: %1$s</string>
++    <string name="server_info_type">Tipo de ubicación: %1$s</string>
++    <string name="server_info_direct">Directo</string>
++    <string name="server_info_whitelist">Listas blancas</string>
++    <string name="sub_pin">Fijar suscripción</string>
++    <string name="sub_unpin">Desfijar suscripción</string>
++    <string name="smart_select_avoid_whitelist_wifi">No elegir ubicaciones de lista blanca en Wi-Fi</string>
++    <string name="smart_select_avoid_whitelist_wifi_summary">Conectado por Wi-Fi, la selección inteligente omite las ubicaciones de lista blanca y móviles si hay ubicaciones directas disponibles.</string>
++    <string name="sub_edit_happ_hint">¿Vienes de Happ? Copia el enlace de suscripción en Happ y pégalo aquí: las ubicaciones se añadirán automáticamente. Las reglas de enrutamiento se pueden importar en Enrutamiento → Perfiles de enrutamiento.</string>
++    <string name="menu_item_tv_transfer">Transferir desde el teléfono</string>
++    <string name="tv_transfer_title">Transferir suscripción al TV</string>
++    <string name="tv_transfer_loading">Preparando…</string>
++    <string name="tv_transfer_scan_hint">Abre UralVPN en tu teléfono, toca «+» → «Importar código QR» y apunta la cámara al código.</string>
++    <string name="tv_transfer_qr_description">Código QR para transferir la suscripción</string>
++    <string name="tv_transfer_phone_hint">El teléfono y el TV deben estar en la misma red Wi-Fi. Si la cámara abre el enlace directamente, también funciona.</string>
++    <string name="tv_transfer_address">Dirección de conexión: %1$s</string>
++    <string name="tv_transfer_importing">Añadiendo suscripción «%1$s»…</string>
++    <string name="tv_transfer_success">Suscripción «%1$s» añadida al TV</string>
++    <string name="tv_transfer_error">No se pudo recibir la suscripción. Comprueba que el teléfono y el TV estén en la misma red e inténtalo de nuevo.</string>
++    <string name="tv_transfer_qr_failed">No se pudo crear el código QR</string>
++    <string name="tv_transfer_done">Listo</string>
++    <string name="tv_transfer_retry">Intentar de nuevo</string>
++    <string name="tv_transfer_send_title">Enviar suscripción al TV</string>
++    <string name="tv_transfer_send_intro">Paso 1. Elige una suscripción en el teléfono; el TV la añadirá.</string>
++    <string name="tv_transfer_send_hint">Toca una suscripción abajo para enviarla al TV.</string>
++    <string name="tv_transfer_no_subscriptions">No hay suscripciones para enviar desde este teléfono.</string>
++    <string name="tv_transfer_sending">Enviando «%1$s» al TV…</string>
++    <string name="tv_transfer_sent">¡Listo! Suscripción «%1$s» enviada al TV</string>
++    <string name="tv_transfer_send_error">No se pudo contactar con el TV. Comprueba que el teléfono y el TV estén en la misma red Wi-Fi e inténtalo de nuevo.</string>
++    <string name="main_welcome_title">Bienvenido a UralVPN</string>
++    <string name="main_welcome_tv_text">Añade una suscripción para empezar. Si UralVPN ya está configurado en tu teléfono, la forma más fácil es transferirlo mediante un código QR.</string>
++    <string name="main_welcome_phone_text">Añade una suscripción de UralVPN para empezar.</string>
++    <string name="main_welcome_add_subscription">Añadir suscripción</string>
++    <string name="main_welcome_add_link">Añadir por enlace</string>
++    <string name="tv_transfer_welcome_action">Transferir suscripción desde el teléfono</string>
++    <string name="tv_transfer_scan_title">Apunta la cámara del teléfono al código</string>
++    <string name="tv_transfer_waiting_phone">Esperando al teléfono…</string>
++    <string name="tv_transfer_how_title">Cómo transferir</string>
++    <string name="tv_transfer_step_1">Abre UralVPN en tu teléfono.</string>
++    <string name="tv_transfer_step_2">Toca «+» en la esquina superior derecha.</string>
++    <string name="tv_transfer_step_3">Elige «Importar desde código QR» y apunta la cámara a este código.</string>
++    <string name="tv_transfer_step_4">Elige una suscripción en el teléfono; aparecerá en el TV.</string>
++    <string name="tv_transfer_wifi_note">El teléfono y el TV deben estar en la misma red Wi-Fi.</string>
++    <string name="tv_transfer_open_main">Abrir ubicaciones</string>
++    <string name="tv_transfer_success_hint">Las ubicaciones ya están cargadas en el TV. Ya puedes conectar.</string>
++    <string name="tv_transfer_send_action">Enviar</string>
++    <string name="tv_transfer_sent_hint">Vuelve al TV; la suscripción se ha añadido.</string>
++    <string name="main_welcome_phone_hint">Copia el enlace de suscripción del bot o del sitio web de UralVPN y toca «Importar desde el portapapeles». Un código QR funciona desde Happ, INCY o el sitio web.</string>
++    <string name="title_sub_add">Añadir suscripción</string>
++    <string name="title_sub_edit">Suscripción</string>
++    <string name="title_notifications_settings">Notificaciones</string>
++    <string name="title_system_notifications">Ajustes de notificaciones de Android</string>
++    <string name="title_privacy_settings">Privacidad</string>
++    <string name="title_advanced_settings">Avanzado</string>
++    <string name="summary_pref_autostart">Conectar VPN tras reiniciar el dispositivo</string>
++</resources>
+diff --git a/V2rayNG/app/src/main/res/values/arrays.xml b/V2rayNG/app/src/main/res/values/arrays.xml
+index 59f434b..0840993 100644
+--- a/V2rayNG/app/src/main/res/values/arrays.xml
++++ b/V2rayNG/app/src/main/res/values/arrays.xml
+@@ -142,6 +142,8 @@
+         <item>Azərbaycanca</item>
+         <item>বাংলা</item>
+         <item>لۊری بختیاری</item>
++        <item>Deutsch</item>
++        <item>Español</item>
+     </string-array>
+ 
+     <string-array name="language_select_value" translatable="false">
+@@ -156,6 +158,8 @@
+         <item>az</item>
+         <item>bn</item>
+         <item>bqi-rIR</item>
++        <item>de</item>
++        <item>es</item>
+     </string-array>
+ 
+     <string-array name="mux_xudp_quic_value" translatable="false">
