@@ -1,0 +1,97 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 3176649..48edd2d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -27,6 +27,7 @@ import com.v2ray.ang.handler.NotificationManager
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.handler.SpeedtestManager
+ import com.v2ray.ang.handler.UralSimulation
++import com.v2ray.ang.handler.UralSmartSelect
+ import com.v2ray.ang.helper.MessageHelper
+ import com.v2ray.ang.service.DialerNativeService
+ import com.v2ray.ang.service.DialerWebviewService
+@@ -144,12 +145,29 @@ object CoreServiceManager {
+ 
+     @Throws(Exception::class)
+     private fun launchCore(service: Service, vpnInterface: ParcelFileDescriptor?, isReload: Boolean = false) {
+-        val guid = MmkvManager.getSelectServer() ?: error("No server selected")
+-        val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
++        var guid = MmkvManager.getSelectServer() ?: error("No server selected")
++        var config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
++
++        if (UralSimulation.isBlocked(config)) {
++            val fallback = if (UralSmartSelect.isEnabled()) {
++                UralSmartSelect.fallbackForBlocked(config.subscriptionId.orEmpty(), guid)
++            } else {
++                null
++            }
++            if (fallback != null) {
++                LogUtil.i(
++                    AppConfig.TAG,
++                    "StartCore-Manager: simulation blocks direct location '${config.remarks}', switching to '${fallback.remark}'",
++                )
++                MmkvManager.setSelectServer(fallback.guid)
++                guid = fallback.guid
++                config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
++            }
++        }
+ 
+         if (UralSimulation.isBlocked(config)) {
+             LogUtil.w(AppConfig.TAG, "StartCore-Manager: simulation blocks direct location '${config.remarks}'")
+-            error(service.getString(R.string.toast_services_failure))
++            error(service.getString(R.string.toast_simulation_direct_blocked))
+         }
+ 
+         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+index 70abbd9..9bc7ec2 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+@@ -205,6 +205,24 @@ object UralSmartSelect {
+             !UralSimulation.isBlocked(profile) &&
+             !profile.configType.isGroupType()
+ 
++    /**
++     * A usable location from the same subscription when the developer block simulation
++     * rejected the saved one. Whitelist (CDN) locations come first because they stay up
++     * while direct locations are simulated as blocked.
++     */
++    fun fallbackForBlocked(subscriptionId: String, currentGuid: String): SmartSelectTarget? {
++        if (subscriptionId.isBlank()) return null
++        return chooseFallback(candidates(subscriptionId), currentGuid)
++    }
++
++    internal fun chooseFallback(
++        candidates: List<SmartSelectTarget>,
++        currentGuid: String,
++    ): SmartSelectTarget? {
++        val available = candidates.filter { it.enabled && it.guid != currentGuid }
++        return available.firstOrNull { it.whitelist } ?: available.firstOrNull()
++    }
++
+     fun isWhitelist(profile: ProfileItem?): Boolean {
+         if (profile == null) return false
+         val description = profile.serverDescription.orEmpty().lowercase()
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+index e4d774d..4cf600a 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+@@ -122,6 +122,18 @@ class UralSmartSelectTest {
+         )
+     }
+ 
++    @Test
++    fun simulationFallbackPrefersWhitelistAndSkipsCurrent() {
++        val excludedMobile = SmartSelectTarget("off", "Латвия мобильный", whitelist = true, enabled = false)
++        assertEquals(
++            "mobile",
++            UralSmartSelect.chooseFallback(listOf(direct, excludedMobile, mobile, fastMobile), "direct")?.guid,
++        )
++        assertEquals("direct", UralSmartSelect.chooseFallback(listOf(direct, mobile), "mobile")?.guid)
++        assertEquals(null, UralSmartSelect.chooseFallback(listOf(direct), "direct"))
++        assertEquals(null, UralSmartSelect.chooseFallback(listOf(direct, excludedMobile), "direct"))
++    }
++
+     @Test
+     fun keepsCurrentBestServer() {
+         assertNull(
