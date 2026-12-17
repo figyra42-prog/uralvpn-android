@@ -1,0 +1,123 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index a9919ec..f3b076b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -73,6 +73,7 @@ object AppConfig {
+     const val PREF_APP_LOCALE_MIGRATED = "pref_app_locale_migrated"
+     const val PREF_UI_MODE_NIGHT = "pref_ui_mode_night"
+     const val PREF_UI_THEME = "pref_ui_theme"
++    const val PREF_CORE_RUNNING = "pref_uralvpn_core_running"
+     const val PREF_DYNAMIC_COLOR = "pref_dynamic_color"
+     const val PREF_IPV6_ENABLED = "pref_ipv6_enabled"
+     const val PREF_PREFER_IPV6 = "pref_prefer_ipv6"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index c6c8b22..0340066 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -122,6 +122,7 @@ object CoreServiceManager {
+         } catch (e: Exception) {
+             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
+             LogUtil.e(AppConfig.TAG, "StartCore-Manager: $message", e)
++            MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
+             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+             NotificationManager.cancelNotification()
+             return false
+@@ -184,6 +185,7 @@ object CoreServiceManager {
+         }
+         if (isStopping) {
+             LogUtil.w(AppConfig.TAG, "StartCore-Manager: Core start aborted, service is stopping")
++            MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
+             coreStartedAtMs = 0L
+             coreController.stopLoop()
+             return
+@@ -207,6 +209,9 @@ object CoreServiceManager {
+             else -> {}
+         }
+ 
++        if (!isStopping) {
++            MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, true)
++        }
+         if (isReload) {
+             // The core restarted in place: keep the session start and let an open UI confirm it.
+             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_RUNNING, coreStartedAtMs.toString())
+@@ -232,6 +237,7 @@ object CoreServiceManager {
+      */
+     fun stopCoreLoop(): Boolean {
+         isStopping = true
++        MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
+         UralWatchdog.stop()
+         getService()?.let { UralSmartSelectService.stop(it) }
+         return try {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
+index 7dc8534..84127da 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
+@@ -71,6 +71,7 @@ class CoreVpnService : VpnService(), ServiceControl {
+         }
+ 
+         UralWatchdog.stop()
++        MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
+         UralSmartSelectService.stop(this)
+         unlockStart()
+         NotificationManager.cancelNotification()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+index 2dcb1dd..36f701d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -97,7 +97,7 @@ class UralSmartSelectService : Service() {
+                 delay(INITIAL_DELAY_MS)
+                 networkChange.tryReceive()
+                 while (isActive) {
+-                    if (!UralSmartSelect.isEnabled()) {
++                    if (!UralSmartSelect.isEnabled() || !isCoreRunning()) {
+                         stopSelf()
+                         return@launch
+                     }
+@@ -140,7 +140,7 @@ class UralSmartSelectService : Service() {
+         updateNotification(getString(R.string.smart_select_checking))
+         val delays = measure(targets.map { it.guid })
+ 
+-        if (!UralSmartSelect.isEnabled()) return
++        if (!UralSmartSelect.isEnabled() || !isCoreRunning()) return
+         if (MmkvManager.getSelectServer() != currentGuid) return
+         val latest = MmkvManager.decodeServerConfig(currentGuid) ?: return
+         if (ProfileReplacement.isAutopilotProfile(latest)) return
+@@ -287,7 +287,7 @@ class UralSmartSelectService : Service() {
+         private const val SCREEN_OFF_MIN_INTERVAL_MS = 15 * 60 * 1000L
+ 
+         fun startIfEnabled(context: Context) {
+-            if (!UralSmartSelect.isEnabled()) return
++            if (!UralSmartSelect.isEnabled() || !isCoreRunning()) return
+             val guid = MmkvManager.getSelectServer().orEmpty()
+             val profile = MmkvManager.decodeServerConfig(guid)
+             if (profile == null || ProfileReplacement.isAutopilotProfile(profile)) return
+@@ -300,5 +300,8 @@ class UralSmartSelectService : Service() {
+             if (context == null) return
+             runCatching { context.stopService(Intent(context, UralSmartSelectService::class.java)) }
+         }
++
++        private fun isCoreRunning(): Boolean =
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_CORE_RUNNING, false)
+     }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+index 0a2018c..9b412b8 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectViewModel.kt
+@@ -2,7 +2,6 @@ package com.v2ray.ang.ui.routing
+ 
+ import android.app.Application
+ import com.v2ray.ang.R
+-import com.v2ray.ang.core.CoreServiceManager
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SmartSelectLastChoice
+ import com.v2ray.ang.handler.SmartSelectTarget
+@@ -52,7 +51,7 @@ class UralSmartSelectViewModel(application: Application) : BaseViewModel(applica
+         persistFlags()
+         val app = getApplication<Application>()
+         if (value) {
+-            if (CoreServiceManager.isRunning()) UralSmartSelectService.startIfEnabled(app)
++            UralSmartSelectService.startIfEnabled(app)
+         } else {
+             UralSmartSelectService.stop(app)
+         }
