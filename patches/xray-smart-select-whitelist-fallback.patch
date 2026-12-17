@@ -1,0 +1,443 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+index 7277dc6..70abbd9 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+@@ -16,6 +16,7 @@ data class SmartSelectTarget(
+ enum class SmartSelectReason {
+     MIN_PING,
+     WHITELIST,
++    DIRECT_RESTORED,
+     CURRENT_DOWN,
+     EXCLUDED,
+ }
+@@ -48,21 +49,26 @@ object UralSmartSelectPolicy {
+             if (delay <= 0L) null else target to delay
+         }
+         if (healthy.isEmpty()) return null
+-        val whitelist = healthy.filter { it.first.whitelist }
+-        val pool = if (preferWhitelist && whitelist.isNotEmpty()) whitelist else healthy
++        // When preferWhitelist is enabled, whitelist locations are a fallback: use the
++        // fastest healthy regular location while any regular location responds, and
++        // switch to whitelist locations only when all regular locations have no ping.
++        val regular = healthy.filterNot { it.first.whitelist }
++        val pool = if (preferWhitelist && regular.isNotEmpty()) regular else healthy
+         val (bestTarget, bestDelay) = pool.minByOrNull { it.second } ?: return null
+         if (bestTarget.guid == currentGuid) return null
+         val current = healthy.firstOrNull { it.first.guid == currentGuid }
+         if (current == null) {
+-            val reason = if (targets.any { it.guid == currentGuid }) {
+-                SmartSelectReason.CURRENT_DOWN
+-            } else {
+-                SmartSelectReason.EXCLUDED
++            val reason = when {
++                targets.none { it.guid == currentGuid } -> SmartSelectReason.EXCLUDED
++                preferWhitelist && bestTarget.whitelist -> SmartSelectReason.WHITELIST
++                else -> SmartSelectReason.CURRENT_DOWN
+             }
+             return SmartSelectChoice(bestTarget, bestDelay, reason)
+         }
+-        if (preferWhitelist && bestTarget.whitelist && !current.first.whitelist) {
+-            return SmartSelectChoice(bestTarget, bestDelay, SmartSelectReason.WHITELIST)
++        if (preferWhitelist && bestTarget.whitelist != current.first.whitelist) {
++            val reason = if (bestTarget.whitelist) SmartSelectReason.WHITELIST
++            else SmartSelectReason.DIRECT_RESTORED
++            return SmartSelectChoice(bestTarget, bestDelay, reason)
+         }
+         val improvement = current.second - bestDelay
+         val required = maxOf(minImprovementMs, (current.second * minImprovementRatio).toLong())
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+index 54a1eb9..2dcb1dd 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -194,6 +194,7 @@ class UralSmartSelectService : Service() {
+ 
+     private fun reasonText(reason: SmartSelectReason): String = when (reason) {
+         SmartSelectReason.WHITELIST -> getString(R.string.smart_select_reason_whitelist)
++        SmartSelectReason.DIRECT_RESTORED -> getString(R.string.smart_select_reason_direct_restored)
+         SmartSelectReason.CURRENT_DOWN -> getString(R.string.smart_select_reason_current_down)
+         SmartSelectReason.EXCLUDED -> getString(R.string.smart_select_reason_excluded)
+         SmartSelectReason.MIN_PING -> getString(R.string.smart_select_reason_lowest)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+index 3c13251..9b2dd82 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralSmartSelectActivity.kt
+@@ -320,6 +320,7 @@ private fun LastChoiceText(last: SmartSelectLastChoice?) {
+ @Composable
+ private fun reasonText(reason: SmartSelectReason): String = when (reason) {
+     SmartSelectReason.WHITELIST -> stringResource(R.string.smart_select_reason_whitelist)
++    SmartSelectReason.DIRECT_RESTORED -> stringResource(R.string.smart_select_reason_direct_restored)
+     SmartSelectReason.CURRENT_DOWN -> stringResource(R.string.smart_select_reason_current_down)
+     SmartSelectReason.EXCLUDED -> stringResource(R.string.smart_select_reason_excluded)
+     SmartSelectReason.MIN_PING -> stringResource(R.string.smart_select_reason_lowest)
+diff --git a/V2rayNG/app/src/main/res/values-ar/strings.xml b/V2rayNG/app/src/main/res/values-ar/strings.xml
+index f2e4476..deb3425 100644
+--- a/V2rayNG/app/src/main/res/values-ar/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ar/strings.xml
+@@ -670,8 +670,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -684,7 +684,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+diff --git a/V2rayNG/app/src/main/res/values-az/strings.xml b/V2rayNG/app/src/main/res/values-az/strings.xml
+index b818c7a..c5826c4 100644
+--- a/V2rayNG/app/src/main/res/values-az/strings.xml
++++ b/V2rayNG/app/src/main/res/values-az/strings.xml
+@@ -662,8 +662,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -676,7 +676,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+diff --git a/V2rayNG/app/src/main/res/values-bn/strings.xml b/V2rayNG/app/src/main/res/values-bn/strings.xml
+index f47d2b0..b1c0caf 100644
+--- a/V2rayNG/app/src/main/res/values-bn/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bn/strings.xml
+@@ -662,8 +662,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -676,7 +676,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+diff --git a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+index 9ea47de..0565d98 100644
+--- a/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/strings.xml
+@@ -662,8 +662,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -676,7 +676,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+diff --git a/V2rayNG/app/src/main/res/values-de/strings.xml b/V2rayNG/app/src/main/res/values-de/strings.xml
+index 31cd374..312d5f0 100644
+--- a/V2rayNG/app/src/main/res/values-de/strings.xml
++++ b/V2rayNG/app/src/main/res/values-de/strings.xml
+@@ -702,8 +702,8 @@
+     <string name="smart_select_intro">Eigenständiger Modus: prüft Standorte des aktiven Abonnements und wechselt zum schnellsten. Greift nicht in den Autopiloten ein und ändert keine Abonnement-Konfigurationen.</string>
+     <string name="smart_select_enabled">Intelligente Auswahl aktivieren</string>
+     <string name="smart_select_enabled_summary">Standorte des ausgewählten Abonnements prüfen und zum besten wechseln.</string>
+-    <string name="smart_select_prefer_whitelist">Whitelist-Standorte bevorzugen</string>
+-    <string name="smart_select_prefer_whitelist_summary">Standorte für mobile Whitelists zuerst wählen, wenn sie verfügbar sind.</string>
++    <string name="smart_select_prefer_whitelist">Whitelist nur ohne Ping auf regulären Standorten</string>
++    <string name="smart_select_prefer_whitelist_summary">Zu Whitelist-Standorten nur wechseln, wenn keiner der regulären Standorte antwortet.</string>
+     <string name="smart_select_interval">Prüfintervall, Sek.</string>
+     <string name="smart_select_interval_hint">Von 60 bis 3600 Sekunden</string>
+     <string name="smart_select_url">Prüf-URL</string>
+@@ -716,7 +716,7 @@
+     <string name="smart_select_no_last_choice">Noch keine Serverwechsel</string>
+     <string name="smart_select_notification_switched">%1$s ausgewählt: %2$s, Ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">niedrigster Ping</string>
+-    <string name="smart_select_reason_whitelist">Whitelist-Priorität</string>
++    <string name="smart_select_reason_whitelist">Whitelist als Reserve</string>
+     <string name="smart_select_reason_current_down">Aktueller Server hat nicht geantwortet</string>
+     <string name="smart_select_checking">Server werden geprüft…</string>
+     <string name="smart_select_targets_title">Standorte in der intelligenten Auswahl</string>
+@@ -795,4 +795,5 @@
+         <item>Rosa</item>
+         <item>Farben der Website</item>
+     </string-array>
++    <string name="smart_select_reason_direct_restored">regulärer Standort wieder erreichbar</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-es/strings.xml b/V2rayNG/app/src/main/res/values-es/strings.xml
+index d30b8bb..99fa71c 100644
+--- a/V2rayNG/app/src/main/res/values-es/strings.xml
++++ b/V2rayNG/app/src/main/res/values-es/strings.xml
+@@ -702,8 +702,8 @@
+     <string name="smart_select_intro">Modo independiente: comprueba las ubicaciones de la suscripción activa y cambia a la más rápida. No interfiere con el piloto automático ni cambia las configuraciones de la suscripción.</string>
+     <string name="smart_select_enabled">Activar selección inteligente</string>
+     <string name="smart_select_enabled_summary">Comprueba las ubicaciones de la suscripción seleccionada y cambia a la mejor.</string>
+-    <string name="smart_select_prefer_whitelist">Preferir ubicaciones de lista blanca</string>
+-    <string name="smart_select_prefer_whitelist_summary">Elegir primero las ubicaciones para listas blancas móviles cuando estén disponibles.</string>
++    <string name="smart_select_prefer_whitelist">Listas blancas solo si las ubicaciones normales no responden</string>
++    <string name="smart_select_prefer_whitelist_summary">Cambiar a ubicaciones de lista blanca solo cuando ninguna ubicación normal responda.</string>
+     <string name="smart_select_interval">Intervalo de comprobación, s</string>
+     <string name="smart_select_interval_hint">De 60 a 3600 segundos</string>
+     <string name="smart_select_url">URL de comprobación</string>
+@@ -716,7 +716,7 @@
+     <string name="smart_select_no_last_choice">Todavía no hay cambios de servidor</string>
+     <string name="smart_select_notification_switched">%1$s seleccionado: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">ping más bajo</string>
+-    <string name="smart_select_reason_whitelist">prioridad de lista blanca</string>
++    <string name="smart_select_reason_whitelist">lista blanca como respaldo</string>
+     <string name="smart_select_reason_current_down">el servidor actual no respondió</string>
+     <string name="smart_select_checking">Comprobando servidores…</string>
+     <string name="smart_select_targets_title">Ubicaciones en la selección inteligente</string>
+@@ -795,4 +795,5 @@
+         <item>Rosa</item>
+         <item>Colores del sitio</item>
+     </string-array>
++    <string name="smart_select_reason_direct_restored">ubicación normal disponible de nuevo</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-fa/strings.xml b/V2rayNG/app/src/main/res/values-fa/strings.xml
+index c114f3a..cd06a32 100644
+--- a/V2rayNG/app/src/main/res/values-fa/strings.xml
++++ b/V2rayNG/app/src/main/res/values-fa/strings.xml
+@@ -662,8 +662,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -676,7 +676,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 550f5a8..cf936ce 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -767,8 +767,8 @@
+     <string name="smart_select_intro">Отдельный режим: проверяет задержку локаций активной подписки и переключается на лучшую. Не вмешивается в «Автопилот» и не меняет конфиг подписки.</string>
+     <string name="smart_select_enabled">Включить умный выбор</string>
+     <string name="smart_select_enabled_summary">Проверять локации выбранной подписки и переключаться на лучшую.</string>
+-    <string name="smart_select_prefer_whitelist">Приоритет белых списков</string>
+-    <string name="smart_select_prefer_whitelist_summary">Сначала выбирать локации для белых списков, если они доступны.</string>
++    <string name="smart_select_prefer_whitelist">Белые списки только при отсутствии пинга на простых</string>
++    <string name="smart_select_prefer_whitelist_summary">Переходить на локации белых списков только когда ни одна простая локация не пингуется.</string>
+     <string name="smart_select_interval">Интервал проверки, сек</string>
+     <string name="smart_select_interval_hint">От 60 до 3600 секунд</string>
+     <string name="smart_select_url">URL проверки</string>
+@@ -781,7 +781,7 @@
+     <string name="smart_select_no_last_choice">Пока не переключал серверы</string>
+     <string name="smart_select_notification_switched">Выбран «%1$s»: %2$s, пинг %3$d мс</string>
+     <string name="smart_select_reason_lowest">минимальный пинг</string>
+-    <string name="smart_select_reason_whitelist">приоритет белых списков</string>
++    <string name="smart_select_reason_whitelist">белые списки как запасной вариант</string>
+     <string name="smart_select_reason_current_down">текущий сервер не отвечает</string>
+     <string name="smart_select_checking">Проверка серверов…</string>
+     <string name="smart_select_targets_title">Участвуют в умном выборе</string>
+@@ -860,4 +860,5 @@
+         <item>Розовая</item>
+         <item>В цветах сайта</item>
+     </string-array>
++    <string name="smart_select_reason_direct_restored">простая локация снова отвечает</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values-vi/strings.xml b/V2rayNG/app/src/main/res/values-vi/strings.xml
+index 20c39f7..f02a7d0 100644
+--- a/V2rayNG/app/src/main/res/values-vi/strings.xml
++++ b/V2rayNG/app/src/main/res/values-vi/strings.xml
+@@ -659,8 +659,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -673,7 +673,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+index 3991d1f..0c68e09 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings.xml
+@@ -659,8 +659,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -673,7 +673,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+diff --git a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+index ef982a4..8346dae 100644
+--- a/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/strings.xml
+@@ -659,8 +659,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -673,7 +673,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index a4257bf..05e6ab2 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -761,8 +761,8 @@
+     <string name="smart_select_intro">Separate mode: checks locations of the active subscription and switches to the fastest one. It does not interfere with Autopilot or change subscription configs.</string>
+     <string name="smart_select_enabled">Enable smart selection</string>
+     <string name="smart_select_enabled_summary">Check locations of the selected subscription and switch to the best one.</string>
+-    <string name="smart_select_prefer_whitelist">Prefer whitelist locations</string>
+-    <string name="smart_select_prefer_whitelist_summary">Choose locations for mobile whitelists first when they are available.</string>
++    <string name="smart_select_prefer_whitelist">Whitelists only when regular locations have no ping</string>
++    <string name="smart_select_prefer_whitelist_summary">Switch to whitelist locations only when none of the regular locations respond.</string>
+     <string name="smart_select_interval">Check interval, sec</string>
+     <string name="smart_select_interval_hint">From 60 to 3600 seconds</string>
+     <string name="smart_select_url">Check URL</string>
+@@ -775,7 +775,7 @@
+     <string name="smart_select_no_last_choice">No server switches yet</string>
+     <string name="smart_select_notification_switched">Selected %1$s: %2$s, ping %3$d ms</string>
+     <string name="smart_select_reason_lowest">lowest ping</string>
+-    <string name="smart_select_reason_whitelist">whitelist priority</string>
++    <string name="smart_select_reason_whitelist">whitelist fallback</string>
+     <string name="smart_select_reason_current_down">current server did not respond</string>
+     <string name="smart_select_checking">Checking servers…</string>
+     <string name="smart_select_targets_title">Locations in smart selection</string>
+@@ -854,4 +854,5 @@
+         <item>Pink</item>
+         <item>Site colors</item>
+     </string-array>
++    <string name="smart_select_reason_direct_restored">regular location is back</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+index 0982329..e4d774d 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+@@ -22,17 +22,41 @@ class UralSmartSelectTest {
+     }
+ 
+     @Test
+-    fun prefersWhitelistLocationsWhenEnabled() {
++    fun doesNotSwitchToWhitelistWhileRegularLocationResponds() {
++        assertNull(
++            UralSmartSelectPolicy.choose(
++                currentGuid = "direct",
++                targets = listOf(direct, mobile),
++                delays = mapOf("direct" to 400L, "mobile" to 40L),
++                preferWhitelist = true,
++            )
++        )
++    }
++
++    @Test
++    fun switchesToWhitelistOnlyWhenRegularLocationsHaveNoPing() {
+         val choice = UralSmartSelectPolicy.choose(
+             currentGuid = "direct",
+             targets = listOf(direct, mobile),
+-            delays = mapOf("direct" to 40L, "mobile" to 130L),
++            delays = mapOf("direct" to -1L, "mobile" to 130L),
+             preferWhitelist = true,
+         )
+         assertEquals("mobile", choice?.target?.guid)
+         assertEquals(SmartSelectReason.WHITELIST, choice?.reason)
+     }
+ 
++    @Test
++    fun returnsToRegularLocationWhenItRecovers() {
++        val choice = UralSmartSelectPolicy.choose(
++            currentGuid = "mobile",
++            targets = listOf(direct, mobile),
++            delays = mapOf("direct" to 300L, "mobile" to 50L),
++            preferWhitelist = true,
++        )
++        assertEquals("direct", choice?.target?.guid)
++        assertEquals(SmartSelectReason.DIRECT_RESTORED, choice?.reason)
++    }
++
+     @Test
+     fun doesNotSwitchWithoutRealImprovement() {
+         assertNull(
+@@ -102,9 +126,9 @@ class UralSmartSelectTest {
+     fun keepsCurrentBestServer() {
+         assertNull(
+             UralSmartSelectPolicy.choose(
+-                currentGuid = "mobile",
++                currentGuid = "direct",
+                 targets = listOf(direct, mobile),
+-                delays = mapOf("direct" to 120L, "mobile" to 50L),
++                delays = mapOf("direct" to 50L, "mobile" to 20L),
+                 preferWhitelist = true,
+             )
+         )
