@@ -1,0 +1,35 @@
+name: Publish approved UralVPN 1.2.30 draft
+on:
+  push:
+    branches: [release/1.2.30-publish-approved]
+permissions:
+  contents: write
+concurrency: uralvpn-publish-1230
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish only the previously verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "figyra42-prog/uralvpn-android"
+          tag=v1.2.30
+          sha=37d7442e4140761606bc906fa244022e271d0ea5
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          test "$latest" = v1.2.29
+          draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=50" | jq -e -c --slurp --arg tag "$tag" --arg sha "$sha" '
+            add | map(select(.draft == true and .tag_name == $tag and .target_commitish == $sha and .name == "UralVPN 1.2.30"))
+            | select(length == 1) | .[0] | select(.html_url | endswith("/releases/tag/untagged-089c252d091e1f7b4ce7"))
+            | select(([.assets[].name]|sort) == ["SFA-version-metadata.json","SHA256SUMS.txt","UralVPN-arm64-v8a.apk","UralVPN-universal.apk"])
+            | select(all(.assets[]; .state == "uploaded" and .size > 0))')
+          id=$(jq -er .id <<< "$draft")
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -F prerelease=false -f make_latest=true \
+            --jq '{id,tag_name,draft,prerelease,html_url,assets:[.assets[].name]}'
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '[.tag_name,.draft,.prerelease]|@tsv' | grep -Fx $'v1.2.30\tfalse\tfalse'
+          for apk in UralVPN-arm64-v8a.apk UralVPN-universal.apk; do
+            curl -fsSIL --retry 2 --max-time 30 "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$apk" -o /dev/null
+            printf 'Public download verified: %s\n' "$apk"
+          done
