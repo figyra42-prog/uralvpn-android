@@ -1,0 +1,21 @@
+name: Inventory test builds (read only)
+on:
+  push:
+    branches: [audit/2026-12-19-test-builds]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    timeout-minutes: 4
+    runs-on: ubuntu-latest
+    steps:
+      - name: List release and artifact metadata without modifying it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[]|{id,tag_name,name,draft,prerelease,assets:[.assets[]|{id,name,size}]}' | while IFS= read -r v; do printf 'RELEASE_ROW %s\n' "$v"; done
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[]|select(.expired==false)|{id,name,size_in_bytes,created_at,expires_at,head_branch:.workflow_run.head_branch}' | while IFS= read -r v; do printf 'ARTIFACT_ROW %s\n' "$v"; done
