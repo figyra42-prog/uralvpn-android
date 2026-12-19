@@ -1,0 +1,67 @@
+name: Clean owner-approved test release drafts
+on:
+  push:
+    branches: [maintenance/approved-test-drafts-2026-12-19]
+    paths: [.github/workflows/clean-approved-test-drafts.yml]
+permissions:
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: figyra42-prog/uralvpn-android
+    steps:
+      - name: Delete only explicitly marked test drafts and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "$GH_REPO" ]]
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          cd "$dir"
+          list() { gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" | jq 'add // []'; }
+          stable() { jq -S '[.[] | select(.draft == false) | {id,tag_name,name,prerelease,assets:([.assets[] | {id,name,size,digest}] | sort_by(.id))}] | sort_by(.id)' "$1"; }
+          cat > test.jq <<'JQ'
+          def testing:
+            .draft == true and .published_at == null and (
+              ((.name // "") | test("(^|[[:space:]_./()-])([Тт][Ее][Сс][Тт]([Оо][Вв][АаЯяЫыОо][ЯяЕеЙй]?)?|test(ing)?([0-9]+)?)([[:space:]_./():-]|$)"; "i"))
+              or
+              (((.tag_name // "") | test("(^|[-_./])test(ing)?([0-9]+)?($|[-_./])"; "i")) and
+              (((.name // "") | test("^UralVPN[[:space:]]+v?[0-9]+\\.[0-9]+\\.[0-9]+[[:space:]]*$"; "i")) | not))
+            );
+          JQ
+          list > before.json
+          stable before.json > stable-before.json
+          jq -e 'any(.[]; .id == 488989559 and .tag_name == "v1.2.30" and (.assets | length) >= 2)' stable-before.json >/dev/null
+          jq -L . 'include "test"; [.[] | select(testing) | {id,tag_name,name}]' before.json > selected.json
+          jq -L . 'include "test"; [.[] | select(.draft == true and (testing|not)) | .id] | sort' before.json > retained.json
+          count="$(jq length selected.json)"
+          jq -e -L . 'include "test"; [.[] | select(testing and ((.name // "") | test("^UralVPN 1\\.2\\.(24|25|26|27|28) [Тт][Ее][Сс][Тт]")))] | length >= 10' before.json >/dev/null || { echo "PREFLIGHT_BLOCKED: fewer than ten visible draft matches; no deletions"; exit 1; }
+          echo "PREFLIGHT test_drafts=$count other_drafts=$(jq length retained.json)"
+          deleted=0
+          errors=0
+          while IFS= read -r entry; do
+            id="$(jq -er '.id | select(type=="number")' <<<"$entry")"
+            if ! gh api "repos/$GH_REPO/releases/$id" > current.json 2>/dev/null; then
+              echo "Skipped unreadable release ID $id"; ((errors+=1)); continue
+            fi
+            if ! jq -e -L . --argjson approved "$entry" 'include "test"; testing and ({id,tag_name,name} == $approved)' current.json >/dev/null; then
+              echo "Skipped changed release ID $id"; ((errors+=1)); continue
+            fi
+            if gh api -X DELETE "repos/$GH_REPO/releases/$id" >/dev/null 2>&1; then
+              ((deleted+=1))
+            else
+              echo "Could not delete release ID $id"; ((errors+=1))
+            fi
+          done < <(jq -c '.[]' selected.json)
+          list > after.json
+          stable after.json > stable-after.json
+          remaining="$(jq -L . 'include "test"; [.[] | select(testing)] | length' after.json)"
+          jq '[.[] | select(.draft == true) | .id] | sort' after.json > drafts-after.json
+          stable_ok=false; if cmp -s stable-before.json stable-after.json; then stable_ok=true; fi
+          other_ok=false; if cmp -s retained.json drafts-after.json; then other_ok=true; fi
+          echo "DRAFT_CLEANUP_RESULT selected=$count deleted=$deleted remaining=$remaining errors=$errors published_unchanged=$stable_ok other_drafts_unchanged=$other_ok"
+          [[ "$deleted" == "$count" && "$remaining" == 0 && "$errors" == 0 && "$stable_ok" == true && "$other_ok" == true ]]
