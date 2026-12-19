@@ -31,8 +31,7 @@ jobs:
           baseline=$(gh api "$release" --jq "$signature_filter")
           jq -e '.tag_name=="v1.2.30" and .draft==false and ([.assets[].name] | index("UralVPN-arm64-v8a.apk") != null and index("UralVPN-universal.apk") != null)' <<< "$baseline" >/dev/null
           inventory() {
-            gh api --paginate --slurp "$endpoint?per_page=100" \
-              --jq '[.[].artifacts[] | {id,name,size_in_bytes,head_branch:.workflow_run.head_branch}]'
+            gh api --paginate --slurp "$endpoint?per_page=100" | jq '[.[].artifacts[] | {id,name,size_in_bytes,head_branch:.workflow_run.head_branch}]'
           }
           inventory > "$snapshot"
           jq -e --slurpfile live "$snapshot" 'all(.[]; . as $item | [$live[0][] | select(.id == $item.id)] | all(. == $item))' "$approved" >/dev/null
