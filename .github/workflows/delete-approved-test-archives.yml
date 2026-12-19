@@ -1,0 +1,61 @@
+name: Clean the 43 approved test archives
+on:
+  push:
+    branches: [maintenance/approved-test-archives-2026-12-19]
+    paths: [.github/workflows/delete-approved-test-archives.yml]
+permissions:
+  actions: write
+  contents: read
+concurrency: approved-43-test-archives-2026-12-19
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify approved IDs, remove only matching artifacts, verify stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "figyra42-prog/uralvpn-android"
+          approved="$RUNNER_TEMP/approved-test-archives.json"
+          snapshot="$RUNNER_TEMP/current-archive-snapshot.json"
+          remaining="$RUNNER_TEMP/approved-still-present.json"
+          cat > "$approved" <<'APPROVED'
+          [{"id":16373840103,"name":"UralVPN-Xray-1.2.11-tun-no-http-test","head_branch":"test/xray-tun-no-http","size_in_bytes":270037798},{"id":16366365103,"name":"UralVPN-Xray-1.2.11-profile-test","head_branch":"test/xray-manual-profiles","size_in_bytes":270055775},{"id":16361201425,"name":"UralVPN-Xray-1.2.11-port-message-test","head_branch":"test/xray-1211-port-message","size_in_bytes":270053069},{"id":16359011310,"name":"UralVPN-Xray-1.2.11-port-test","head_branch":"test/xray-1211-port","size_in_bytes":270043328},{"id":16350246740,"name":"UralVPN-Xray-1.2.10-port-awg-test","head_branch":"test/xray-port-awg","size_in_bytes":270014539},{"id":16324479106,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":224574036},{"id":16317076767,"name":"UralVPN-Xray-1.2.9-import-test3","head_branch":"test/xray-129-import-message","size_in_bytes":269965759},{"id":16314818296,"name":"UralVPN-Xray-1.2.9-import-test2","head_branch":"test/xray-129-validated-import","size_in_bytes":269964267},{"id":16311044496,"name":"UralVPN-Xray-1.2.9-import-test","head_branch":"test/xray-129-subscription-import","size_in_bytes":269955260},{"id":16184179303,"name":"UralVPN-1.2.0-release","head_branch":"test/theme-sage","size_in_bytes":224628521},{"id":16108531594,"name":"UralVPN-Xray-1.2.9-theme-test","head_branch":"test/xray-129-release-look","size_in_bytes":269941649},{"id":16106875186,"name":"UralVPN-Xray-1.2.9-theme-test","head_branch":"test/xray-129-release-look","size_in_bytes":269941913},{"id":16103458451,"name":"UralVPN-Xray-1.2.9-theme-test","head_branch":"test/xray-129-release-look","size_in_bytes":269941899},{"id":16102527003,"name":"UralVPN-Xray-1.2.9-theme-test","head_branch":"test/xray-129-release-look","size_in_bytes":269942543},{"id":16098128176,"name":"UralVPN-Xray-1.2.9-theme-test","head_branch":"test/xray-129-olive","size_in_bytes":269940071},{"id":16056940582,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":224562304},{"id":16043341718,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":225402666},{"id":15997242908,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222883697},{"id":15996032554,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222877392},{"id":15994938883,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222877941},{"id":15994523921,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222874912},{"id":15994136008,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222874914},{"id":15993111249,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222870818},{"id":15992600644,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222870721},{"id":15991696907,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222870868},{"id":15989970578,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222856250},{"id":15988751479,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222856698},{"id":15988146929,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222856157},{"id":15987820568,"name":"UralVPN-1.2.0-release","head_branch":"test/menu-globe","size_in_bytes":222856623},{"id":15959093458,"name":"UralVPN-power-button-test146","head_branch":"test/power-button-light","size_in_bytes":222851064},{"id":15957795926,"name":"UralVPN-floating-subscription-card","head_branch":"test/floating-subscription-card","size_in_bytes":268139853},{"id":15955520495,"name":"UralVPN-floating-subscription-card","head_branch":"test/floating-subscription-card","size_in_bytes":268012607},{"id":15954761543,"name":"UralVPN-floating-subscription-card","head_branch":"test/floating-subscription-card","size_in_bytes":268010660},{"id":15953549220,"name":"UralVPN-floating-subscription-card","head_branch":"test/floating-subscription-card","size_in_bytes":268012583},{"id":15952479791,"name":"UralVPN-floating-subscription-card","head_branch":"test/floating-subscription-card","size_in_bytes":267989424},{"id":14183308106,"name":"uralvpn-android-apk","head_branch":"test-title","size_in_bytes":132600497},{"id":14182952821,"name":"uralvpn-android-apk","head_branch":"test-title","size_in_bytes":132603819},{"id":14176631367,"name":"uralvpn-android-apk","head_branch":"test-drawer","size_in_bytes":132600875},{"id":14176282497,"name":"uralvpn-android-apk","head_branch":"test-drawer","size_in_bytes":132600919},{"id":14174079907,"name":"uralvpn-android-apk","head_branch":"test-drawer","size_in_bytes":132599022},{"id":14171948450,"name":"uralvpn-android-apk","head_branch":"test-fragment","size_in_bytes":132592154},{"id":14169507395,"name":"uralvpn-android-apk","head_branch":"test-xhttp-fix","size_in_bytes":132589047},{"id":14163238086,"name":"uralvpn-android-apk","head_branch":"test-xhttp-fix","size_in_bytes":132583157}]
+          APPROVED
+          jq -e 'length == 43 and ([.[].id] | unique | length) == 43 and all(.[]; (.head_branch|test("^test(/|-)")) and .size_in_bytes >= 31457280)' "$approved" >/dev/null
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts"
+          release="repos/$GITHUB_REPOSITORY/releases/tags/v1.2.30"
+          signature_filter='{tag_name,draft,prerelease,assets:[.assets[]|{id,name,size,digest}]}'
+          baseline=$(gh api "$release" --jq "$signature_filter")
+          jq -e '.tag_name=="v1.2.30" and .draft==false and ([.assets[].name] | index("UralVPN-arm64-v8a.apk") != null and index("UralVPN-universal.apk") != null)' <<< "$baseline" >/dev/null
+          inventory() {
+            gh api --paginate --slurp "$endpoint?per_page=100" \
+              --jq '[.[].artifacts[] | {id,name,size_in_bytes,head_branch:.workflow_run.head_branch}]'
+          }
+          inventory > "$snapshot"
+          jq -e --slurpfile live "$snapshot" 'all(.[]; . as $item | [$live[0][] | select(.id == $item.id)] | all(. == $item))' "$approved" >/dev/null
+          jq -c -n --slurpfile approved "$approved" --slurpfile live "$snapshot" \
+            '[$approved[0][] | . as $item | select(any($live[0][]; . == $item))]' > "$remaining"
+          echo "Preflight: $(jq 'length' "$remaining") of 43 approved archives still listed"
+          ids=$(jq -r '.[].id' "$remaining")
+          count=0
+          failures=0
+          for id in $ids; do
+            [[ "$id" =~ ^[0-9]+$ ]]
+            if gh api --method DELETE "$endpoint/$id" >/dev/null; then
+              count=$((count+1))
+              printf 'DELETED_ARCHIVE %s\n' "$id"
+            else
+              failures=$((failures+1))
+              printf 'FAILED_ARCHIVE %s\n' "$id"
+            fi
+          done
+          inventory > "$snapshot"
+          still=$(jq -n --slurpfile approved "$approved" --slurpfile live "$snapshot" \
+            '[$approved[0][] | .id as $id | select(any($live[0][]; .id == $id))] | length')
+          final=$(gh api "$release" --jq "$signature_filter")
+          test "$baseline" = "$final"
+          printf 'CLEANUP_RESULT deleted=%s remaining=%s errors=%s stable_release_unchanged=true\n' "$count" "$still" "$failures"
+          test "$still" -eq 0
