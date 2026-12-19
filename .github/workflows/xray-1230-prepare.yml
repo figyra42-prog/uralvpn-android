@@ -503,10 +503,28 @@ jobs:
             esac
             test "$code" = "$want"
             delta="delivery/UralVPN-arm64-v8a-delta-from-$code.apkdelta"
-            python3 xray/scripts/build_apk_delta.py --base "$old" --target delivery/UralVPN-arm64-v8a.apk --out "$delta"
-            python3 build/patches/verify-release-delta.py "$old" "$delta" delivery/UralVPN-arm64-v8a.apk
+            if python3 xray/scripts/build_apk_delta.py --base "$old" --target delivery/UralVPN-arm64-v8a.apk --out "$delta"; then
+              python3 build/patches/verify-release-delta.py "$old" "$delta" delivery/UralVPN-arm64-v8a.apk
+              printf '%s (%s)\n' "$tag" "$code" >> "$RUNNER_TEMP/uralvpn-verified-deltas.txt"
+            else
+              rc=$?
+              test "$rc" -eq 2 || exit "$rc"
+              rm -f -- "$delta"
+              echo "No delta for $tag: above the size threshold. Use the full APK."
+            fi
           done
-          (cd delivery && sha256sum *.apk *.apkdelta SFA-version-metadata.json > SHA256SUMS.txt)
+          (cd delivery && shopt -s nullglob && sha256sum *.apk *.apkdelta SFA-version-metadata.json > SHA256SUMS.txt)
+          sed '/^## Обновление$/,$d' build/release-notes/1.2.30.md > "$RUNNER_TEMP/uralvpn-release-notes.md"
+          cat >> "$RUNNER_TEMP/uralvpn-release-notes.md" <<'NOTES'
+          ## Обновление
+
+          Доступны полный универсальный APK и APK для ARM64.
+          NOTES
+          if test -s "$RUNNER_TEMP/uralvpn-verified-deltas.txt"; then
+            printf '\nПроверенные патчи для официальных ARM64-сборок:\n\n' >> "$RUNNER_TEMP/uralvpn-release-notes.md"
+            sed 's/^/- /' "$RUNNER_TEMP/uralvpn-verified-deltas.txt" >> "$RUNNER_TEMP/uralvpn-release-notes.md"
+          fi
+          printf '\nЕсли вашей сборки нет в списке, используйте полный APK.\n' >> "$RUNNER_TEMP/uralvpn-release-notes.md"
 
       - name: Enable KVM
         run: |
@@ -529,6 +547,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" delivery/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "UralVPN $VERSION_NAME" --notes-file build/release-notes/1.2.30.md
+            --title "UralVPN $VERSION_NAME" --notes-file "$RUNNER_TEMP/uralvpn-release-notes.md"
           gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
 
