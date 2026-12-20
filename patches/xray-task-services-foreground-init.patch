@@ -1,0 +1,126 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+index d96c4d6..e9916d5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+@@ -25,6 +25,7 @@ object CoreNativeManager {
+      * Subsequent calls will be ignored silently.
+      *
+      */
++    @Synchronized
+     fun initCoreEnv(context: Context?) {
+         if (initialized.compareAndSet(false, true)) {
+             try {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreTestService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreTestService.kt
+index 862ed90..7cdd677 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreTestService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreTestService.kt
+@@ -21,6 +21,11 @@ import com.v2ray.ang.handler.UralColdStart
+ import com.v2ray.ang.helper.MessageHelper
+ import com.v2ray.ang.helper.NotificationHelper
+ import com.v2ray.ang.util.LogUtil
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
+ import java.util.Collections
+ import java.util.concurrent.ConcurrentHashMap
+ 
+@@ -30,6 +35,9 @@ class CoreTestService : Service() {
+         super.attachBaseContext(newBase?.let(AppLocaleManager::localizedContext))
+     }
+ 
++    private val serviceJob = Job()
++    private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
++
+     // manage active batch workers so each batch is independent and cancellable
+     private val activeWorkers = ConcurrentHashMap<RealPingWorkerService, String>()
+     private val timingRows = ConcurrentHashMap<String, MutableList<UralColdStart.Row>>()
+@@ -56,7 +64,6 @@ class CoreTestService : Service() {
+      */
+     override fun onCreate() {
+         super.onCreate()
+-        CoreNativeManager.initCoreEnv(this)
+     }
+ 
+     /**
+@@ -73,6 +80,7 @@ class CoreTestService : Service() {
+      */
+     override fun onDestroy() {
+         LogUtil.i(AppConfig.TAG, "CoreTestService is being destroyed, cancelling ${activeWorkers.size} active workers")
++        serviceJob.cancel()
+         cancelWorkers()
+         NotificationHelper.stopForeground(this)
+         super.onDestroy()
+@@ -112,6 +120,25 @@ class CoreTestService : Service() {
+     }
+ 
+     private fun handleMeasureStart(message: TestServiceMessage, startId: Int, requestId: String) {
++        serviceScope.launch {
++            try {
++                CoreNativeManager.initCoreEnv(applicationContext)
++            } catch (e: Exception) {
++                LogUtil.e(AppConfig.TAG, "CoreTestService failed to initialize core environment", e)
++                withContext(Dispatchers.Main) {
++                    MessageHelper.sendMsg2UI(this@CoreTestService, AppConfig.MSG_MEASURE_CONFIG_CANCEL, "", requestId)
++                    NotificationHelper.stopForeground(this@CoreTestService)
++                    stopSelf(startId)
++                }
++                return@launch
++            }
++            withContext(Dispatchers.Main) {
++                startMeasureWorker(message, startId, requestId)
++            }
++        }
++    }
++
++    private fun startMeasureWorker(message: TestServiceMessage, startId: Int, requestId: String) {
+         LogUtil.i(AppConfig.TAG, "CoreTestService starting worker   subscription ${message.subscriptionId}")
+ 
+         val guidsList = when {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/SubscriptionUpdateService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/SubscriptionUpdateService.kt
+index 9eb88d9..46e4628 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/SubscriptionUpdateService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/SubscriptionUpdateService.kt
+@@ -45,7 +45,6 @@ class SubscriptionUpdateService : Service() {
+ 
+     override fun onCreate() {
+         super.onCreate()
+-        CoreNativeManager.initCoreEnv(this)
+     }
+ 
+     override fun onBind(intent: Intent?): IBinder? = null
+@@ -96,6 +95,7 @@ class SubscriptionUpdateService : Service() {
+         serviceScope.launch {
+             updateSemaphore.withPermit {
+                 try {
++                    CoreNativeManager.initCoreEnv(applicationContext)
+                     message.subIds.forEach { subId ->
+                         updateSingle(subId, message.forcedUpdate)
+                     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+index 86b029f..3c1ff8d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -68,7 +68,6 @@ class UralSmartSelectService : Service() {
+ 
+     override fun onCreate() {
+         super.onCreate()
+-        CoreNativeManager.initCoreEnv(this)
+         registerNetworkCallback()
+         registerScreenReceiver()
+     }
+@@ -94,6 +93,13 @@ class UralSmartSelectService : Service() {
+         )
+         if (loopJob?.isActive != true) {
+             loopJob = scope.launch {
++                try {
++                    CoreNativeManager.initCoreEnv(applicationContext)
++                } catch (error: Exception) {
++                    LogUtil.e(AppConfig.TAG, "SmartSelect: failed to initialize core environment", error)
++                    stopSelf()
++                    return@launch
++                }
+                 delay(INITIAL_DELAY_MS)
+                 networkChange.tryReceive()
+                 while (isActive) {
