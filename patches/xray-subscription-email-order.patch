@@ -1,0 +1,88 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
+index 616b91a..0118597 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
+@@ -58,7 +58,7 @@ object SubscriptionInfoParser {
+         val email = sanitizeEmail(supportEmail)
+         val webPage = sanitizeLink(webPageUrl)
+         val announceText = decodeAnnounce(announce?.takeIf { it.isNotBlank() } ?: bannerText, decodeBase64)
+-        val buttonText = decodeButtonText(bannerButtonText)
++        val buttonText = decodeButtonText(bannerButtonText, decodeBase64)
+         val buttonUrl = sanitizeLink(bannerButtonUrl)?.takeIf { buttonText != null }
+         val safeButtonText = buttonText?.takeIf { buttonUrl != null }
+ 
+@@ -193,10 +193,15 @@ object SubscriptionInfoParser {
+         return decodeText(value, decodeBase64).trim().take(MAX_DESCRIPTION_LENGTH).ifEmpty { null }
+     }
+ 
+-    private fun decodeButtonText(raw: String?): String? {
++    private fun decodeButtonText(raw: String?, decodeBase64: (String) -> String): String? {
+         val value = raw?.trim().orEmpty()
+         if (value.isEmpty()) return null
+-        return value.take(MAX_BUTTON_TEXT_LENGTH).trim().ifEmpty { null }
++        val decoded = if (value.startsWith(BASE64_PREFIX, ignoreCase = true)) {
++            decodeBase64(value.substring(BASE64_PREFIX.length).trim())
++        } else {
++            value
++        }
++        return decoded.take(MAX_BUTTON_TEXT_LENGTH).trim().ifEmpty { null }
+     }
+ 
+     private fun decodeText(value: String, decodeBase64: (String) -> String): String = when {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+index 35fdfb3..fa9afc1 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+@@ -521,6 +521,16 @@ private fun StatsRow(
+                         textAlign = TextAlign.Center,
+                     )
+                 } ?: Spacer(Modifier.weight(1f))
++                Box(Modifier.size(slotSize)) {
++                    model.supportEmail?.let { email ->
++                        CardIconButton(
++                            iconRes = R.drawable.ic_feedback_24dp,
++                            contentDescription = stringResource(R.string.sub_info_open_email),
++                            buttonSize = slotSize,
++                            onClick = { onOpenLink("mailto:$email") },
++                        )
++                    }
++                }
+                 Box(Modifier.size(slotSize)) {
+                     model.supportUrl?.let { url ->
+                         CardIconButton(
+@@ -535,16 +545,6 @@ private fun StatsRow(
+                         )
+                     }
+                 }
+-                Box(Modifier.size(slotSize)) {
+-                    model.supportEmail?.let { email ->
+-                        CardIconButton(
+-                            iconRes = R.drawable.ic_feedback_24dp,
+-                            contentDescription = stringResource(R.string.sub_info_open_email),
+-                            buttonSize = slotSize,
+-                            onClick = { onOpenLink("mailto:$email") },
+-                        )
+-                    }
+-                }
+             }
+         }
+     }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
+index 4fbf60b..53cdbd0 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
+@@ -106,6 +106,14 @@ class SubscriptionInfoParserTest {
+         assertEquals("support@example.com", info.supportEmail)
+         assertEquals("Подробнее", info.bannerButtonText)
+         assertEquals("https://example.com/info", info.bannerButtonUrl)
++        assertEquals(
++            "Подробнее",
++            SubscriptionInfoParser.parse(
++                null, null, null, null, decode,
++                bannerButtonText = "base64:" + Base64.getEncoder().encodeToString("Подробнее".toByteArray()),
++                bannerButtonUrl = "https://example.com/info",
++            )!!.bannerButtonText,
++        )
+         assertNull(SubscriptionInfoParser.sanitizeEmail("not-an-email"))
+         assertNull(SubscriptionInfoParser.parse(null, null, null, null, decode, supportEmail = "bad"))
+         assertEquals("mailto:support@example.com", SubscriptionInfoParser.sanitizeLink("mailto:support@example.com"))
