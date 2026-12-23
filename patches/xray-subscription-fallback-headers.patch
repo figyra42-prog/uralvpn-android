@@ -1,0 +1,290 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionItem.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionItem.kt
+index ccd2249..8e72747 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionItem.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionItem.kt
+@@ -15,5 +15,7 @@ data class SubscriptionItem(
+     var userAgent: String? = null,
+     var requestHeaders: String? = null,
+     var usageInfo: SubscriptionUsageInfo? = null,
++    /** Optional alternate subscription URLs tried when the main URL fails. */
++    var fallbackUrls: List<String>? = null,
+ )
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+index b7762aa..29a3e14 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+@@ -504,8 +504,12 @@ object AngConfigManager {
+             // Account info (traffic, expiry, support link) the panel sends in the response headers.
+             var usageInfo: SubscriptionUsageInfo? = null
+             var routingHeader: String? = null
++            var updateIntervalHeader: String? = null
++            var fallbackHeader: String? = null
+             val captureUsageInfo: (Headers) -> Unit = { headers ->
+                 routingHeader = headers["routing"]
++                updateIntervalHeader = headers["profile-update-interval"]
++                fallbackHeader = headers["x-uralvpn-fallback-urls"] ?: headers["fallback-urls"]
+                 usageInfo = SubscriptionInfoParser.parse(
+                     userInfo = headers["Subscription-Userinfo"],
+                     profileTitle = headers["Profile-Title"],
+@@ -515,41 +519,51 @@ object AngConfigManager {
+                 )
+             }
+ 
+-            // Try a direct request first: a fresh install has no running tunnel, so the local proxy
+-            // port is a dead end. The proxy is only a fallback when the direct request is blocked.
+-            var configText = try {
+-                HttpUtil.getUrlContentWithUserAgent(
+-                    UrlContentRequest(
+-                        url = url,
+-                        userAgent = userAgent,
+-                        requestHeaders = requestHeaders,
+-                        timeout = 15000
+-                    ),
+-                    captureUsageInfo
+-                )
+-            } catch (e: Exception) {
+-                LogUtil.e(AppConfig.TAG, "Update subscription: direct request failed", e)
+-                ""
+-            }
+-            if (configText.isEmpty()) {
++            // Try the main URL first, then its stored fallbacks. For each URL a direct request
++            // goes first (a fresh install has no running tunnel), then the local proxy.
++            val allowInsecure = it.subscription.allowInsecureUrl
++            val candidateUrls = (listOf(url) + it.subscription.fallbackUrls.orEmpty())
++                .map { candidate -> HttpUtil.toIdnUrl(candidate) }
++                .filter { candidate -> Utils.isValidUrl(candidate) }
++                .filter { candidate -> allowInsecure || Utils.isValidSubUrl(candidate) }
++                .distinct()
++            var configText = ""
++            for (candidateUrl in candidateUrls) {
+                 configText = try {
+-                    val httpPort = SettingsManager.getHttpPort()
+                     HttpUtil.getUrlContentWithUserAgent(
+                         UrlContentRequest(
+-                            url = url,
++                            url = candidateUrl,
+                             userAgent = userAgent,
+                             requestHeaders = requestHeaders,
+-                            timeout = 15000,
+-                            httpPort = httpPort,
+-                            proxyUsername = proxyUsername,
+-                            proxyPassword = proxyPassword
++                            timeout = 15000
+                         ),
+                         captureUsageInfo
+                     )
+                 } catch (e: Exception) {
+-                    LogUtil.e(AppConfig.ANG_PACKAGE, "Update subscription: proxy fallback failed", e)
++                    LogUtil.e(AppConfig.TAG, "Update subscription: direct request failed", e)
+                     ""
+                 }
++                if (configText.isEmpty()) {
++                    configText = try {
++                        val httpPort = SettingsManager.getHttpPort()
++                        HttpUtil.getUrlContentWithUserAgent(
++                            UrlContentRequest(
++                                url = candidateUrl,
++                                userAgent = userAgent,
++                                requestHeaders = requestHeaders,
++                                timeout = 15000,
++                                httpPort = httpPort,
++                                proxyUsername = proxyUsername,
++                                proxyPassword = proxyPassword
++                            ),
++                            captureUsageInfo
++                        )
++                    } catch (e: Exception) {
++                        LogUtil.e(AppConfig.ANG_PACKAGE, "Update subscription: proxy fallback failed", e)
++                        ""
++                    }
++                }
++                if (configText.isNotEmpty()) break
+             }
+             if (configText.isEmpty()) {
+                 return SubscriptionUpdateResult(failureCount = 1)
+@@ -573,9 +587,24 @@ object AngConfigManager {
+                 // Replaced on every successful update so the box disappears if the panel stops sending the headers.
+                 it.subscription.usageInfo = usageInfo
+                 applySubscriptionTitle(it, usageInfo)
++                val previousInterval = it.subscription.updateInterval
++                SubscriptionInfoParser.parseUpdateIntervalMinutes(updateIntervalHeader)?.let { minutes ->
++                    it.subscription.updateInterval = minutes
++                }
++                SubscriptionInfoParser.parseFallbackUrls(fallbackHeader)
++                    .filterNot { fallback -> fallback == url }
++                    .takeIf { it.isNotEmpty() }
++                    ?.let { fallbacks -> it.subscription.fallbackUrls = fallbacks }
+                 if (!MmkvManager.encodeSubscription(it.guid, it.subscription)) {
+                     return SubscriptionUpdateResult(failureCount = 1)
+                 }
++                if (it.subscription.autoUpdate && it.subscription.updateInterval != previousInterval) {
++                    runCatching {
++                        SubscriptionUpdater.syncOne(AngApplication.application, it.guid)
++                    }.onFailure { error ->
++                        LogUtil.w(AppConfig.TAG, "Failed to reschedule subscription update", error)
++                    }
++                }
+                 LogUtil.i(AppConfig.TAG, "Subscription updated: ${it.subscription.remarks}, $count configs")
+                 return SubscriptionUpdateResult(
+                     configCount = count,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
+index 605d5d0..6284e03 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
+@@ -23,6 +23,7 @@ object SubscriptionInfoParser {
+     private const val MAX_TITLE_LENGTH = 100
+     private const val MAX_URL_LENGTH = 2048
+     private const val MAX_ANNOUNCE_LENGTH = 1000
++    private const val MAX_FALLBACK_URLS = 5
+ 
+     /** Values at or above this are epoch milliseconds, not seconds (year 5138 in seconds). */
+     private const val MILLIS_THRESHOLD = 100_000_000_000L
+@@ -72,6 +73,36 @@ object SubscriptionInfoParser {
+         return info.copy(webPageUrl = sanitizeLink(subscriptionUrl))
+     }
+ 
++    /**
++     * Parses the standard `profile-update-interval` header (whole hours, 1..720).
++     * Returns the interval in minutes for [SubscriptionItem.updateInterval], or null when
++     * the header is absent or invalid.
++     */
++    fun parseUpdateIntervalMinutes(raw: String?): Long? {
++        val hours = raw?.trim()?.toLongOrNull()?.takeIf { it in 1..720 } ?: return null
++        return hours * 60
++    }
++
++    /**
++     * Parses fallback subscription URLs from a header or a multi-line field. Only plain
++     * http(s) URLs are accepted; duplicates are removed and the list is capped.
++     */
++    fun parseFallbackUrls(raw: String?): List<String> {
++        if (raw.isNullOrBlank()) return emptyList()
++        val result = LinkedHashSet<String>()
++        for (part in raw.split(Regex("[\\s,]+"))) {
++            val value = part.trim()
++            if (value.isEmpty() || value.length > MAX_URL_LENGTH) continue
++            val uri = runCatching { URI(value) }.getOrNull() ?: continue
++            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: continue
++            if (scheme != "http" && scheme != "https") continue
++            if (uri.host.isNullOrEmpty()) continue
++            result.add(value)
++            if (result.size >= MAX_FALLBACK_URLS) break
++        }
++        return result.toList()
++    }
++
+     /** Returns [raw] when it is an http(s) or tg:// link that is safe to hand to ACTION_VIEW. */
+     fun sanitizeLink(raw: String?): String? {
+         val value = raw?.trim().orEmpty()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
+index 697fb96..7c31267 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubEditActivity.kt
+@@ -147,6 +147,8 @@ fun SubEditScreen(
+     var isRemarksError by rememberSaveable { mutableStateOf(false) }
+     var url by rememberSaveable { mutableStateOf(initial.url.orEmpty()) }
+     var isUrlError by rememberSaveable { mutableStateOf(false) }
++    var fallbackUrls by rememberSaveable { mutableStateOf(initial.fallbackUrls.orEmpty().joinToString("\n")) }
++    var isFallbackUrlsError by rememberSaveable { mutableStateOf(false) }
+     var userAgent by rememberSaveable { mutableStateOf(initial.userAgent.orEmpty()) }
+     var requestHeaders by rememberSaveable { mutableStateOf(initial.requestHeaders.orEmpty()) }
+     var filter by rememberSaveable { mutableStateOf(initial.filter ?: "") }
+@@ -167,6 +169,8 @@ fun SubEditScreen(
+         val subItem = MmkvManager.decodeSubscription(editSubId) ?: SubscriptionItem()
+         subItem.remarks = remarks
+         subItem.url = url
++        subItem.fallbackUrls = com.v2ray.ang.handler.SubscriptionInfoParser.parseFallbackUrls(fallbackUrls)
++            .filterNot { it == url }
+         subItem.userAgent = userAgent
+         subItem.requestHeaders = requestHeaders
+         subItem.filter = filter
+@@ -201,12 +205,17 @@ fun SubEditScreen(
+                             !Utils.isValidUrl(url) || (!Utils.isValidSubUrl(url) && !allowInsecureUrl)
+                         )
+                         val intervalErr = autoUpdate && updateInterval.toLongEx() < AppConfig.SUBSCRIPTION_MIN_INTERVAL_MINUTES
++                        val fallbackEntries = fallbackUrls.lines().map { it.trim() }.filter { it.isNotEmpty() }
++                        val fallbackErr = fallbackEntries.any {
++                            !Utils.isValidUrl(it) || (!Utils.isValidSubUrl(it) && !allowInsecureUrl)
++                        } || fallbackEntries.size > 5
+ 
+                         isRemarksError = remarksErr
+                         isUrlError = urlErr
+                         isUpdateIntervalError = intervalErr
++                        isFallbackUrlsError = fallbackErr
+ 
+-                        val hasError = remarksErr || urlErr || intervalErr
++                        val hasError = remarksErr || urlErr || intervalErr || fallbackErr
+                         if (!hasError) {
+                             onSave(buildSubItem())
+                         }
+@@ -249,6 +258,15 @@ fun SubEditScreen(
+                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                 )
+             }
++            FormTextField(
++                label = stringResource(R.string.sub_setting_fallback_urls),
++                value = fallbackUrls,
++                onValueChange = { fallbackUrls = it },
++                isError = isFallbackUrlsError,
++                supportingText = if (isFallbackUrlsError) stringResource(R.string.toast_invalid_fallback_urls) else null,
++                minLines = 2,
++                maxLines = 4
++            )
+             FormTextField(stringResource(R.string.sub_setting_user_agent), userAgent, { userAgent = it })
+             FormTextField(stringResource(R.string.sub_setting_request_headers), requestHeaders, { requestHeaders = it })
+             FormTextField(stringResource(R.string.sub_setting_filter), filter, { filter = it })
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index cf936ce..cdaffab 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -861,4 +861,6 @@
+         <item>В цветах сайта</item>
+     </string-array>
+     <string name="smart_select_reason_direct_restored">простая локация снова отвечает</string>
++    <string name="sub_setting_fallback_urls">Резервные URL подписки (по одному в строке)</string>
++    <string name="toast_invalid_fallback_urls">Некорректный резервный URL или больше 5 адресов</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 05e6ab2..4583832 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -855,4 +855,6 @@
+         <item>Site colors</item>
+     </string-array>
+     <string name="smart_select_reason_direct_restored">regular location is back</string>
++    <string name="sub_setting_fallback_urls">Fallback subscription URLs (one per line)</string>
++    <string name="toast_invalid_fallback_urls">Invalid fallback URL or more than 5 URLs</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
+index 969d76d..afcb697 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
+@@ -89,6 +89,27 @@ class SubscriptionInfoParserTest {
+         assertFalse(SubscriptionInfoParser.isTelegramLink(null))
+     }
+ 
++    @Test
++    fun parsesUpdateIntervalHours() {
++        assertEquals(300L, SubscriptionInfoParser.parseUpdateIntervalMinutes("5"))
++        assertEquals(60L, SubscriptionInfoParser.parseUpdateIntervalMinutes(" 1 "))
++        assertEquals(null, SubscriptionInfoParser.parseUpdateIntervalMinutes("0"))
++        assertEquals(null, SubscriptionInfoParser.parseUpdateIntervalMinutes("abc"))
++        assertEquals(null, SubscriptionInfoParser.parseUpdateIntervalMinutes("-3"))
++    }
++
++    @Test
++    fun parsesAndSanitizesFallbackUrls() {
++        val urls = SubscriptionInfoParser.parseFallbackUrls(
++            "https://one.example/sub, https://two.example/sub\nftp://bad.example/x\nhttps://, https://one.example/sub"
++        )
++        assertEquals(listOf("https://one.example/sub", "https://two.example/sub"), urls)
++        assertEquals(5, SubscriptionInfoParser.parseFallbackUrls(
++            (1..8).joinToString("\n") { "https://f$it.example/sub" }
++        ).size)
++        assertTrue(SubscriptionInfoParser.parseFallbackUrls(null).isEmpty())
++    }
++
+     @Test
+     fun webPageFallsBackToSubscriptionUrl() {
+         val base = SubscriptionUsageInfo(total = 1)
