@@ -1,0 +1,229 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDeepLink.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDeepLink.kt
+index 1889feb..a08d06e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDeepLink.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDeepLink.kt
+@@ -10,7 +10,7 @@ import java.net.URLDecoder
+  */
+ object UralDeepLink {
+     sealed interface Target {
+-        data class Subscription(val url: String) : Target
++        data class Subscription(val url: String, val connect: Boolean = false) : Target
+         data class Config(val url: String, val fragment: String?) : Target
+         data class TvTransfer(val host: String, val port: Int, val token: String) : Target
+     }
+@@ -28,13 +28,14 @@ object UralDeepLink {
+         transferHost: String? = null,
+         transferPort: String? = null,
+         transferToken: String? = null,
++        connect: String? = null,
+     ): Target? {
+         return when (host?.lowercase()) {
+             "tv-transfer" -> parseTvTransfer(transferHost, transferPort, transferToken)
+             "install-sub" -> {
+                 val raw = url?.trim().orEmpty()
+                 val scheme = schemeOf(raw) ?: return null
+-                if (scheme == "https") Target.Subscription(raw) else null
++                if (scheme == "https") Target.Subscription(raw, parseConnect(connect)) else null
+             }
+             "install-config" -> {
+                 val raw = url?.trim().orEmpty()
+@@ -64,6 +65,7 @@ object UralDeepLink {
+                 transferHost = params["host"],
+                 transferPort = params["port"],
+                 transferToken = params["token"],
++                connect = params["connect"] ?: params["autostart"],
+             )
+         }.getOrNull()
+     }
+@@ -102,6 +104,9 @@ object UralDeepLink {
+     private fun decode(value: String): String =
+         runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+ 
++    private fun parseConnect(value: String?): Boolean =
++        value?.trim()?.lowercase() in setOf("1", "true", "yes", "on")
++
+     private fun schemeOf(value: String): String? =
+         runCatching { URI(value).scheme?.lowercase() }.getOrNull()
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
+index be0aca4..c424c36 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/UrlSchemeActivity.kt
+@@ -39,6 +39,8 @@ class UrlSchemeActivity : BaseComponentActivity() {
+                 intent.data?.getQueryParameter("host"),
+                 intent.data?.getQueryParameter("port"),
+                 intent.data?.getQueryParameter("token"),
++                connect = intent.data?.getQueryParameter("connect")
++                    ?: intent.data?.getQueryParameter("autostart"),
+             )
+ 
+             Intent.ACTION_SEND -> {
+@@ -83,6 +85,7 @@ class UrlSchemeActivity : BaseComponentActivity() {
+         val subscriptionName = if (target is UralDeepLink.Target.Subscription) "UralVPN" else null
+ 
+         lifecycleScope.launch {
++            var importedGroupId: String? = null
+             val success = withContext(Dispatchers.IO) {
+                 val imported = AngConfigManager.importBatchConfig(url, "", false, subscriptionName)
+                 if (target !is UralDeepLink.Target.Subscription) {
+@@ -96,6 +99,7 @@ class UrlSchemeActivity : BaseComponentActivity() {
+                     val loaded = imported.subscriptionUpdate ?: existing?.let(AngConfigManager::updateConfigViaSub)
+                     val groupId = imported.subscriptionIds.singleOrNull() ?: existing?.guid
+                     if (groupId != null && (loaded?.configCount ?: 0) > 0) {
++                        importedGroupId = groupId
+                         SubscriptionUpdater.sync(applicationContext)
+                         MmkvManager.encodeSettings(AppConfig.CACHE_SUBSCRIPTION_ID, groupId)
+                         true
+@@ -112,15 +116,24 @@ class UrlSchemeActivity : BaseComponentActivity() {
+             } else {
+                 toastError(R.string.import_subscription_failure)
+             }
+-            openMain()
++            openMain(
++                autoConnect = success && target is UralDeepLink.Target.Subscription && target.connect,
++                subscriptionId = importedGroupId,
++            )
+         }
+     }
+ 
+     private fun appendFragment(url: String, fragment: String?): String =
+         if (!fragment.isNullOrEmpty() && !url.contains('#')) "$url#$fragment" else url
+ 
+-    private fun openMain() {
+-        startActivity(Intent(this, MainActivity::class.java))
++    private fun openMain(autoConnect: Boolean = false, subscriptionId: String? = null) {
++        startActivity(
++            Intent(this, MainActivity::class.java).apply {
++                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
++                if (autoConnect) putExtra(MainActivity.EXTRA_AUTO_CONNECT, true)
++                if (!subscriptionId.isNullOrEmpty()) putExtra(MainActivity.EXTRA_SUBSCRIPTION_ID, subscriptionId)
++            }
++        )
+         finish()
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 5f4ba16..4cfd7d9 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -55,11 +55,21 @@ import com.v2ray.ang.ui.tvtransfer.TvTransferSendActivity
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+ 
+ class MainActivity : HelperBaseComponentActivity() {
+ 
++    companion object {
++        const val EXTRA_AUTO_CONNECT = "uralvpn_auto_connect"
++        const val EXTRA_SUBSCRIPTION_ID = "uralvpn_subscription_id"
++    }
++
++    private var autoConnectJob: Job? = null
++
+     private val mainViewModel: MainViewModel by viewModels {
+         MainViewModel.Factory(application, MainRepository(application as AngApplication))
+     }
+@@ -99,6 +109,7 @@ class MainActivity : HelperBaseComponentActivity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         mainViewModel.onAction(MainAction.Initialize)
++        handleDeepLinkIntent(intent)
+ 
+         checkAndRequestPermission(PermissionType.POST_NOTIFICATIONS) {}
+     }
+@@ -107,6 +118,63 @@ class MainActivity : HelperBaseComponentActivity() {
+         super.onNewIntent(intent)
+         setIntent(intent)
+         mainViewModel.onAction(MainAction.RefreshGroups)
++        handleDeepLinkIntent(intent)
++    }
++
++    private fun handleDeepLinkIntent(intent: Intent?) {
++        val autoConnect = intent?.getBooleanExtra(EXTRA_AUTO_CONNECT, false) == true
++        val subscriptionId = intent?.getStringExtra(EXTRA_SUBSCRIPTION_ID).orEmpty()
++        intent?.removeExtra(EXTRA_AUTO_CONNECT)
++        intent?.removeExtra(EXTRA_SUBSCRIPTION_ID)
++        if (!autoConnect) return
++
++        autoConnectJob?.cancel()
++        autoConnectJob = lifecycleScope.launch {
++            val deadline = System.currentTimeMillis() + 20_000L
++            if (subscriptionId.isNotEmpty()) {
++                mainViewModel.onAction(MainAction.RefreshGroups)
++                while (isActive && System.currentTimeMillis() < deadline &&
++                    mainViewModel.uiState.value.groups.none { it.id == subscriptionId }
++                ) {
++                    delay(150)
++                }
++                if (mainViewModel.uiState.value.groups.none { it.id == subscriptionId }) return@launch
++                mainViewModel.onAction(MainAction.SelectGroup(subscriptionId))
++                while (isActive && System.currentTimeMillis() < deadline) {
++                    val state = mainViewModel.uiState.value
++                    if (state.selectedGroupId == subscriptionId &&
++                        !mainViewModel.preferredServerGuidForGroup(subscriptionId).isNullOrEmpty()
++                    ) {
++                        connectAfterDeepLink()
++                        return@launch
++                    }
++                    delay(150)
++                }
++            } else {
++                while (isActive && System.currentTimeMillis() < deadline) {
++                    val state = mainViewModel.uiState.value
++                    if (state.selectedGroupId.isNotEmpty() &&
++                        !mainViewModel.preferredServerGuidForGroup(state.selectedGroupId).isNullOrEmpty()
++                    ) {
++                        connectAfterDeepLink()
++                        return@launch
++                    }
++                    delay(150)
++                }
++            }
++        }
++    }
++
++    private fun connectAfterDeepLink() {
++        val state = mainViewModel.uiState.value
++        val selectedInGroup = !state.selectedGuid.isNullOrEmpty() &&
++            state.selectedServerGroupId == state.selectedGroupId
++        when {
++            state.isRunning && selectedInGroup -> Unit
++            state.isRunning -> startPreferredServerForGroup(state.selectedGroupId)
++            selectedInGroup -> requestServiceStart()
++            else -> startPreferredServerForGroup(state.selectedGroupId)
++        }
+     }
+ 
+     @Composable
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDeepLinkTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDeepLinkTest.kt
+index 1a6f3ce..c68f5d2 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDeepLinkTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDeepLinkTest.kt
+@@ -14,6 +14,22 @@ class UralDeepLinkTest {
+         )
+     }
+ 
++    @Test
++    fun `install-sub parses connect flag`() {
++        assertEquals(
++            UralDeepLink.Target.Subscription("https://sub.example/token", connect = true),
++            UralDeepLink.fromRaw("uralvpn://install-sub?url=https%3A%2F%2Fsub.example%2Ftoken&connect=1"),
++        )
++        assertEquals(
++            UralDeepLink.Target.Subscription("https://sub.example/token", connect = true),
++            UralDeepLink.fromScheme("install-sub", "https://sub.example/token", null, connect = "true"),
++        )
++        assertEquals(
++            UralDeepLink.Target.Subscription("https://sub.example/token", connect = false),
++            UralDeepLink.fromScheme("install-sub", "https://sub.example/token", null, connect = "0"),
++        )
++    }
++
+     @Test
+     fun `install-sub rejects non-https links`() {
+         assertNull(UralDeepLink.fromScheme("install-sub", "http://sub.example/token", null))
