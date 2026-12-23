@@ -1,0 +1,141 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index b35feb0..c8fbdcd 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -324,6 +324,7 @@
+             <intent-filter>
+                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                 <action android:name="${applicationId}.action.widget.click" />
++                <action android:name="${applicationId}.action.widget.update" />
+                 <action android:name="${applicationId}.action.activity" />
+             </intent-filter>
+         </receiver>
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index f3b076b..7533250 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -117,6 +117,7 @@ object AppConfig {
+     const val BROADCAST_ACTION_SERVICE = "$ANG_PACKAGE.action.service"
+     const val BROADCAST_ACTION_ACTIVITY = "$ANG_PACKAGE.action.activity"
+     const val BROADCAST_ACTION_WIDGET_CLICK = "$ANG_PACKAGE.action.widget.click"
++    const val BROADCAST_ACTION_WIDGET_UPDATE = "$ANG_PACKAGE.action.widget.update"
+ 
+     /** Tasker extras. */
+     const val TASKER_EXTRA_BUNDLE = "com.twofortyfouram.locale.intent.extra.BUNDLE"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/receiver/WidgetProvider.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/receiver/WidgetProvider.kt
+index ca6a584..9a5e495 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/receiver/WidgetProvider.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/receiver/WidgetProvider.kt
+@@ -11,8 +11,27 @@ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+ import com.v2ray.ang.core.CoreServiceManager
+ import com.v2ray.ang.core.LauncherManager
++import com.v2ray.ang.handler.MmkvManager
+ 
+ class WidgetProvider : AppWidgetProvider() {
++
++    internal object Label {
++        fun resolve(isRunning: Boolean, runningName: String?, selectedName: String?, fallback: String): String {
++            if (isRunning) {
++                runningName?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
++            }
++            return selectedName?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
++        }
++    }
++
++    companion object {
++        fun requestUpdate(context: Context) {
++            context.sendBroadcast(
++                Intent(context, WidgetProvider::class.java)
++                    .setAction(AppConfig.BROADCAST_ACTION_WIDGET_UPDATE)
++            )
++        }
++    }
+     /**
+      * This method is called every time the widget is updated.
+      * It updates the widget background based on the V2Ray service running state.
+@@ -36,6 +55,17 @@ class WidgetProvider : AppWidgetProvider() {
+      */
+     private fun updateWidgetBackground(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray, isRunning: Boolean) {
+         val remoteViews = RemoteViews(context.packageName, R.layout.widget_switch)
++        val selectedName = MmkvManager.getSelectServer()
++            ?.let { MmkvManager.decodeServerConfig(it)?.remarks }
++        remoteViews.setTextViewText(
++            R.id.text_label,
++            Label.resolve(
++                isRunning = isRunning,
++                runningName = if (isRunning) CoreServiceManager.getRunningServerName() else null,
++                selectedName = selectedName,
++                fallback = context.getString(R.string.app_name),
++            ),
++        )
+         val intent = Intent(context, WidgetProvider::class.java)
+         intent.action = AppConfig.BROADCAST_ACTION_WIDGET_CLICK
+         val pendingIntent = PendingIntent.getBroadcast(
+@@ -73,6 +103,11 @@ class WidgetProvider : AppWidgetProvider() {
+             } else {
+                 LauncherManager.startServiceFromToggle(context)
+             }
++        } else if (AppConfig.BROADCAST_ACTION_WIDGET_UPDATE == intent.action) {
++            AppWidgetManager.getInstance(context)?.let { manager ->
++                val ids = manager.getAppWidgetIds(ComponentName(context, WidgetProvider::class.java))
++                updateWidgetBackground(context, manager, ids, CoreServiceManager.isRunning())
++            }
+         } else if (AppConfig.BROADCAST_ACTION_ACTIVITY == intent.action) {
+             AppWidgetManager.getInstance(context)?.let { manager ->
+                 when (intent.getIntExtra("key", 0)) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index e283baf..8d2c24a 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -30,6 +30,7 @@ import com.v2ray.ang.handler.UralRusApps
+ import com.v2ray.ang.handler.UralSfaMigration
+ import com.v2ray.ang.handler.UralSimulation
+ import com.v2ray.ang.ui.base.BaseViewModel
++import com.v2ray.ang.receiver.WidgetProvider
+ import com.v2ray.ang.util.LogUtil
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CompletableDeferred
+@@ -1018,6 +1019,7 @@ class MainViewModel(
+             return false
+         }
+         dataSource.setSelectServer(guid)
++        WidgetProvider.requestUpdate(getApplication<Application>())
+         _uiState.update {
+             it.copy(
+                 selectedGuid = guid,
+diff --git a/V2rayNG/app/src/main/res/layout/widget_switch.xml b/V2rayNG/app/src/main/res/layout/widget_switch.xml
+index 19e45cf..f7da708 100644
+--- a/V2rayNG/app/src/main/res/layout/widget_switch.xml
++++ b/V2rayNG/app/src/main/res/layout/widget_switch.xml
+@@ -26,6 +26,7 @@
+     </FrameLayout>
+ 
+     <TextView
++        android:id="@+id/text_label"
+         android:layout_width="wrap_content"
+         android:layout_height="wrap_content"
+         android:layout_marginTop="4dp"
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/receiver/WidgetLabelTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/receiver/WidgetLabelTest.kt
+new file mode 100644
+index 0000000..f421a43
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/receiver/WidgetLabelTest.kt
+@@ -0,0 +1,17 @@
++package com.v2ray.ang.receiver
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class WidgetLabelTest {
++    @Test
++    fun showsRunningLocationWhileConnected() {
++        assertEquals("🇫🇮 Хельсинки", WidgetProvider.Label.resolve(true, "🇫🇮 Хельсинки", "🇩🇪 Германия", "UralVPN"))
++    }
++
++    @Test
++    fun showsSelectedLocationWhileStopped() {
++        assertEquals("🇩🇪 Германия", WidgetProvider.Label.resolve(false, "🇫🇮 Хельсинки", "🇩🇪 Германия", "UralVPN"))
++        assertEquals("UralVPN", WidgetProvider.Label.resolve(false, null, null, "UralVPN"))
++    }
++}
