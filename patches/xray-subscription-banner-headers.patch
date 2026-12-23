@@ -1,0 +1,320 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionUsageInfo.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionUsageInfo.kt
+index 9b768f7..c2b0df8 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionUsageInfo.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionUsageInfo.kt
+@@ -24,6 +24,14 @@ data class SubscriptionUsageInfo(
+     val webPageUrl: String? = null,
+     /** Decoded `announce` header (Remnawave status message, may be multi-line). */
+     val announce: String? = null,
++    /** Decoded `Profile-Description` header or the extra lines of a multi-line `Profile-Title`. */
++    val description: String? = null,
++    /** Validated `Support-Email` header. */
++    val supportEmail: String? = null,
++    /** Optional button under the announce/banner text. */
++    val bannerButtonText: String? = null,
++    /** Validated URL opened by the banner button. */
++    val bannerButtonUrl: String? = null,
+ ) {
+     /** Bytes consumed so far (upload + download). */
+     val used: Long get() = upload + download
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+index 29a3e14..e292eb7 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+@@ -516,6 +516,11 @@ object AngConfigManager {
+                     supportUrl = headers["Support-Url"],
+                     webPageUrl = headers["Profile-Web-Page-Url"],
+                     announce = headers["announce"],
++                    profileDescription = headers["Profile-Description"],
++                    supportEmail = headers["Support-Email"],
++                    bannerText = headers["banner-text"],
++                    bannerButtonText = headers["banner-button-text"],
++                    bannerButtonUrl = headers["banner-button-url"],
+                 )
+             }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
+index 6284e03..616b91a 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SubscriptionInfoParser.kt
+@@ -23,12 +23,14 @@ object SubscriptionInfoParser {
+     private const val MAX_TITLE_LENGTH = 100
+     private const val MAX_URL_LENGTH = 2048
+     private const val MAX_ANNOUNCE_LENGTH = 1000
++    private const val MAX_DESCRIPTION_LENGTH = 500
++    private const val MAX_BUTTON_TEXT_LENGTH = 40
+     private const val MAX_FALLBACK_URLS = 5
+ 
+     /** Values at or above this are epoch milliseconds, not seconds (year 5138 in seconds). */
+     private const val MILLIS_THRESHOLD = 100_000_000_000L
+ 
+-    private val SAFE_SCHEMES = setOf("http", "https", "tg")
++    private val SAFE_SCHEMES = setOf("http", "https", "tg", "mailto")
+     private val TELEGRAM_HOSTS = setOf("t.me", "telegram.me", "telegram.dog", "telegram.org")
+ 
+     /**
+@@ -43,14 +45,26 @@ object SubscriptionInfoParser {
+         webPageUrl: String?,
+         decodeBase64: (String) -> String = Utils::decode,
+         announce: String? = null,
++        profileDescription: String? = null,
++        supportEmail: String? = null,
++        bannerText: String? = null,
++        bannerButtonText: String? = null,
++        bannerButtonUrl: String? = null,
+     ): SubscriptionUsageInfo? {
+         val fields = parseUserInfoFields(userInfo)
+-        val title = decodeTitle(profileTitle, decodeBase64)
++        val (title, inlineDescription) = decodeTitleAndDescription(profileTitle, decodeBase64)
++        val description = decodeDescription(profileDescription, decodeBase64) ?: inlineDescription
+         val support = sanitizeLink(supportUrl)
++        val email = sanitizeEmail(supportEmail)
+         val webPage = sanitizeLink(webPageUrl)
+-        val announceText = decodeAnnounce(announce, decodeBase64)
++        val announceText = decodeAnnounce(announce?.takeIf { it.isNotBlank() } ?: bannerText, decodeBase64)
++        val buttonText = decodeButtonText(bannerButtonText)
++        val buttonUrl = sanitizeLink(bannerButtonUrl)?.takeIf { buttonText != null }
++        val safeButtonText = buttonText?.takeIf { buttonUrl != null }
+ 
+-        if (fields == null && title == null && support == null && webPage == null && announceText == null) return null
++        if (fields == null && title == null && description == null && support == null &&
++            email == null && webPage == null && announceText == null && safeButtonText == null
++        ) return null
+ 
+         return SubscriptionUsageInfo(
+             upload = fields?.get("upload") ?: 0,
+@@ -61,6 +75,10 @@ object SubscriptionInfoParser {
+             supportUrl = support,
+             webPageUrl = webPage,
+             announce = announceText,
++            description = description,
++            supportEmail = email,
++            bannerButtonText = safeButtonText,
++            bannerButtonUrl = buttonUrl,
+         )
+     }
+ 
+@@ -110,10 +128,26 @@ object SubscriptionInfoParser {
+         val uri = runCatching { URI(value) }.getOrNull() ?: return null
+         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+         if (scheme !in SAFE_SCHEMES) return null
++        if (scheme == "mailto") {
++            return value.takeIf { sanitizeEmail(value.substringAfter("mailto:", "").substringBefore("?")) != null }
++        }
+         if (scheme != "tg" && uri.host.isNullOrEmpty()) return null
+         return value
+     }
+ 
++    /** Returns a valid email address from the `Support-Email` header, or null. */
++    fun sanitizeEmail(raw: String?): String? {
++        val value = raw?.trim().orEmpty()
++        if (value.isEmpty() || value.length > 254) return null
++        if (value.count { it == '@' } != 1) return null
++        val local = value.substringBefore('@')
++        val domain = value.substringAfter('@')
++        if (local.isEmpty() || domain.isEmpty() || '.' !in domain) return null
++        if (value.any { it.isWhitespace() || it.code < 32 }) return null
++        if (!domain.split('.').all { part -> part.isNotEmpty() && part.all { it.isLetterOrDigit() || it == '-' } }) return null
++        return value
++    }
++
+     /** True for links that open in the Telegram app. */
+     fun isTelegramLink(url: String?): Boolean {
+         val uri = runCatching { URI(url.orEmpty().trim()) }.getOrNull() ?: return false
+@@ -139,19 +173,40 @@ object SubscriptionInfoParser {
+     private fun normalizeExpire(value: Long): Long =
+         if (value >= MILLIS_THRESHOLD) value / 1000 else value
+ 
+-    private fun decodeTitle(raw: String?, decodeBase64: (String) -> String): String? {
++    private fun decodeTitleAndDescription(
++        raw: String?,
++        decodeBase64: (String) -> String,
++    ): Pair<String?, String?> {
++        val value = raw?.trim().orEmpty()
++        if (value.isEmpty()) return null to null
++        val decoded = decodeText(value, decodeBase64)
++        val lines = decoded.lines().map { it.trim() }
++        val title = lines.firstOrNull()?.take(MAX_TITLE_LENGTH)?.takeIf { it.isNotEmpty() }
++        val description = lines.drop(1).joinToString("\n").trim()
++            .take(MAX_DESCRIPTION_LENGTH).ifEmpty { null }
++        return title to description
++    }
++
++    private fun decodeDescription(raw: String?, decodeBase64: (String) -> String): String? {
+         val value = raw?.trim().orEmpty()
+         if (value.isEmpty()) return null
+-        val decoded = when {
+-            value.startsWith(BASE64_PREFIX, ignoreCase = true) ->
+-                decodeBase64(value.substring(BASE64_PREFIX.length).trim())
++        return decodeText(value, decodeBase64).trim().take(MAX_DESCRIPTION_LENGTH).ifEmpty { null }
++    }
++
++    private fun decodeButtonText(raw: String?): String? {
++        val value = raw?.trim().orEmpty()
++        if (value.isEmpty()) return null
++        return value.take(MAX_BUTTON_TEXT_LENGTH).trim().ifEmpty { null }
++    }
++
++    private fun decodeText(value: String, decodeBase64: (String) -> String): String = when {
++        value.startsWith(BASE64_PREFIX, ignoreCase = true) ->
++            decodeBase64(value.substring(BASE64_PREFIX.length).trim())
+ 
+-            value.contains('%') ->
+-                runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
++        value.contains('%') ->
++            runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+ 
+-            else -> value
+-        }
+-        return decoded.trim().take(MAX_TITLE_LENGTH).ifEmpty { null }
++        else -> value
+     }
+ 
+     private fun decodeAnnounce(raw: String?, decodeBase64: (String) -> String): String? {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+index e2cb951..35fdfb3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+@@ -20,6 +20,7 @@ import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Alignment
+@@ -82,6 +83,10 @@ internal data class SubscriptionInfoUiModel(
+     val webPageUrl: String?,
+     /** Panel status message (Remnawave `announce` header), may be multi-line. */
+     val announce: String?,
++    val description: String?,
++    val supportEmail: String?,
++    val bannerButtonText: String?,
++    val bannerButtonUrl: String?,
+ ) {
+     val trafficLow: Boolean get() = trafficFraction != null && trafficFraction >= TRAFFIC_WARNING_FRACTION
+ 
+@@ -113,6 +118,10 @@ internal fun buildSubscriptionInfoUiModel(
+         supportUrl = info.supportUrl,
+         webPageUrl = info.webPageUrl,
+         announce = info.announce,
++        description = info.description,
++        supportEmail = info.supportEmail,
++        bannerButtonText = info.bannerButtonText,
++        bannerButtonUrl = info.bannerButtonUrl,
+     )
+ }
+ 
+@@ -282,6 +291,16 @@ internal fun SubscriptionInfoCard(
+                     }
+                 }
+             }
++            model.description?.let { description ->
++                Text(
++                    text = description,
++                    modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    maxLines = 4,
++                    overflow = TextOverflow.Ellipsis,
++                )
++            }
+             Spacer(Modifier.height(2.dp))
+ 
+             // One semantics node for the read-only figures so TalkBack reads them in one go.
+@@ -337,6 +356,16 @@ internal fun SubscriptionInfoCard(
+                             modifier = Modifier.fillMaxWidth(),
+                         )
+                     }
++                    if (model.bannerButtonText != null && model.bannerButtonUrl != null) {
++                        Row(
++                            modifier = Modifier.fillMaxWidth(),
++                            horizontalArrangement = Arrangement.Center,
++                        ) {
++                            TextButton(onClick = { onOpenLink(model.bannerButtonUrl) }) {
++                                Text(model.bannerButtonText)
++                            }
++                        }
++                    }
+                 }
+             }
+         }
+@@ -461,7 +490,7 @@ private fun StatsRow(
+                 }
+             }
+         }
+-        if (model.webPageUrl != null || model.supportUrl != null || model.updatedMillis != null) {
++        if (model.webPageUrl != null || model.supportUrl != null || model.supportEmail != null || model.updatedMillis != null) {
+             Row(
+                 modifier = Modifier.fillMaxWidth(),
+                 verticalAlignment = Alignment.CenterVertically,
+@@ -506,6 +535,16 @@ private fun StatsRow(
+                         )
+                     }
+                 }
++                Box(Modifier.size(slotSize)) {
++                    model.supportEmail?.let { email ->
++                        CardIconButton(
++                            iconRes = R.drawable.ic_feedback_24dp,
++                            contentDescription = stringResource(R.string.sub_info_open_email),
++                            buttonSize = slotSize,
++                            onClick = { onOpenLink("mailto:$email") },
++                        )
++                    }
++                }
+             }
+         }
+     }
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index cdaffab..2cc5eec 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -863,4 +863,5 @@
+     <string name="smart_select_reason_direct_restored">простая локация снова отвечает</string>
+     <string name="sub_setting_fallback_urls">Резервные URL подписки (по одному в строке)</string>
+     <string name="toast_invalid_fallback_urls">Некорректный резервный URL или больше 5 адресов</string>
++    <string name="sub_info_open_email">Написать на почту</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 4583832..db5cd3b 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -857,4 +857,5 @@
+     <string name="smart_select_reason_direct_restored">regular location is back</string>
+     <string name="sub_setting_fallback_urls">Fallback subscription URLs (one per line)</string>
+     <string name="toast_invalid_fallback_urls">Invalid fallback URL or more than 5 URLs</string>
++    <string name="sub_info_open_email">Email support</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
+index afcb697..4fbf60b 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/SubscriptionInfoParserTest.kt
+@@ -89,6 +89,28 @@ class SubscriptionInfoParserTest {
+         assertFalse(SubscriptionInfoParser.isTelegramLink(null))
+     }
+ 
++    @Test
++    fun parsesDescriptionEmailAndBannerButton() {
++        val info = SubscriptionInfoParser.parse(
++            userInfo = null,
++            profileTitle = "base64:" + Base64.getEncoder().encodeToString("Тариф\nОписание тарифа".toByteArray()),
++            supportUrl = null,
++            webPageUrl = null,
++            decodeBase64 = decode,
++            supportEmail = " support@example.com ",
++            bannerButtonText = "Подробнее",
++            bannerButtonUrl = "https://example.com/info",
++        )!!
++        assertEquals("Тариф", info.title)
++        assertEquals("Описание тарифа", info.description)
++        assertEquals("support@example.com", info.supportEmail)
++        assertEquals("Подробнее", info.bannerButtonText)
++        assertEquals("https://example.com/info", info.bannerButtonUrl)
++        assertNull(SubscriptionInfoParser.sanitizeEmail("not-an-email"))
++        assertNull(SubscriptionInfoParser.parse(null, null, null, null, decode, supportEmail = "bad"))
++        assertEquals("mailto:support@example.com", SubscriptionInfoParser.sanitizeLink("mailto:support@example.com"))
++    }
++
+     @Test
+     fun parsesUpdateIntervalHours() {
+         assertEquals(300L, SubscriptionInfoParser.parseUpdateIntervalMinutes("5"))
