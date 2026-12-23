@@ -1,0 +1,42 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRefreshWorker.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRefreshWorker.kt
+index 79244db..4644c89 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRefreshWorker.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRefreshWorker.kt
+@@ -17,10 +17,11 @@ import java.util.concurrent.TimeUnit
+ /** UralVPN: refresh remote rule lists and the active routing profile in the background. */
+ object UralRefreshScheduler {
+     const val WORK_NAME = "ural_profile_and_rules_refresh"
+-    private const val STALE_MILLIS = 6L * 60L * 60L * 1000L
++    private const val REFRESH_INTERVAL_HOURS = 3L
++    internal const val STALE_MILLIS = REFRESH_INTERVAL_HOURS * 60L * 60L * 1000L
+ 
+     fun schedule(context: Context = AngApplication.application) {
+-        val request = PeriodicWorkRequestBuilder<UralRefreshWorker>(6, TimeUnit.HOURS)
++        val request = PeriodicWorkRequestBuilder<UralRefreshWorker>(REFRESH_INTERVAL_HOURS, TimeUnit.HOURS)
+             .setConstraints(
+                 Constraints.Builder()
+                     .setRequiredNetworkType(NetworkType.CONNECTED)
+@@ -30,7 +31,7 @@ object UralRefreshScheduler {
+             .build()
+         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+             WORK_NAME,
+-            ExistingPeriodicWorkPolicy.KEEP,
++            ExistingPeriodicWorkPolicy.UPDATE,
+             request,
+         )
+     }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralRefreshSchedulerTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralRefreshSchedulerTest.kt
+index 06157e0..13349e7 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralRefreshSchedulerTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralRefreshSchedulerTest.kt
+@@ -9,7 +9,9 @@ class UralRefreshSchedulerTest {
+     fun refreshesOnlyStaleEntries() {
+         val now = 10_000_000_000L
+         assertTrue(UralRefreshScheduler.isStale(0L, now))
+-        assertTrue(UralRefreshScheduler.isStale(now - 7L * 60L * 60L * 1000L, now))
++        assertTrue(UralRefreshScheduler.isStale(now - 4L * 60L * 60L * 1000L, now))
++        assertTrue(UralRefreshScheduler.isStale(now - 3L * 60L * 60L * 1000L, now))
++        assertFalse(UralRefreshScheduler.isStale(now - 3L * 60L * 60L * 1000L + 1L, now))
+         assertFalse(UralRefreshScheduler.isStale(now - 60L * 60L * 1000L, now))
+     }
+ }
