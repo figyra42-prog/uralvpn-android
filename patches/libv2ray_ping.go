@@ -502,3 +502,62 @@ func reapIdleCores() {
 		inst.Close()
 	}
 }
+
+// MeasureOutboundDelayWarm measures a warm HTTP round-trip through the cached outbound core:
+// the first request establishes the DNS/TCP/TLS/proxy connection, the second request reuses
+// that connection and is the value returned. This keeps the displayed ping warm, like a
+// second request on an already-open browser connection, while the core build itself is
+// reused from the shared cache.
+func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, error) {
+	if url == "" {
+		url = "https://www.gstatic.com/generate_204"
+	}
+	inst, release, err := acquireCore(ConfigureFileContent)
+	if err != nil {
+		return -1, err
+	}
+	defer release()
+
+	tr := &http.Transport{
+		TLSHandshakeTimeout: 6 * time.Second,
+		DisableKeepAlives:   false,
+		MaxIdleConnsPerHost: 1,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dest, err := corenet.ParseDestination(fmt.Sprintf("%s:%s", network, addr))
+			if err != nil {
+				return nil, err
+			}
+			return core.Dial(ctx, inst, dest)
+		},
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 12 * time.Second}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	request := func() (int64, error) {
+		req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+		if err != nil {
+			return -1, err
+		}
+		start := time.Now()
+		resp, err := client.Do(req)
+		if err != nil {
+			return -1, err
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+			return -1, fmt.Errorf("invalid status: %s", resp.Status)
+		}
+		delay := time.Since(start).Milliseconds()
+		if delay < 1 {
+			delay = 1
+		}
+		return delay, nil
+	}
+	if _, err := request(); err != nil {
+		return -1, err
+	}
+	return request()
+}

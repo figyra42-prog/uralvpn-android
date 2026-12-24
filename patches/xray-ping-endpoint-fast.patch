@@ -1,0 +1,286 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index 8067d09..f1714fb 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -17,6 +17,7 @@ import com.v2ray.ang.enums.EConfigType
+ import com.v2ray.ang.extension.isNotNullEmpty
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsManager
++import com.v2ray.ang.handler.UralEndpointHosts
+ import com.v2ray.ang.handler.UralFastDns
+ import com.v2ray.ang.handler.UralProfileDns
+ import com.v2ray.ang.handler.UralRouting
+@@ -132,6 +133,7 @@ object CoreConfigManager {
+         )
+         UralFastDns.apply(json, UralFastDns.isEnabled())
+         UralSubscriptionDns.applyCustom(json, profile?.subscriptionId)
++        UralEndpointHosts.apply(json)
+ 
+         // Keep traffic statistics for the live speed display. The notification has its own
+         // preference; the counters are cheap and are needed by the main screen.
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+index e9916d5..38ebc7a 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+@@ -81,7 +81,7 @@ object CoreNativeManager {
+      */
+     fun measureOutboundDelay(config: String, testUrl: String): Long {
+         return try {
+-            Libv2ray.measureOutboundDelay(config, testUrl)
++            Libv2ray.measureOutboundDelayWarm(config, testUrl)
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "Failed to measure outbound delay", e)
+             -1L
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+new file mode 100644
+index 0000000..63b6564
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+@@ -0,0 +1,198 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonArray
++import com.google.gson.JsonObject
++import com.google.gson.JsonParser
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.util.LogUtil
++import com.v2ray.ang.util.Utils
++import java.net.InetAddress
++import java.util.concurrent.Callable
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
++
++/**
++ * UralVPN: pre-resolve subscription server hostnames and put them into the Xray
++ * DNS hosts table (plus UseIP + Happy Eyeballs on outbounds). This mirrors the
++ * cold-start optimisation used by ryNet and removes per-connection DNS work.
++ */
++object UralEndpointHosts {
++    private const val CACHE_KEY = "pref_uralvpn_endpoint_hosts_v1"
++    private const val CACHE_TTL_MS = 5 * 60 * 1000L
++    private const val RESOLVE_BUDGET_MS = 1_500L
++    private val NON_PROXY_PROTOCOLS = setOf("freedom", "blackhole", "loopback", "dns")
++
++    private val lock = Any()
++    private var cacheAt = 0L
++    private val cache = mutableMapOf<String, List<String>>()
++
++    fun apply(root: JsonObject) {
++        if (MmkvManager.decodeSettingsString(
++                AppConfig.PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD,
++                AppConfig.DEFAULT_OUTBOUND_DOMAIN_RESOLVE_METHOD,
++            ) != "1"
++        ) return
++        val hosts = collectServerHosts(root)
++        if (hosts.isEmpty()) return
++        val resolved = resolve(hosts)
++        if (resolved.isEmpty()) return
++        val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
++        injectHosts(root, resolved, preferIpv6)
++    }
++
++    internal fun collectServerHosts(root: JsonObject): List<String> {
++        val outbounds = root.get("outbounds")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
++        val result = linkedSetOf<String>()
++        for (element in outbounds) {
++            val outbound = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
++            val protocol = outbound.get("protocol")?.takeIf { it.isJsonPrimitive }?.asString
++                ?.lowercase().orEmpty()
++            if (protocol in NON_PROXY_PROTOCOLS) continue
++            val settings = outbound.get("settings")?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
++            fun add(value: String?) {
++                val host = value?.trim()?.trimEnd('.') ?: return
++                if (host.isEmpty() || host.startsWith("[") || host.equals("localhost", ignoreCase = true)) return
++                if (!host.contains('.') || Utils.isPureIpAddress(host)) return
++                result.add(host)
++            }
++            add(settings.get("address")?.takeIf { it.isJsonPrimitive }?.asString)
++            settings.get("vnext")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { entry ->
++                add(entry.takeIf { it.isJsonObject }?.asJsonObject?.get("address")
++                    ?.takeIf { it.isJsonPrimitive }?.asString)
++            }
++            settings.get("servers")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { entry ->
++                add(entry.takeIf { it.isJsonObject }?.asJsonObject?.get("address")
++                    ?.takeIf { it.isJsonPrimitive }?.asString)
++            }
++        }
++        return result.toList()
++    }
++
++    internal fun injectHosts(root: JsonObject, hosts: Map<String, List<String>>, preferIpv6: Boolean) {
++        if (hosts.isEmpty()) return
++        val dns = root.get("dns")?.takeIf { it.isJsonObject }?.asJsonObject
++            ?: JsonObject().also { root.add("dns", it) }
++        val hostsObj = dns.get("hosts")?.takeIf { it.isJsonObject }?.asJsonObject
++            ?: JsonObject().also { dns.add("hosts", it) }
++        for ((host, ips) in hosts) {
++            if (ips.isEmpty() || hostsObj.has(host)) continue
++            if (ips.size == 1) {
++                hostsObj.addProperty(host, ips[0])
++            } else {
++                hostsObj.add(host, JsonArray().apply { ips.forEach { add(it) } })
++            }
++        }
++        val outbounds = root.get("outbounds")?.takeIf { it.isJsonArray }?.asJsonArray ?: return
++        for (element in outbounds) {
++            val outbound = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
++            val protocol = outbound.get("protocol")?.takeIf { it.isJsonPrimitive }?.asString
++                ?.lowercase().orEmpty()
++            if (protocol in NON_PROXY_PROTOCOLS) continue
++            val stream = outbound.get("streamSettings")?.takeIf { it.isJsonObject }?.asJsonObject
++                ?: JsonObject().also { outbound.add("streamSettings", it) }
++            val sockopt = stream.get("sockopt")?.takeIf { it.isJsonObject }?.asJsonObject
++                ?: JsonObject().also { stream.add("sockopt", it) }
++            sockopt.addProperty("domainStrategy", "UseIP")
++            if (!sockopt.has("happyEyeballs")) {
++                sockopt.add(
++                    "happyEyeballs",
++                    JsonObject().apply {
++                        addProperty("prioritizeIPv6", preferIpv6)
++                        addProperty("interleave", 2)
++                    },
++                )
++            }
++        }
++    }
++
++    private fun resolve(hosts: Collection<String>): Map<String, List<String>> {
++        val now = System.currentTimeMillis()
++        val result = mutableMapOf<String, List<String>>()
++        val missing = mutableListOf<String>()
++        synchronized(lock) {
++            loadCacheLocked()
++            val fresh = cacheAt > 0L && now - cacheAt <= CACHE_TTL_MS
++            for (host in hosts) {
++                val cached = cache[host]
++                if (!cached.isNullOrEmpty()) result[host] = cached
++                if (!fresh || cached.isNullOrEmpty()) missing.add(host)
++            }
++        }
++        if (missing.isEmpty()) return result
++        val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
++        val fresh = resolveFresh(missing, preferIpv6)
++        if (fresh.isNotEmpty()) {
++            synchronized(lock) {
++                cache.putAll(fresh)
++                cacheAt = System.currentTimeMillis()
++                saveCacheLocked()
++            }
++            result.putAll(fresh)
++        }
++        return result
++    }
++
++    private fun resolveFresh(hosts: List<String>, preferIpv6: Boolean): Map<String, List<String>> {
++        val out = mutableMapOf<String, List<String>>()
++        if (hosts.isEmpty()) return out
++        val pool = Executors.newFixedThreadPool(hosts.size.coerceAtMost(8))
++        try {
++            val futures = hosts.map { host ->
++                host to pool.submit(Callable {
++                    runCatching {
++                        InetAddress.getAllByName(host)
++                            .mapNotNull { it.hostAddress?.substringBefore('%') }
++                            .filter { it.isNotBlank() }
++                    }.getOrDefault(emptyList())
++                })
++            }
++            val deadline = System.nanoTime() + RESOLVE_BUDGET_MS * 1_000_000L
++            for ((host, future) in futures) {
++                val left = deadline - System.nanoTime()
++                if (left <= 0L) break
++                val ips = runCatching { future.get(left, TimeUnit.NANOSECONDS) }.getOrNull().orEmpty()
++                if (ips.isNotEmpty()) out[host] = sortIps(ips, preferIpv6)
++            }
++        } finally {
++            pool.shutdownNow()
++        }
++        return out
++    }
++
++    private fun sortIps(ips: List<String>, preferIpv6: Boolean): List<String> =
++        ips.distinct().sortedBy { ip -> if (preferIpv6) (if (':' in ip) 0 else 1) else (if (':' in ip) 1 else 0) }
++
++    private fun loadCacheLocked() {
++        if (cacheAt > 0L) return
++        val raw = MmkvManager.decodeSettingsString(CACHE_KEY).orEmpty()
++        if (raw.isBlank()) return
++        runCatching {
++            val root = JsonParser.parseString(raw).asJsonObject
++            cacheAt = root.get("at")?.takeIf { it.isJsonPrimitive }?.asLong ?: 0L
++            val hosts = root.get("hosts")?.takeIf { it.isJsonObject }?.asJsonObject ?: return
++            for ((host, value) in hosts.entrySet()) {
++                val ips = when {
++                    value.isJsonArray -> value.asJsonArray.mapNotNull {
++                        it.takeIf { p -> p.isJsonPrimitive }?.asString
++                    }
++                    value.isJsonPrimitive -> listOf(value.asString)
++                    else -> emptyList()
++                }
++                if (ips.isNotEmpty()) cache[host] = ips
++            }
++        }.onFailure { LogUtil.w(AppConfig.TAG, "Failed to load endpoint hosts cache", it) }
++    }
++
++    private fun saveCacheLocked() {
++        runCatching {
++            val root = JsonObject()
++            root.addProperty("at", cacheAt)
++            val hosts = JsonObject()
++            for ((host, ips) in cache) {
++                hosts.add(host, JsonArray().apply { ips.forEach { add(it) } })
++            }
++            root.add("hosts", hosts)
++            MmkvManager.encodeSettings(CACHE_KEY, root.toString())
++        }.onFailure { LogUtil.w(AppConfig.TAG, "Failed to save endpoint hosts cache", it) }
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+new file mode 100644
+index 0000000..cf582e1
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+@@ -0,0 +1,43 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonParser
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralEndpointHostsTest {
++    private val root = JsonParser.parseString(
++        """{
++          "dns":{"servers":[{"address":"fakedns"}]},
++          "outbounds":[
++            {"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"node.example.net","port":443}]}},
++            {"tag":"direct","protocol":"freedom"},
++            {"tag":"block","protocol":"blackhole"},
++            {"tag":"cdn","protocol":"vless","settings":{"vnext":[{"address":"188.72.112.2","port":443}]}}
++          ]
++        }"""
++    ).asJsonObject
++
++    @Test
++    fun collectsOnlyDomainProxyHosts() {
++        assertEquals(listOf("node.example.net"), UralEndpointHosts.collectServerHosts(root))
++    }
++
++    @Test
++    fun injectsHostsAndSockopt() {
++        UralEndpointHosts.injectHosts(
++            root,
++            mapOf("node.example.net" to listOf("203.0.113.7", "2001:db8::7")),
++            preferIpv6 = false,
++        )
++        val hosts = root.getAsJsonObject("dns").getAsJsonObject("hosts")
++        assertEquals(2, hosts.getAsJsonArray("node.example.net").size())
++        val proxy = root.getAsJsonArray("outbounds").first().asJsonObject
++        val sockopt = proxy.getAsJsonObject("streamSettings").getAsJsonObject("sockopt")
++        assertEquals("UseIP", sockopt.get("domainStrategy").asString)
++        assertFalse(sockopt.getAsJsonObject("happyEyeballs").get("prioritizeIPv6").asBoolean)
++        val direct = root.getAsJsonArray("outbounds")[1].asJsonObject
++        assertFalse(direct.has("streamSettings"))
++    }
++}
