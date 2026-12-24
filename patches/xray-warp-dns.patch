@@ -1,0 +1,41 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index f1714fb..05e03d2 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -24,6 +24,7 @@ import com.v2ray.ang.handler.UralRouting
+ import com.v2ray.ang.handler.UralSimulation
+ import com.v2ray.ang.handler.UralSubscriptionDns
+ import com.v2ray.ang.handler.UralUserRouting
++import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.util.HttpUtil
+ import com.v2ray.ang.util.JsonUtil
+ import com.v2ray.ang.util.LogUtil
+@@ -231,8 +232,10 @@ object CoreConfigManager {
+         configureRouting(configContext, v2rayConfig, policyGroupBalancerTags)
+         configureFakeDns(v2rayConfig)
+         val subscriptionDns = UralSubscriptionDns.servers(primaryResolvedOutbound.profile.subscriptionId)
+-        configureDns(configContext, v2rayConfig, policyGroupBalancerTags, subscriptionDns)
+-        UralProfileDns.applyUnified(v2rayConfig, allowRemoteOverride = subscriptionDns == null)
++        val isWarpProfile = primaryResolvedOutbound.profile.subscriptionId == UralWarp.GROUP_ID ||
++            configContext.guid == UralWarp.PROFILE_ID
++        configureDns(configContext, v2rayConfig, policyGroupBalancerTags, subscriptionDns, isWarpProfile)
++        UralProfileDns.applyUnified(v2rayConfig, allowRemoteOverride = subscriptionDns == null && !isWarpProfile)
+         configureLocalDns(configContext, v2rayConfig)
+         configureRootModeDns(v2rayConfig)
+ 
+@@ -911,9 +914,14 @@ object CoreConfigManager {
+         v2rayConfig: V2rayConfig,
+         policyGroupBalancerTags: Map<String, String>,
+         subscriptionRemoteDns: List<String>? = null,
++        isWarpProfile: Boolean = false,
+     ) {
+         val servers = ArrayList<Any>()
+-        val remoteDns = subscriptionRemoteDns ?: SettingsManager.getRemoteDnsServers()
++        val remoteDns = if (isWarpProfile) {
++            listOf("1.1.1.1", "1.0.0.1")
++        } else {
++            subscriptionRemoteDns ?: SettingsManager.getRemoteDnsServers()
++        }
+         val domesticDns = SettingsManager.getDomesticDnsServers()
+ 
+         val hosts = buildDnsHostsFromRoutingRules(configContext)
