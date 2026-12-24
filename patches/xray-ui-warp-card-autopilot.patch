@@ -1,0 +1,440 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 9e8cecc..21c7c42 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -61,6 +61,8 @@ object CoreServiceManager {
+     private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
+     private val mMsgReceive = ReceiveMessageHandler()
+     private var currentConfig: ProfileItem? = null
++    @Volatile
++    private var lastActiveOutboundTag: String? = null
+     private var processFinder: XrayProcessFinder? = null
+     private var browserDialer: IDialerService? = null
+     private var networkMonitor: NetworkMonitor? = null
+@@ -191,6 +193,7 @@ object CoreServiceManager {
+         }
+ 
+         currentConfig = config
++        lastActiveOutboundTag = null
+         var tunFd = vpnInterface?.fd ?: 0
+         val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
+         val dialerAddr = if (dialerMode != null) {
+@@ -744,16 +747,23 @@ object CoreServiceManager {
+                         val stats = queryAllOutboundTrafficStats()
+                         var uplink = 0L
+                         var downlink = 0L
++                        val perTag = HashMap<String, Long>()
+                         stats.forEach { stat ->
+                             when (stat.direction) {
+                                 AppConfig.UPLINK -> uplink += stat.value
+                                 AppConfig.DOWNLINK -> downlink += stat.value
+                             }
++                            val tag = stat.tag
++                            if (tag != AppConfig.TAG_DIRECT && tag != AppConfig.TAG_BLOCKED && tag != "dns-out") {
++                                perTag[tag] = (perTag[tag] ?: 0L) + stat.value
++                            }
+                         }
++                        val active = perTag.maxByOrNull { it.value }?.takeIf { it.value > 0L }?.key
++                        if (active != null) lastActiveOutboundTag = active
+                         MessageHelper.sendMsg2UI(
+                             service,
+                             AppConfig.MSG_TRAFFIC_STATS,
+-                            TrafficCounters(uplink, downlink)
++                            TrafficCounters(uplink, downlink, lastActiveOutboundTag)
+                         )
+                     }
+                 }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/TrafficCounters.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/TrafficCounters.kt
+index 25cb781..b55b59c 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/TrafficCounters.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/TrafficCounters.kt
+@@ -6,4 +6,5 @@ import java.io.Serializable
+ data class TrafficCounters(
+     val uplink: Long,
+     val downlink: Long,
++    val activeOutboundTag: String? = null,
+ ) : Serializable
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+index 7516ff2..4dcffe3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+@@ -3,6 +3,7 @@ package com.v2ray.ang.handler
+ import com.google.gson.JsonObject
+ import com.google.gson.JsonParser
+ import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.dto.entities.SubscriptionUsageInfo
+ import com.v2ray.ang.dto.entities.SubscriptionItem
+ import com.v2ray.ang.enums.EConfigType
+ import com.v2ray.ang.util.JsonUtil
+@@ -124,6 +125,10 @@ object UralWarp {
+             enabled = true,
+             autoUpdate = false,
+             lastUpdated = System.currentTimeMillis(),
++            usageInfo = SubscriptionUsageInfo(
++                title = LOCATION_TITLE,
++                description = "Cloudflare WARP",
++            ),
+         )
+         if (!MmkvManager.encodeSubscription(GROUP_ID, group)) {
+             error("WARP: cannot save the group")
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+index 2d7a1bf..7f6c188 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+@@ -25,6 +25,7 @@ data class MainUiState(
+     val serviceStartTime: Long? = null,
+     val uplink: Long = 0,
+     val downlink: Long = 0,
++    val activeOutboundTag: String? = null,
+     val isTesting: Boolean = false,
+     val testingGroupId: String? = null,
+     val status: MainStatus = MainStatus.Disconnected,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
+index dce5d49..850e8ca 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainRepository.kt
+@@ -100,7 +100,7 @@ class MainRepository(
+                 AppConfig.MSG_STATE_STOP_SUCCESS -> MainServiceEvent.StateStopSuccess
+                 AppConfig.MSG_TRAFFIC_STATS -> safeIntent
+                     .serializable<TrafficCounters>("content")
+-                    ?.let { MainServiceEvent.TrafficStats(it.uplink, it.downlink) }
++                    ?.let { MainServiceEvent.TrafficStats(it.uplink, it.downlink, it.activeOutboundTag) }
+                 AppConfig.MSG_MEASURE_DELAY_RESULT -> safeIntent
+                     .serializable<ConnectionTestResult>("content")
+                     ?.let { MainServiceEvent.MeasureDelayResult(it, requestId) }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index b048407..c5198a6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -65,6 +65,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.dto.entities.ServersCache
++import com.v2ray.ang.handler.UralWarp
++import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.ui.compose.ConfirmDialog
+ import com.v2ray.ang.ui.compose.QRCodeDialog
+ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -101,10 +103,18 @@ fun MainScreen(
+                 ?: MutableStateFlow(emptyList<ServersCache>())
+         }
+     val selectedGroupServers by selectedGroupServersFlow.collectAsStateWithLifecycle()
+-    val selectedServerName = selectedGroupServers
+-        .firstOrNull { it.guid == selectedGuid }
+-        ?.profile?.remarks
+-        ?.takeIf { it.isNotBlank() }
++    val selectedServer = selectedGroupServers.firstOrNull { it.guid == selectedGuid }
++    val selectedServerName = selectedServer?.profile?.remarks?.takeIf { it.isNotBlank() }
++    val selectedServerIsAutopilot = selectedServer?.profile?.let(ProfileReplacement::isAutopilotProfile) == true
++    val activeAutopilotLocation = if (isRunning && selectedServerIsAutopilot) {
++        activeAutopilotLocationName(
++            uiState.activeOutboundTag,
++            selectedGroupServers.map { it.profile.remarks.orEmpty() },
++        )
++    } else {
++        null
++    }
++    val displayedServerName = activeAutopilotLocation ?: selectedServerName
+     val doubleColumnDisplay = uiState.doubleColumnDisplay
+     val confirmRemove = uiState.confirmRemove
+     val sortByPing = uiState.sortByPing
+@@ -253,12 +263,12 @@ fun MainScreen(
+                     isTesting = isTesting,
+                     isRunning = isRunning,
+                     hasGroups = groups.isNotEmpty(),
+-                    selectedServerName = selectedServerName,
++                    selectedServerName = displayedServerName,
+                 )
+             ) {
+                 MainStatusText.Testing -> stringResource(R.string.main_status_testing)
+                 MainStatusText.ConnectedWith ->
+-                    stringResource(R.string.main_status_connected_with, selectedServerName.orEmpty())
++                    stringResource(R.string.main_status_connected_with, displayedServerName.orEmpty())
+                 MainStatusText.Connected -> stringResource(R.string.main_status_connected)
+                 MainStatusText.NoSubscription -> stringResource(R.string.main_status_no_subscription)
+                 MainStatusText.Disconnected -> stringResource(R.string.main_status_disconnected)
+@@ -527,8 +537,8 @@ fun MainScreen(
+                                     info = usageInfo,
+                                     fallbackTitle = selectedGroup.remarks,
+                                     onOpenLink = { url -> onAction(MainAction.OpenSubscriptionLink(url)) },
+-                                    onRefresh = {
+-                                        onAction(MainAction.UpdateGroupSubscription(selectedGroup.id))
++                                    onRefresh = if (selectedGroup.id == UralWarp.GROUP_ID) null else {
++                                        { onAction(MainAction.UpdateGroupSubscription(selectedGroup.id)) }
+                                     },
+                                     onPing = { onAction(MainAction.TestRealAllServers) },
+                                     sortByPing = sortByPing,
+@@ -536,6 +546,7 @@ fun MainScreen(
+                                     collapsed = collapsed,
+                                     onToggleCollapse = { collapsedGroups[selectedGroup.id] = !collapsed },
+                                     lastUpdated = selectedGroup.lastUpdated,
++                                    showStats = selectedGroup.id != UralWarp.GROUP_ID,
+                                 )
+                             }
+                         }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index e8be7c0..235e27c 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -82,6 +82,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.dto.entities.SubscriptionUsageInfo
+ import com.v2ray.ang.extension.toTrafficString
+ import com.v2ray.ang.handler.ProfileReplacement
++import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.ui.compose.ReorderableGridItem
+ import com.v2ray.ang.ui.compose.ReorderableListItem
+ import com.v2ray.ang.ui.compose.reorderableDragHandle
+@@ -229,13 +230,16 @@ internal fun GroupPagerPage(
+                     info = usageInfo,
+                     fallbackTitle = groupTitle,
+                     onOpenLink = onOpenLink,
+-                    onRefresh = { mainViewModel.onAction(MainAction.UpdateGroupSubscription(groupId)) },
++                    onRefresh = if (groupId == UralWarp.GROUP_ID) null else {
++                        { mainViewModel.onAction(MainAction.UpdateGroupSubscription(groupId)) }
++                    },
+                     onPing = { mainViewModel.onAction(MainAction.TestRealAllServers) },
+                     sortByPing = sortByPing,
+                     onToggleSortByPing = onToggleSortByPing,
+                     collapsed = collapsed,
+                     onToggleCollapse = { onCollapsedChange(!collapsed) },
+                     lastUpdated = lastUpdated,
++                    showStats = groupId != UralWarp.GROUP_ID,
+                 )
+             }
+         } else null,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServiceEvent.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServiceEvent.kt
+index 66107d2..b0d1514 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServiceEvent.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServiceEvent.kt
+@@ -10,7 +10,11 @@ sealed class MainServiceEvent {
+     data class StateStartFailure(val message: String? = null) : MainServiceEvent()
+     data object StateStopSuccess : MainServiceEvent()
+     data object NetworkChanged : MainServiceEvent()
+-    data class TrafficStats(val uplink: Long, val downlink: Long) : MainServiceEvent()
++    data class TrafficStats(
++        val uplink: Long,
++        val downlink: Long,
++        val activeOutboundTag: String? = null,
++    ) : MainServiceEvent()
+     data class MeasureDelayResult(val result: ConnectionTestResult, val requestId: String) : MainServiceEvent()
+     data class MeasureDelayCancelled(val requestId: String) : MainServiceEvent()
+     data class MeasureConfigSuccess(val result: RealPingResult, val requestId: String) : MainServiceEvent()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainStatusText.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainStatusText.kt
+index 9c45d95..243d4d8 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainStatusText.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainStatusText.kt
+@@ -21,3 +21,12 @@ internal fun mainStatusTextKind(
+     !hasGroups -> MainStatusText.NoSubscription
+     else -> MainStatusText.Disconnected
+ }
++
++/** Finds the location remark encoded at the end of an Xray policy-group outbound tag. */
++internal fun activeAutopilotLocationName(activeTag: String?, remarks: List<String>): String? {
++    if (activeTag.isNullOrBlank()) return null
++    return remarks.asSequence()
++        .map { it.trim() }
++        .filter { it.isNotEmpty() }
++        .firstOrNull { activeTag.endsWith("-$it") }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+index fa9afc1..e056db3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+@@ -154,13 +154,14 @@ internal fun SubscriptionInfoCard(
+     info: SubscriptionUsageInfo,
+     fallbackTitle: String,
+     onOpenLink: (String) -> Unit,
+-    onRefresh: () -> Unit,
++    onRefresh: (() -> Unit)?,
+     onPing: () -> Unit,
+     sortByPing: Boolean,
+     onToggleSortByPing: () -> Unit,
+     collapsed: Boolean,
+     onToggleCollapse: () -> Unit,
+     lastUpdated: Long? = null,
++    showStats: Boolean = true,
+     modifier: Modifier = Modifier,
+ ) {
+     val model = remember(info, lastUpdated) {
+@@ -240,12 +241,14 @@ internal fun SubscriptionInfoCard(
+                 )
+             }
+             val controls: @Composable () -> Unit = {
+-                    CardIconButton(
+-                        iconRes = R.drawable.ic_refresh_24dp,
+-                        contentDescription = stringResource(R.string.title_sub_update),
+-                        onClick = onRefresh,
+-                        buttonSize = buttonSize,
+-                    )
++                    onRefresh?.let { refresh ->
++                        CardIconButton(
++                            iconRes = R.drawable.ic_refresh_24dp,
++                            contentDescription = stringResource(R.string.title_sub_update),
++                            onClick = refresh,
++                            buttonSize = buttonSize,
++                        )
++                    }
+                     CardIconButton(
+                         iconRes = R.drawable.ic_speed_24dp,
+                         contentDescription = stringResource(R.string.title_real_ping_all_server),
+@@ -301,10 +304,11 @@ internal fun SubscriptionInfoCard(
+                     overflow = TextOverflow.Ellipsis,
+                 )
+             }
+-            Spacer(Modifier.height(2.dp))
++            if (showStats) {
++                Spacer(Modifier.height(2.dp))
+ 
+-            // One semantics node for the read-only figures so TalkBack reads them in one go.
+-            Column(Modifier.fillMaxWidth()) {
++                // One semantics node for the read-only figures so TalkBack reads them in one go.
++                Column(Modifier.fillMaxWidth()) {
+                 StatsRow(model, onOpenLink)
+                 model.trafficFraction?.let { fraction ->
+                     Spacer(Modifier.height(2.dp))
+@@ -367,6 +371,7 @@ internal fun SubscriptionInfoCard(
+                         }
+                     }
+                 }
++                }
+             }
+         }
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 9d217c2..3b2e2e3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -131,6 +131,7 @@ class MainViewModel(
+     private val testRequests = MainTestRequests()
+     private var bulkTestJob: Job? = null
+     private var autoPingJob: Job? = null
++    private var activeLocationPollJob: Job? = null
+     private var pingNetworkVersion = 0L
+     private var lastCompletedPing: AutoPingPolicy.Completed? = null
+     @Volatile
+@@ -258,15 +259,20 @@ class MainViewModel(
+             is MainServiceEvent.TrafficStats -> {
+                 if (!uiState.value.isRunning) return
+                 val now = System.currentTimeMillis()
+-                TrafficSpeed.calculate(
++                val speed = TrafficSpeed.calculate(
+                     previousUp = lastTrafficUp,
+                     previousDown = lastTrafficDown,
+                     previousAt = lastTrafficAt,
+                     up = event.uplink,
+                     down = event.downlink,
+                     now = now
+-                )?.let { (up, down) ->
+-                    _uiState.update { it.copy(uplink = up, downlink = down) }
++                )
++                _uiState.update {
++                    it.copy(
++                        uplink = speed?.first ?: it.uplink,
++                        downlink = speed?.second ?: it.downlink,
++                        activeOutboundTag = event.activeOutboundTag ?: it.activeOutboundTag,
++                    )
+                 }
+                 lastTrafficUp = event.uplink
+                 lastTrafficDown = event.downlink
+@@ -636,6 +642,7 @@ class MainViewModel(
+                         selectedServerGroupId = selectedServerGroupIdOf(selectedGuid, groups),
+                     )
+                 }
++                updateActiveLocationPolling()
+                 groups.forEach { mutableServerGroupState(it.id) }
+ 
+                 if (groups.isEmpty()) {
+@@ -1028,6 +1035,7 @@ class MainViewModel(
+                 selectedServerGroupId = selectedServerGroupIdOf(guid, it.groups),
+             )
+         }
++        updateActiveLocationPolling()
+         return true
+     }
+ 
+@@ -1039,6 +1047,7 @@ class MainViewModel(
+                 selectedServerGroupId = selectedServerGroupIdOf(guid, it.groups),
+             )
+         }
++        updateActiveLocationPolling()
+     }
+ 
+     private fun selectedServerGroupIdOf(guid: String?, groups: List<GroupMapItem>): String? {
+@@ -1093,6 +1102,25 @@ class MainViewModel(
+     }
+ 
+     // ---------- Testing ----------
++    private fun updateActiveLocationPolling() {
++        val selectedGuid = uiState.value.selectedGuid
++        val shouldPoll = uiState.value.isRunning && selectedGuid != null &&
++            dataSource.decodeServerConfig(selectedGuid)
++                ?.let(ProfileReplacement::isAutopilotProfile) == true
++        if (!shouldPoll) {
++            activeLocationPollJob?.cancel()
++            activeLocationPollJob = null
++            return
++        }
++        if (activeLocationPollJob?.isActive == true) return
++        activeLocationPollJob = viewModelScope.launch {
++            while (isActive) {
++                dataSource.sendMsg2Service(AppConfig.MSG_QUERY_TRAFFIC_STATS, "")
++                delay(2_000L)
++            }
++        }
++    }
++
+     private fun scheduleAutoPing(delayMillis: Long = AUTO_PING_DELAY_MS) {
+         autoPingJob?.cancel()
+         autoPingJob = viewModelScope.launch {
+@@ -1327,9 +1355,11 @@ class MainViewModel(
+                 isTesting = testing,
+                 testingGroupId = if (testing) (testRequests.bulk?.groupId ?: state.testingGroupId) else null,
+                 status = if (!clearTestingText && state.isRunning == running) state.status
+-                else if (running) MainStatus.Connected else MainStatus.Disconnected
++                else if (running) MainStatus.Connected else MainStatus.Disconnected,
++                activeOutboundTag = if (running) state.activeOutboundTag else null,
+             )
+         }
++        updateActiveLocationPolling()
+     }
+ 
+     override fun onCleared() {
+@@ -1338,6 +1368,7 @@ class MainViewModel(
+         selectedGroupLoadJob?.cancel()
+         reloadJob?.cancel()
+         filterJob?.cancel()
++        activeLocationPollJob?.cancel()
+         cancelAllPing()
+         dataSource.close()
+         super.onCleared()
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutopilotLocationTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutopilotLocationTest.kt
+new file mode 100644
+index 0000000..3f77f0f
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutopilotLocationTest.kt
+@@ -0,0 +1,25 @@
++package com.v2ray.ang.ui.main
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++
++class AutopilotLocationTest {
++    @Test
++    fun matchesMemberRemarkInPolicyGroupTag() {
++        assertEquals(
++            "🇩🇪 Германия",
++            activeAutopilotLocationName(
++                "proxy-proxy-3-🇩🇪 Германия",
++                listOf("Автопилот", "🇩🇪 Германия"),
++            ),
++        )
++    }
++
++    @Test
++    fun ignoresUnrelatedOrMissingTag() {
++        assertNull(activeAutopilotLocationName("proxy", listOf("🇩🇪 Германия")))
++        assertNull(activeAutopilotLocationName(null, listOf("🇩🇪 Германия")))
++        assertNull(activeAutopilotLocationName("proxy-proxy-1-", listOf(" ")))
++    }
++}
