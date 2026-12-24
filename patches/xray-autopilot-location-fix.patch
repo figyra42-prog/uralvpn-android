@@ -1,0 +1,191 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index c5198a6..e49cf2b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.dto.entities.ServersCache
++import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.ui.compose.ConfirmDialog
+@@ -106,10 +107,23 @@ fun MainScreen(
+     val selectedServer = selectedGroupServers.firstOrNull { it.guid == selectedGuid }
+     val selectedServerName = selectedServer?.profile?.remarks?.takeIf { it.isNotBlank() }
+     val selectedServerIsAutopilot = selectedServer?.profile?.let(ProfileReplacement::isAutopilotProfile) == true
++    val selectedAutopilotRawConfig = remember(selectedServer?.guid, selectedServerIsAutopilot) {
++        if (selectedServerIsAutopilot) {
++            selectedServer?.guid?.let { MmkvManager.decodeServerRaw(it) }
++        } else {
++            null
++        }
++    }
+     val activeAutopilotLocation = if (isRunning && selectedServerIsAutopilot) {
+         activeAutopilotLocationName(
+             uiState.activeOutboundTag,
+-            selectedGroupServers.map { it.profile.remarks.orEmpty() },
++            selectedAutopilotRawConfig,
++            selectedGroupServers.map {
++                AutopilotLocationCandidate(
++                    remark = it.profile.remarks.orEmpty(),
++                    server = it.profile.server,
++                )
++            },
+         )
+     } else {
+         null
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainStatusText.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainStatusText.kt
+index 243d4d8..597eb30 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainStatusText.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainStatusText.kt
+@@ -22,11 +22,71 @@ internal fun mainStatusTextKind(
+     else -> MainStatusText.Disconnected
+ }
+ 
+-/** Finds the location remark encoded at the end of an Xray policy-group outbound tag. */
+-internal fun activeAutopilotLocationName(activeTag: String?, remarks: List<String>): String? {
++internal data class AutopilotLocationCandidate(
++    val remark: String,
++    val server: String?,
++)
++
++/**
++ * Finds the location currently used by the autopilot balancer.
++ *
++ * Subscription autopilot configs tag their outbounds as `auto-1`, `auto-2`, ...;
++ * the tag does not contain the location name. The outbound address is read from
++ * the raw autopilot config and matched against the location list.
++ */
++internal fun activeAutopilotLocationName(
++    activeTag: String?,
++    rawConfig: String?,
++    candidates: List<AutopilotLocationCandidate>,
++): String? {
+     if (activeTag.isNullOrBlank()) return null
+-    return remarks.asSequence()
+-        .map { it.trim() }
+-        .filter { it.isNotEmpty() }
+-        .firstOrNull { activeTag.endsWith("-$it") }
++    val suffixMatch = candidates.firstOrNull { candidate ->
++        val remark = candidate.remark.trim()
++        remark.isNotEmpty() && activeTag.endsWith("-$remark")
++    }
++    if (suffixMatch != null) return suffixMatch.remark
++    val outbound = findAutopilotOutbound(rawConfig, activeTag) ?: return null
++    val address = autopilotOutboundAddress(outbound)
++    val sni = autopilotOutboundSni(outbound)
++    return candidates.firstOrNull { candidate ->
++        val server = normalizeAutopilotHost(candidate.server) ?: return@firstOrNull false
++        server == address || server == sni
++    }?.remark
++}
++
++private fun findAutopilotOutbound(rawConfig: String?, tag: String): com.google.gson.JsonObject? {
++    if (rawConfig.isNullOrBlank()) return null
++    return runCatching {
++        val root = com.google.gson.JsonParser.parseString(rawConfig).asJsonObject
++        val outbounds = root.getAsJsonArray("outbounds") ?: return@runCatching null
++        outbounds.asSequence()
++            .mapNotNull { it.takeIf { el -> el.isJsonObject }?.asJsonObject }
++            .firstOrNull { outbound ->
++                outbound.get("tag")?.takeIf { it.isJsonPrimitive }?.asString == tag
++            }
++    }.getOrNull()
++}
++
++private fun autopilotOutboundAddress(outbound: com.google.gson.JsonObject): String? {
++    val settings = outbound.getAsJsonObject("settings") ?: return null
++    val vnext = settings.getAsJsonArray("vnext")?.firstOrNull()
++        ?.takeIf { it.isJsonObject }?.asJsonObject
++    val servers = settings.getAsJsonArray("servers")?.firstOrNull()
++        ?.takeIf { it.isJsonObject }?.asJsonObject
++    val raw = vnext?.get("address")?.takeIf { it.isJsonPrimitive }?.asString
++        ?: settings.get("address")?.takeIf { it.isJsonPrimitive }?.asString
++        ?: servers?.get("address")?.takeIf { it.isJsonPrimitive }?.asString
++    return normalizeAutopilotHost(raw)
++}
++
++private fun autopilotOutboundSni(outbound: com.google.gson.JsonObject): String? {
++    val stream = outbound.getAsJsonObject("streamSettings") ?: return null
++    val reality = stream.getAsJsonObject("realitySettings")
++    val tls = stream.getAsJsonObject("tlsSettings")
++    val raw = reality?.get("serverName")?.takeIf { it.isJsonPrimitive }?.asString
++        ?: tls?.get("serverName")?.takeIf { it.isJsonPrimitive }?.asString
++    return normalizeAutopilotHost(raw)
+ }
++
++private fun normalizeAutopilotHost(value: String?): String? =
++    value?.trim()?.removeSurrounding("[", "]")?.trimEnd('.')?.lowercase()?.takeIf { it.isNotEmpty() }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutopilotLocationTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutopilotLocationTest.kt
+index 3f77f0f..920f1ac 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutopilotLocationTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutopilotLocationTest.kt
+@@ -5,21 +5,58 @@ import org.junit.jupiter.api.Assertions.assertNull
+ import org.junit.jupiter.api.Test
+ 
+ class AutopilotLocationTest {
++    private val rawConfig = """
++        {
++          "outbounds": [
++            {"tag": "auto-1", "protocol": "vless", "settings": {"vnext": [{"address": "a.example.org", "port": 443}]}},
++            {"tag": "auto-2", "protocol": "vless", "settings": {"vnext": [{"address": "b.example.org", "port": 443}]}},
++            {"tag": "fb", "protocol": "vless", "settings": {"vnext": [{"address": "fb.example.org", "port": 443}]}}
++          ]
++        }
++    """.trimIndent()
++
++    private val candidates = listOf(
++        AutopilotLocationCandidate("Автопилот", null),
++        AutopilotLocationCandidate("🇩🇪 Германия", "b.example.org"),
++        AutopilotLocationCandidate("🇫🇮 Финляндия", "a.example.org"),
++    )
++
+     @Test
+-    fun matchesMemberRemarkInPolicyGroupTag() {
++    fun matchesActiveAutoTagByOutboundAddress() {
+         assertEquals(
+             "🇩🇪 Германия",
+-            activeAutopilotLocationName(
+-                "proxy-proxy-3-🇩🇪 Германия",
+-                listOf("Автопилот", "🇩🇪 Германия"),
+-            ),
++            activeAutopilotLocationName("auto-2", rawConfig, candidates),
++        )
++        assertEquals(
++            "🇫🇮 Финляндия",
++            activeAutopilotLocationName("auto-1", rawConfig, candidates),
+         )
+     }
+ 
+     @Test
+-    fun ignoresUnrelatedOrMissingTag() {
+-        assertNull(activeAutopilotLocationName("proxy", listOf("🇩🇪 Германия")))
+-        assertNull(activeAutopilotLocationName(null, listOf("🇩🇪 Германия")))
+-        assertNull(activeAutopilotLocationName("proxy-proxy-1-", listOf(" ")))
++    fun matchesTlsSniWhenAddressDiffers() {
++        val config = """
++            {"outbounds":[{"tag":"cdn-6","protocol":"vless",
++              "settings":{"vnext":[{"address":"edge.example.org","port":443}]},
++              "streamSettings":{"realitySettings":{"serverName":"node.example.org"}}}]}
++        """.trimIndent()
++        val list = listOf(
++            AutopilotLocationCandidate("Прага", "node.example.org"),
++        )
++        assertEquals("Прага", activeAutopilotLocationName("cdn-6", config, list))
++    }
++
++    @Test
++    fun supportsPolicyGroupRemarkSuffixAndUnknownTags() {
++        assertEquals(
++            "🇩🇪 Германия",
++            activeAutopilotLocationName(
++                "proxy-proxy-3-🇩🇪 Германия",
++                null,
++                candidates,
++            ),
++        )
++        assertNull(activeAutopilotLocationName("auto-99", rawConfig, candidates))
++        assertNull(activeAutopilotLocationName(null, rawConfig, candidates))
+     }
+ }

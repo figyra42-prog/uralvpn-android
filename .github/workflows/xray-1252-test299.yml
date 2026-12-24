@@ -1,0 +1,676 @@
+name: UralVPN Xray 1.2.33 test299 autopilot location
+on:
+  push:
+    branches: [release/1.2.33-test299]
+concurrency:
+  group: release-1-2-33-test299
+  cancel-in-progress: true
+permissions:
+  contents: write
+env:
+  BUILD_NUMBER: '299'
+  VERSION_NAME: '1.2.33'
+  RELEASE_TAG: v0.0.0-test299
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v7
+        with:
+          path: build
+          persist-credentials: false
+
+      - name: Checkout Xray source
+        uses: actions/checkout@v7
+        with:
+          repository: figyra42-prog/uralvpn-xray-proto
+          ref: c62ce8a440cf918fb987d93f6fdb71fd3dd02fea
+          token: ${{ secrets.XRAY_REPO_PAT }}
+          path: xray
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Apply the tested routing menu changes
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-menu.patch"
+
+      - name: Remove the duplicate routing entry from settings
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-settings.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-settings.patch"
+
+      - name: Ping a single location from the server row
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-single-ping.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-single-ping.patch"
+
+      - name: Measure the autopilot ping through its routing
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-autopilot-ping.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-autopilot-ping.patch"
+
+      - name: Add the FakeDNS switch to the routing menu
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-fakedns-toggle.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-fakedns-toggle.patch"
+
+      - name: Add the routing rules screen entry
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-rules-entry.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-rules-entry.patch"
+
+      - name: Add the routing profiles screen entry
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-profiles-entry.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-profiles-entry.patch"
+
+      - name: Import routing profiles from third-party subscriptions
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-routing-auto-profile.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-auto-profile.patch"
+
+      - name: Add Clash and sing-box subscription formats
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-subscription-formats.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-subscription-formats.patch"
+
+      - name: Import routing rules from Clash and sing-box subscriptions
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-subscription-rules.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-subscription-rules.patch"
+
+      - name: Add service check and subscription HWID guard
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-service-check-hwid.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-service-check-hwid.patch"
+
+      - name: Reject the HWID-required subscription stub
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-subscription-hwid-stub.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-subscription-hwid-stub.patch"
+
+      - name: Disable auto-ping on subscription tab switch
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-no-tab-autoping.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-no-tab-autoping.patch"
+
+      - name: Collapse locations on third-party subscriptions too
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-collapse-thirdparty.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-collapse-thirdparty.patch"
+
+      - name: Keep the autopilot pinned above sorted locations
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-autopilot-pin.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-autopilot-pin.patch"
+
+      - name: Show the connected state only on the active subscription tab
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-group-connection-state.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-group-connection-state.patch"
+
+      - name: Show ping progress only on the subscription that started it
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-group-testing-state.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-group-testing-state.patch"
+
+      - name: Keep collapsed locations separate for each subscription
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-per-group-collapse.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-per-group-collapse.patch"
+
+      - name: Add per-subscription DNS override
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-subscription-dns.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-subscription-dns.patch"
+
+      - name: Move Logs to the Additional section
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-logs-in-more.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-logs-in-more.patch"
+
+      - name: Import routing rules from clipboard and QR, highlight conflicts
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-rules-import-qr.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-rules-import-qr.patch"
+
+      - name: Add the optional safe smart-selection mode
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select.patch"
+
+      - name: Choose which locations participate in smart selection
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-targets.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-targets.patch"
+
+      - name: Add the whitelist switch to smart selection
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-whitelist-toggle.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-whitelist-toggle.patch"
+
+      - name: Allow manual whitelist marking for locations
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-manual-whitelist.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-manual-whitelist.patch"
+
+      - name: Move last smart-selection result to the top and collapse target list
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-ui.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-ui.patch"
+
+      - name: Use a switch for manual whitelist marking
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-switch.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-switch.patch"
+
+      - name: Clarify the smart-selection hint
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-hint.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-hint.patch"
+
+      - name: Add TV drawer focus and subscription-by-link menu item
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-tv-input.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-tv-input.patch"
+
+      - name: Replace the v2ray TV banner with the UralVPN icon banner
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-tv-banner.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-tv-banner.patch"
+
+      - name: Ignore prerelease and draft releases in update checks
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-update-checker-prerelease.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-update-checker-prerelease.patch"
+
+      - name: Adaptive layout for TV and landscape phones
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-adaptive-layout.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-adaptive-layout.patch"
+
+      - name: Location search, details, subscription pin, and smart selection polish
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-android-polish.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-android-polish.patch"
+
+      - name: Trigger smart selection on network change and transfer subscription to TV
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-tv-transfer-network.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-tv-transfer-network.patch"
+
+      - name: Make TV subscription transfer easy for first-time users
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-tv-onboarding.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-tv-onboarding.patch"
+
+      - name: Reduce battery usage while VPN is running
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-battery-polish.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-battery-polish.patch"
+
+      - name: Show QR and clipboard import on the phone welcome screen
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-phone-welcome-imports.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-phone-welcome-imports.patch"
+
+      - name: Put clipboard import first on the phone welcome screen
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-phone-welcome-clipboard-first.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-phone-welcome-clipboard-first.patch"
+
+      - name: Fix the add-subscription screen title
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-sub-title.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-sub-title.patch"
+
+      - name: Use a non-challenged Claude URL in service checks
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-service-check-claude.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-service-check-claude.patch"
+
+      - name: Align landscape panes and save smart selection switches immediately
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-layout-autosave.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-layout-autosave.patch"
+
+      - name: Rename and hide global DNS when only JSON profiles exist
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-settings-dns-visibility.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-settings-dns-visibility.patch"
+
+      - name: Reorder main menu, settings groups, and routing menu
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-menu-settings-reorder.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-menu-settings-reorder.patch"
+
+      - name: Open a choice of import methods from the drawer Add subscription item
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-add-subscription-chooser.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-add-subscription-chooser.patch"
+
+      - name: Fall back to universal APK when device ABI has no dedicated asset
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-update-universal-fallback.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-update-universal-fallback.patch"
+
+      - name: Add German and Spanish translations
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-i18n-de-es.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-i18n-de-es.patch"
+
+      - name: Add pink and site color app themes
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-app-themes.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-app-themes.patch"
+
+      - name: Use whitelist locations only as smart selection fallback
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-whitelist-fallback.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-whitelist-fallback.patch"
+
+      - name: Start smart selection service when VPN is already running
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-service-start.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-service-start.patch"
+
+      - name: Reload VPN core in place when smart selection changes location
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-smart-select-reload-in-place.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-reload-in-place.patch"
+
+      - name: Switch to a whitelist location when block simulation rejects the current one
+        working-directory: xray
+        run: |
+          git apply --check "$GITHUB_WORKSPACE/build/patches/xray-simulation-smart-fallback.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-simulation-smart-fallback.patch"
+
+      - name: Apply the tested settings restart and smart-selection rollback fix
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error review/uralvpn-1.2.29-restart-fix.patch
+          git apply review/uralvpn-1.2.29-restart-fix.patch
+
+      - name: Initialize native core after startForeground in task services
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-task-services-foreground-init.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-task-services-foreground-init.patch"
+
+      - name: Support subscription update interval header and fallback URLs
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-subscription-fallback-headers.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-subscription-fallback-headers.patch"
+
+      - name: Auto-connect after a site or bot deep link import
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-deep-link-autoconnect.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-deep-link-autoconnect.patch"
+
+      - name: Support subscription description, support email and banner button headers
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-subscription-banner-headers.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-subscription-banner-headers.patch"
+
+      - name: Put support email left of support link and decode base64 banner button text
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-subscription-email-order.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-subscription-email-order.patch"
+
+      - name: Refresh remote routing profiles every three hours
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-refresh-three-hours.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-refresh-three-hours.patch"
+
+      - name: Show the current location on the home screen widget
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-widget-location.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-widget-location.patch"
+
+      - name: Skip idle smart-selection checks and defer them while the screen is off
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-smart-select-activity.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-smart-select-activity.patch"
+
+      - name: Warm server pings and pre-resolve proxy server hosts
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-ping-endpoint-fast.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-ping-endpoint-fast.patch"
+
+      - name: Resolve proxy server hosts via DoH and system DNS in parallel
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-endpoint-resolver.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-endpoint-resolver.patch"
+
+      - name: Add Cloudflare WARP as a separate location
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-warp-location.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-warp-location.patch"
+
+      - name: Bound WARP registration timeout and show the reason
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-warp-timeout.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-warp-timeout.patch"
+
+      - name: Resolve Cloudflare WARP API via DoH and use endpoint IP
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-warp-doh.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-warp-doh.patch"
+
+      - name: Use plain Cloudflare DNS for the WARP profile
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-warp-dns.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-warp-dns.patch"
+
+      - name: Add noise mask and alternate ports to WARP
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-warp-noise-ports.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-warp-noise-ports.patch"
+
+      - name: Refresh WARP profiles on app start
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-warp-sync.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-warp-sync.patch"
+
+      - name: Add alternate Cloudflare WARP endpoints
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-warp-endpoints.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-warp-endpoints.patch"
+
+      - name: Show WARP info card and active autopilot location
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-ui-warp-card-autopilot.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-ui-warp-card-autopilot.patch"
+
+      - name: Resolve active autopilot location from raw outbound address
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-autopilot-location-fix.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-autopilot-location-fix.patch"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          sed -i 's/^    compileSdk = 37$/    compileSdk = 37\n    ndkVersion = "30.0.16248370"/' "$GITHUB_WORKSPACE/xray/V2rayNG/app/build.gradle.kts"
+
+      - name: Build libhevtun
+        working-directory: xray
+        run: bash compile-hevtun.sh
+
+      - name: Copy libhevtun
+        run: cp -r "$GITHUB_WORKSPACE/xray/libs" "$GITHUB_WORKSPACE/xray/V2rayNG/app"
+
+      - name: Setup Go for AndroidLibXrayLite
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: xray/AndroidLibXrayLite/go.mod
+          cache-dependency-path: xray/AndroidLibXrayLite/go.sum
+
+      - name: Pin Xray core 26.11.9 in AndroidLibXrayLite
+        working-directory: xray/AndroidLibXrayLite
+        run: |
+          go mod edit -require=github.com/xtls/xray-core@v1.260327.1-0.20261109052709-676eaf66f8f0
+          go mod tidy
+          test "$(go list -m github.com/xtls/xray-core)" = "github.com/xtls/xray-core v1.260327.1-0.20261109052709-676eaf66f8f0"
+
+      - name: Build libv2ray (patched)
+        run: |
+          set -e
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_ping.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/libv2ray_ping.go"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cp "$GITHUB_WORKSPACE/build/patches/libv2ray_validate_test.go" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite/"
+          cd "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
+          go test -v libv2ray_validate.go libv2ray_validate_test.go
+          mkdir -p assets data
+          bash gen_assets.sh download
+          cp data/*.dat assets/
+          gomobile init
+          xray_mod=$(go mod download -json github.com/xtls/xray-core | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
+          xray_build="$RUNNER_TEMP/uralvpn-xray-direct-dns"
+          cp -a "$xray_mod" "$xray_build"
+          chmod -R u+w "$xray_build"
+          go mod edit -replace "github.com/xtls/xray-core=$xray_build"
+          python3 "$GITHUB_WORKSPACE/xray/release/uralvpn-direct-dns.py" "$xray_build" "$GITHUB_WORKSPACE/xray/V2rayNG"
+          gofmt -w "$xray_build/common/uraldirectdns" "$xray_build/app/dispatcher/default.go" "$xray_build/proxy/freedom/freedom.go" ural_dns_experiment.go
+          go mod tidy
+          go test -v github.com/xtls/xray-core/common/uraldirectdns
+          gomobile bind -v -androidapi 24 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' ./
+          mkdir -p "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs"
+          cp libv2ray.aar "$GITHUB_WORKSPACE/xray/V2rayNG/app/libs/libv2ray.aar"
+
+      - name: Setup Java
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Provide network rule assets for offline startup
+        run: |
+          DST=xray/V2rayNG/app/src/main/assets
+          mkdir -p "$DST"
+          cp xray/AndroidLibXrayLite/data/*.dat "$DST/"
+
+      - name: Run unit tests
+        working-directory: xray/V2rayNG
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainGroupConnectionTest --tests com.v2ray.ang.ui.main.LocationFilterTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.ClashFmtTest --tests com.v2ray.ang.fmt.SingBoxFmtTest --tests com.v2ray.ang.fmt.WireguardConfTest --tests com.v2ray.ang.handler.UralRemoteRuleParserTest --tests com.v2ray.ang.handler.UralProfileDnsTest --tests com.v2ray.ang.handler.UralBinaryRuleParserTest --tests com.v2ray.ang.handler.UralSubscriptionRulesTest --tests com.v2ray.ang.handler.UralSubscriptionPrivacyTest --tests com.v2ray.ang.handler.UralSubscriptionDnsTest --tests com.v2ray.ang.handler.SubscriptionInfoParserTest --tests com.v2ray.ang.handler.UralRuleConflictsTest --tests com.v2ray.ang.handler.UralSmartSelectTest --tests com.v2ray.ang.handler.UralDeepLinkTest --tests com.v2ray.ang.service.PingQueuePolicyTest --tests com.v2ray.ang.handler.UralRefreshSchedulerTest --tests com.v2ray.ang.handler.UpdateCheckerManagerTest --tests com.v2ray.ang.handler.UralDirectDnsTest --tests com.v2ray.ang.core.SmartSwitchTransactionTest --tests com.v2ray.ang.receiver.WidgetLabelTest --tests com.v2ray.ang.handler.UralEndpointHostsTest --tests com.v2ray.ang.handler.UralDnsWireTest --tests com.v2ray.ang.handler.UralWarpTest --tests com.v2ray.ang.ui.main.AutopilotLocationTest
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
+
+      - name: Download flag assets
+        run: |
+          FLAGS=$(mktemp -d)
+          git -C "$FLAGS" init -q
+          git -C "$FLAGS" remote add origin https://github.com/googlefonts/noto-emoji
+          git -C "$FLAGS" fetch -q --depth 1 --filter=blob:none origin 99701e07d3d1fe1bdbcdb14964547f0fd592966f
+          git -C "$FLAGS" checkout -q FETCH_HEAD -- third_party/region-flags/png
+          DST="$GITHUB_WORKSPACE/xray/V2rayNG/app/src/main/res/drawable-nodpi"
+          mkdir -p "$DST"
+          for file in "$FLAGS"/third_party/region-flags/png/*.png; do
+            name=$(basename "$file" .png)
+            case "$name" in
+              [A-Z][A-Z]) cp "$file" "$DST/flag_$(echo "$name" | tr 'A-Z' 'a-z').png" ;;
+            esac
+          done
+          test "$(find "$DST" -name 'flag_*.png' | wc -l)" -gt 200
+
+      - name: Build signed APK
+        working-directory: xray/V2rayNG
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          test -n "$KS_B64"
+          echo "$KS_B64" | base64 -d > app/release.keystore
+          {
+            echo "KEYSTORE_PASS=$KS_PASS"
+            echo "ALIAS_NAME=$KS_ALIAS"
+            echo "ALIAS_PASS=$KS_KEY_PASS"
+          } >> local.properties
+          chmod 755 gradlew
+          ./gradlew assemblePlaystoreRelease -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
+
+      - name: Prepare and verify full APKs and OTA deltas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p delivery bases
+          D=xray/V2rayNG/app/build/outputs/apk/playstore/release
+          cp "$D"/*arm64-v8a*.apk delivery/UralVPN-arm64-v8a.apk
+          cp "$D"/*universal*.apk delivery/UralVPN-universal.apk
+          BTOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          EXPECTED_CODE=$((4000000 + 1000 + BUILD_NUMBER))
+          printf '{"version_code":%d}\n' "$EXPECTED_CODE" > delivery/SFA-version-metadata.json
+          for apk in delivery/*.apk; do
+            "$BTOOLS/apksigner" verify --print-certs "$apk" > cert.txt
+            grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' cert.txt
+            "$BTOOLS/aapt2" dump badging "$apk" > badging.txt
+            grep -q "package: name='app.uralvpn.next'" badging.txt
+            grep -q "versionCode='$EXPECTED_CODE'" badging.txt
+            grep -q "versionName='$VERSION_NAME'" badging.txt
+            ! grep -q application-debuggable badging.txt || exit 1
+            unzip -tq "$apk"
+          done
+          for tag in v1.2.17 v1.2.18 v1.2.19 v1.2.20 v1.2.21 v1.2.22 v1.2.23 v1.2.24 v1.2.25 v1.2.26 v1.2.27 v1.2.28 v1.2.29 v1.2.30 v1.2.31 v1.2.32; do
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p UralVPN-arm64-v8a.apk -D "bases/$tag"
+            old="bases/$tag/UralVPN-arm64-v8a.apk"
+            "$BTOOLS/apksigner" verify --print-certs "$old" > cert.txt
+            grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' cert.txt
+            "$BTOOLS/aapt2" dump badging "$old" > badging.txt
+            code=$(sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
+            test -n "$code" && test "$code" -lt "$EXPECTED_CODE"
+            case "$tag" in
+              v1.2.17) want=4001197 ;;
+              v1.2.18) want=4001204 ;;
+              v1.2.19) want=4001222 ;;
+              v1.2.20) want=4001231 ;;
+              v1.2.21) want=4001247 ;;
+              v1.2.22) want=4001252 ;;
+              v1.2.23) want=4001254 ;;
+              v1.2.24) want=4001255 ;;
+              v1.2.25) want=4001260 ;;
+              v1.2.26) want=4001262 ;;
+              v1.2.27) want=4001264 ;;
+              v1.2.28) want=4001268 ;;
+              v1.2.29) want=4001273 ;;
+              v1.2.30) want=4001277 ;;
+              v1.2.31) want=4001279 ;;
+              v1.2.32) want=4001281 ;;
+              *) want=0 ;;
+            esac
+            test "$code" = "$want"
+            delta="delivery/UralVPN-arm64-v8a-delta-from-$code.apkdelta"
+            if python3 xray/scripts/build_apk_delta.py --base "$old" --target delivery/UralVPN-arm64-v8a.apk --out "$delta"; then
+              python3 build/patches/verify-release-delta.py "$old" "$delta" delivery/UralVPN-arm64-v8a.apk
+              printf '%s (%s)\n' "$tag" "$code" >> "$RUNNER_TEMP/uralvpn-verified-deltas.txt"
+            else
+              rc=$?
+              test "$rc" -eq 2 || exit "$rc"
+              rm -f -- "$delta"
+              echo "No delta for $tag: above the size threshold. Use the full APK."
+            fi
+          done
+          (cd delivery && shopt -s nullglob && sha256sum *.apk *.apkdelta SFA-version-metadata.json > SHA256SUMS.txt)
+          sed '/^## Обновление$/,$d' build/release-notes/1.2.33-test299.md > "$RUNNER_TEMP/uralvpn-release-notes.md"
+          cat >> "$RUNNER_TEMP/uralvpn-release-notes.md" <<'NOTES'
+          ## Обновление
+
+          Доступны полный универсальный APK и APK для ARM64.
+          NOTES
+          if test -s "$RUNNER_TEMP/uralvpn-verified-deltas.txt"; then
+            printf '\nПроверенные патчи для официальных ARM64-сборок:\n\n' >> "$RUNNER_TEMP/uralvpn-release-notes.md"
+            sed 's/^/- /' "$RUNNER_TEMP/uralvpn-verified-deltas.txt" >> "$RUNNER_TEMP/uralvpn-release-notes.md"
+          fi
+          printf '\nЕсли вашей сборки нет в списке, используйте полный APK.\n' >> "$RUNNER_TEMP/uralvpn-release-notes.md"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Check that Android accepts an in-place update
+        timeout-minutes: 7
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1233-test299.sh"
+
+      - name: Save verified files in an unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" delivery/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "UralVPN $VERSION_NAME тест локации Автопилота" --notes-file build/release-notes/1.2.33-test299.md
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
+
