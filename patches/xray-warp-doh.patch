@@ -1,0 +1,156 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+index 6cff144..cb57aab 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+@@ -7,12 +7,16 @@ import com.v2ray.ang.dto.entities.SubscriptionItem
+ import com.v2ray.ang.enums.EConfigType
+ import com.v2ray.ang.util.JsonUtil
+ import java.math.BigInteger
++import java.net.InetAddress
+ import java.security.SecureRandom
+ import java.text.SimpleDateFormat
+ import java.util.Date
+ import java.util.Locale
+ import java.util.TimeZone
++import java.util.concurrent.Callable
++import java.util.concurrent.Executors
+ import java.util.concurrent.TimeUnit
++import okhttp3.Dns
+ import okhttp3.MediaType.Companion.toMediaType
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
+@@ -33,7 +37,14 @@ object UralWarp {
+     internal const val GROUP_TITLE = "WARP"
+     internal const val LOCATION_TITLE = "🌐 WARP (Cloudflare)"
+ 
+-    private const val API_URL = "https://api.cloudflareclient.com/v0a2158/reg"
++    private const val API_HOST = "api.cloudflareclient.com"
++    private const val API_URL = "https://$API_HOST/v0a2158/reg"
++    private val DOH_ENDPOINTS = listOf(
++        "https://1.1.1.1/dns-query",
++        "https://8.8.8.8/dns-query",
++        "https://94.140.14.14/dns-query",
++    )
++    private val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+     private const val USER_AGENT = "okhttp/3.12.1"
+     private const val CLIENT_VERSION = "a-6.30-3596"
+     private const val WARP_MTU = 1280
+@@ -144,15 +155,77 @@ object UralWarp {
+         return parseRegistration(response, UralBase64.encode(privateKey), publicKeyB64)
+     }
+ 
++    private val apiDns = object : Dns {
++        override fun lookup(hostname: String): List<InetAddress> {
++            if (!hostname.equals(API_HOST, ignoreCase = true)) return Dns.SYSTEM.lookup(hostname)
++            val doh = resolveViaDoh(hostname)
++            if (doh.isNotEmpty()) {
++                return doh.mapNotNull { runCatching { InetAddress.getByName(it) }.getOrNull() }
++            }
++            return Dns.SYSTEM.lookup(hostname)
++                .filter { !it.isAnyLocalAddress && it.hostAddress != "0.0.0.0" && it.hostAddress != "::" }
++        }
++    }
++
+     private val client: OkHttpClient by lazy {
+         OkHttpClient.Builder()
+-            .callTimeout(20, TimeUnit.SECONDS)
++            .dns(apiDns)
++            .callTimeout(25, TimeUnit.SECONDS)
+             .connectTimeout(10, TimeUnit.SECONDS)
+             .readTimeout(15, TimeUnit.SECONDS)
+             .writeTimeout(15, TimeUnit.SECONDS)
+             .build()
+     }
+ 
++    private val dohClient: OkHttpClient by lazy {
++        OkHttpClient.Builder()
++            .callTimeout(4, TimeUnit.SECONDS)
++            .connectTimeout(2, TimeUnit.SECONDS)
++            .readTimeout(3, TimeUnit.SECONDS)
++            .build()
++    }
++
++    private fun resolveViaDoh(host: String): List<String> {
++        val pool = Executors.newFixedThreadPool(DOH_ENDPOINTS.size)
++        return try {
++            val futures = DOH_ENDPOINTS.map { endpoint ->
++                pool.submit(Callable { dohLookupA(host, endpoint) })
++            }
++            val deadline = System.nanoTime() + 5_000_000_000L
++            while (System.nanoTime() < deadline) {
++                for (future in futures) {
++                    if (!future.isDone) continue
++                    val ips = runCatching { future.get() }.getOrNull().orEmpty()
++                    if (ips.isNotEmpty()) return ips
++                }
++                if (futures.all { it.isDone }) break
++                Thread.sleep(25)
++            }
++            emptyList()
++        } finally {
++            pool.shutdownNow()
++        }
++    }
++
++    private fun dohLookupA(host: String, endpoint: String): List<String> {
++        val query = UralDnsWire.query(host, UralDnsWire.TYPE_A)
++        if (query.isEmpty()) return emptyList()
++        return runCatching {
++            val request = Request.Builder()
++                .url(endpoint)
++                .header("Content-Type", "application/dns-message")
++                .header("Accept", "application/dns-message")
++                .post(query.toRequestBody("application/dns-message".toMediaType()))
++                .build()
++            dohClient.newCall(request).execute().use { response ->
++                if (!response.isSuccessful) return emptyList()
++                val bytes = response.body?.bytes() ?: return emptyList()
++                UralDnsWire.parse(bytes, UralDnsWire.TYPE_A)
++                    .filter { it != "0.0.0.0" && !it.startsWith("127.") && it != "::" }
++            }
++        }.getOrDefault(emptyList())
++    }
++
+     private fun postJson(url: String, body: String): String {
+         val request = Request.Builder()
+             .url(url)
+@@ -184,7 +257,13 @@ object UralWarp {
+         val endpoint = peer.get("endpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+         val hostPort = endpoint?.get("host")?.takeIf { it.isJsonPrimitive }?.asString
+             ?.takeIf { it.isNotBlank() } ?: DEFAULT_ENDPOINT
+-        val host = hostPort.substringBeforeLast(':').ifEmpty { "engage.cloudflareclient.com" }
++        val endpointV4 = endpoint?.get("v4")?.takeIf { it.isJsonPrimitive }?.asString
++            .orEmpty().substringBefore(':').trim()
++        val host = if (IPV4.matches(endpointV4)) {
++            endpointV4
++        } else {
++            hostPort.substringBeforeLast(':').ifEmpty { "engage.cloudflareclient.com" }
++        }
+         val port = hostPort.substringAfterLast(':', "2408").toIntOrNull() ?: 2408
+         val addresses = config.getAsJsonObject("interface")?.getAsJsonObject("addresses")
+             ?: error("WARP: no addresses")
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt
+index 6617e42..10bfc9c 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt
+@@ -70,4 +70,20 @@ class UralWarpTest {
+         assertEquals(2408, device.endpointPort)
+         assertEquals("172.16.0.3/32", device.address)
+     }
++
++    @Test
++    fun prefersEndpointIpv4FromRegistration() {
++        val response = """
++            {
++              "config": {
++                "client_id": "AQID",
++                "interface": {"addresses": {"v4": "172.16.0.2"}},
++                "peers": [{"public_key": "peer-key", "endpoint": {"v4": "162.159.192.3:0", "host": "engage.cloudflareclient.com:2408"}}]
++              }
++            }
++        """.trimIndent()
++        val device = UralWarp.parseRegistration(response, "private-key", "public-key")
++        assertEquals("162.159.192.3", device.endpointHost)
++        assertEquals(2408, device.endpointPort)
++    }
+ }
