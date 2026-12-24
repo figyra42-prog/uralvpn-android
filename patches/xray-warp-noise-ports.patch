@@ -1,0 +1,186 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+index cb57aab..30205ad 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+@@ -26,8 +26,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
+  * UralVPN: Cloudflare WARP as a separate location.
+  *
+  * Registers a free WARP device with Cloudflare, stores the WireGuard keys
+- * locally and creates a hidden-until-enabled "WARP" group with one WireGuard
+- * profile. The Xray core then dials Cloudflare directly from the phone.
++ * locally and creates a hidden-until-enabled "WARP" group with WireGuard
++ * profiles for Cloudflare ports 2408, 500, 1701 and 4500. Each profile uses
++ * an Xray noise mask before the handshake. The Xray core dials Cloudflare
++ * directly from the phone.
+  */
+ object UralWarp {
+     const val PREF_ENABLED = "pref_uralvpn_warp_enabled"
+@@ -50,6 +52,9 @@ object UralWarp {
+     private const val WARP_MTU = 1280
+     private const val WARP_DNS = "1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001"
+     private const val DEFAULT_ENDPOINT = "engage.cloudflareclient.com:2408"
++    private val DEFAULT_PORTS = listOf(2408, 500, 1701, 4500)
++    internal const val NOISE_MASK =
++        "{\"udp\":[{\"type\":\"noise\",\"settings\":{\"reset\":\"60-120\",\"noise\":[{\"rand\":\"32-96\",\"delay\":\"8-24\"},{\"rand\":\"32-96\",\"delay\":\"8-24\"}]}}]}"
+ 
+     internal data class Device(
+         val privateKey: String,
+@@ -59,24 +64,36 @@ object UralWarp {
+         val address: String,
+         val endpointHost: String,
+         val endpointPort: Int,
++        val ports: List<Int>? = null,
+     )
+ 
+     fun isEnabled(): Boolean = MmkvManager.decodeSettingsBool(PREF_ENABLED, false)
+ 
+     fun isGroup(id: String): Boolean = id == GROUP_ID
+ 
+-    fun isProfile(id: String?): Boolean = id == PROFILE_ID
++    fun isProfile(id: String?): Boolean =
++        id == PROFILE_ID || (id != null && id.startsWith("$PROFILE_ID-"))
++
++    internal fun portsFor(device: Device): List<Int> {
++        val parsed = device.ports.orEmpty().filter { it in 1..65535 }.distinct()
++        val base = if (parsed.isEmpty()) DEFAULT_PORTS else parsed
++        return (listOf(device.endpointPort) + base).distinct()
++    }
++
++    internal fun profileId(port: Int): String =
++        if (port == 2408) PROFILE_ID else "$PROFILE_ID-$port"
+ 
+     fun enable(): Result<Unit> = runCatching {
+         val device = loadDevice() ?: register().also(::saveDevice)
+-        ensureProfile(device)
++        ensureProfiles(device)
+         MmkvManager.encodeSettings(PREF_ENABLED, true)
+     }
+ 
+     fun disable() {
+         MmkvManager.encodeSettings(PREF_ENABLED, false)
+-        if (MmkvManager.getSelectServer() == PROFILE_ID) {
+-            val fallback = MmkvManager.decodeAllServerList().firstOrNull { it != PROFILE_ID }
++        val selected = MmkvManager.getSelectServer()
++        if (isProfile(selected)) {
++            val fallback = MmkvManager.decodeAllServerList().firstOrNull { !isProfile(it) }
+             if (fallback != null) {
+                 MmkvManager.setSelectServer(fallback)
+                 SettingsChangeManager.makeRestartService()
+@@ -90,7 +107,7 @@ object UralWarp {
+         MmkvManager.removeSubscription(GROUP_ID)
+     }
+ 
+-    private fun ensureProfile(device: Device) {
++    private fun ensureProfiles(device: Device) {
+         val group = SubscriptionItem(
+             remarks = GROUP_TITLE,
+             url = "",
+@@ -101,29 +118,32 @@ object UralWarp {
+         if (!MmkvManager.encodeSubscription(GROUP_ID, group)) {
+             error("WARP: cannot save the group")
+         }
+-        val profile = ProfileItem.create(EConfigType.WIREGUARD).apply {
+-            subscriptionId = GROUP_ID
+-            manual = true
+-            remarks = LOCATION_TITLE
+-            server = device.endpointHost
+-            serverPort = device.endpointPort.toString()
+-            secretKey = device.privateKey
+-            publicKey = device.peerPublicKey
+-            preSharedKey = null
+-            reserved = device.reserved
+-            localAddress = device.address
+-            mtu = WARP_MTU
+-            remoteDNS = WARP_DNS
+-            finalMask = null
++        val ids = ArrayList<String>()
++        for (port in portsFor(device)) {
++            val id = profileId(port)
++            val profile = ProfileItem.create(EConfigType.WIREGUARD).apply {
++                subscriptionId = GROUP_ID
++                manual = true
++                remarks = if (port == 2408) LOCATION_TITLE else "$LOCATION_TITLE :$port"
++                server = device.endpointHost
++                serverPort = port.toString()
++                secretKey = device.privateKey
++                publicKey = device.peerPublicKey
++                preSharedKey = null
++                reserved = device.reserved
++                localAddress = device.address
++                mtu = WARP_MTU
++                remoteDNS = WARP_DNS
++                finalMask = NOISE_MASK
++            }
++            MmkvManager.encodeServerConfig(id, profile)
++            ids.add(id)
+         }
+-        MmkvManager.encodeServerConfig(PROFILE_ID, profile)
+-        val current = MmkvManager.decodeServerList(GROUP_ID)
+-        if (PROFILE_ID !in current) {
+-            val updated = ArrayList<String>(current.size + 1)
+-            updated.add(PROFILE_ID)
+-            updated.addAll(current)
+-            MmkvManager.encodeServerList(updated, GROUP_ID)
++        val updated = ArrayList<String>(ids)
++        MmkvManager.decodeServerList(GROUP_ID).forEach { guid ->
++            if (guid !in ids && !isProfile(guid)) updated.add(guid)
+         }
++        MmkvManager.encodeServerList(updated, GROUP_ID)
+     }
+ 
+     private fun loadDevice(): Device? {
+@@ -265,6 +285,11 @@ object UralWarp {
+             hostPort.substringBeforeLast(':').ifEmpty { "engage.cloudflareclient.com" }
+         }
+         val port = hostPort.substringAfterLast(':', "2408").toIntOrNull() ?: 2408
++        val ports = endpoint?.get("ports")?.takeIf { it.isJsonArray }?.asJsonArray
++            ?.mapNotNull { runCatching { it.asInt }.getOrNull() }
++            ?.filter { it in 1..65535 }
++            ?.distinct()
++            ?.takeIf { it.isNotEmpty() }
+         val addresses = config.getAsJsonObject("interface")?.getAsJsonObject("addresses")
+             ?: error("WARP: no addresses")
+         val v4 = addresses.get("v4")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+@@ -282,6 +307,7 @@ object UralWarp {
+             address = local,
+             endpointHost = host,
+             endpointPort = port,
++            ports = ports,
+         )
+     }
+ 
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt
+index 10bfc9c..db8da29 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt
+@@ -78,12 +78,29 @@ class UralWarpTest {
+               "config": {
+                 "client_id": "AQID",
+                 "interface": {"addresses": {"v4": "172.16.0.2"}},
+-                "peers": [{"public_key": "peer-key", "endpoint": {"v4": "162.159.192.3:0", "host": "engage.cloudflareclient.com:2408"}}]
++                "peers": [{"public_key": "peer-key", "endpoint": {"v4": "162.159.192.3:0", "host": "engage.cloudflareclient.com:2408", "ports": [2408, 500, 1701, 4500]}}]
+               }
+             }
+         """.trimIndent()
+         val device = UralWarp.parseRegistration(response, "private-key", "public-key")
+         assertEquals("162.159.192.3", device.endpointHost)
+         assertEquals(2408, device.endpointPort)
++        assertEquals(listOf(2408, 500, 1701, 4500), UralWarp.portsFor(device))
++    }
++
++    @Test
++    fun usesDefaultPortsForLegacyDevice() {
++        val device = UralWarp.Device(
++            privateKey = "private",
++            publicKey = "public",
++            peerPublicKey = "peer",
++            reserved = "1,2,3",
++            address = "172.16.0.2/32",
++            endpointHost = "162.159.192.3",
++            endpointPort = 2408,
++        )
++        assertEquals(listOf(2408, 500, 1701, 4500), UralWarp.portsFor(device))
++        assertEquals(UralWarp.PROFILE_ID, UralWarp.profileId(2408))
++        assertEquals(UralWarp.PROFILE_ID + "-500", UralWarp.profileId(500))
+     }
+ }
