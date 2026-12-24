@@ -1,0 +1,492 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
+new file mode 100644
+index 0000000..b72482a
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
+@@ -0,0 +1,286 @@
++package com.v2ray.ang.handler
++
++import java.io.ByteArrayOutputStream
++import java.net.HttpURLConnection
++import java.net.InetAddress
++import java.net.URL
++import java.util.concurrent.Callable
++import java.util.concurrent.CompletableFuture
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.ExecutorService
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
++import javax.net.ssl.HttpsURLConnection
++
++/**
++ * UralVPN: resolve proxy server hostnames the way ryNet does.
++ *
++ * DoH (Cloudflare and Google in parallel) and the Android system resolver run at
++ * the same time. A and AAAA are queried together; after the first address family
++ * arrives the other one gets only [AAAA_GRACE_MS], so a slow IPv6 answer cannot
++ * hold up IPv4. DoH is preferred, system DNS is the fallback; when both DoH
++ * providers are unreachable DoH is skipped for five minutes.
++ */
++internal object UralDnsResolver {
++    const val AAAA_GRACE_MS = 100L
++    private const val DOH_FIRST_MS = 800L
++    private const val DOH_TIMEOUT_MS = 700
++    private const val RESOLVE_BUDGET_MS = 1_500L
++    private const val DOH_REST_MS = 5 * 60 * 1000L
++    private val DOH_ENDPOINTS = listOf(
++        "https://1.1.1.1/dns-query",
++        "https://8.8.8.8/dns-query",
++    )
++
++    @Volatile
++    private var dohDownUntil = 0L
++
++    internal data class Answer(val ok: Boolean, val ips: List<String>)
++
++    private data class Provider(
++        val a: CompletableFuture<Answer>,
++        val aaaa: CompletableFuture<Answer>,
++    )
++
++    internal fun resolveFresh(hosts: List<String>, preferIpv6: Boolean): Map<String, List<String>> {
++        if (hosts.isEmpty()) return emptyMap()
++        val result = ConcurrentHashMap<String, List<String>>()
++        val hostPool = Executors.newFixedThreadPool(hosts.size.coerceAtMost(32))
++        val queryPool = Executors.newFixedThreadPool((hosts.size * 4).coerceIn(8, 64))
++        val systemPool = Executors.newFixedThreadPool(hosts.size.coerceIn(4, 16))
++        val deadline = System.nanoTime() + RESOLVE_BUDGET_MS * 1_000_000L
++        try {
++            val futures = hosts.map { host ->
++                host to hostPool.submit(Callable {
++                    resolveHost(host, queryPool, systemPool, deadline)
++                })
++            }
++            for ((host, future) in futures) {
++                val left = deadline - System.nanoTime()
++                if (left <= 0L) break
++                val ips = runCatching { future.get(left, TimeUnit.NANOSECONDS) }.getOrNull().orEmpty()
++                if (ips.isNotEmpty()) result[host] = sortIps(ips, preferIpv6)
++            }
++        } finally {
++            hostPool.shutdownNow()
++            queryPool.shutdownNow()
++            systemPool.shutdownNow()
++        }
++        return result
++    }
++
++    private fun resolveHost(
++        host: String,
++        queryPool: ExecutorService,
++        systemPool: ExecutorService,
++        deadline: Long,
++    ): List<String> {
++        val systemFuture = CompletableFuture.supplyAsync({ systemLookup(host) }, systemPool)
++        val providers = if (System.currentTimeMillis() >= dohDownUntil) {
++            startDoh(host, queryPool)
++        } else {
++            emptyList()
++        }
++        val dohDeadline = minOf(deadline, System.nanoTime() + DOH_FIRST_MS * 1_000_000L)
++        val dohIps = if (providers.isNotEmpty()) awaitDoh(providers, dohDeadline, deadline) else null
++        if (!dohIps.isNullOrEmpty()) return dohIps
++        val left = deadline - System.nanoTime()
++        val sysIps = if (left > 0L) {
++            runCatching { systemFuture.get(left, TimeUnit.NANOSECONDS) }.getOrNull().orEmpty()
++        } else {
++            emptyList()
++        }
++        if (sysIps.isNotEmpty()) return sysIps
++        return dohIps.orEmpty()
++    }
++
++    private fun systemLookup(host: String): List<String> = runCatching {
++        InetAddress.getAllByName(host)
++            .mapNotNull { it.hostAddress?.substringBefore('%') }
++            .filter { it.isNotBlank() }
++    }.getOrDefault(emptyList())
++
++    private fun startDoh(host: String, queryPool: ExecutorService): List<Provider> =
++        DOH_ENDPOINTS.map { endpoint ->
++            Provider(
++                a = CompletableFuture.supplyAsync({ dohQuery(host, UralDnsWire.TYPE_A, endpoint) }, queryPool),
++                aaaa = CompletableFuture.supplyAsync({ dohQuery(host, UralDnsWire.TYPE_AAAA, endpoint) }, queryPool),
++            )
++        }
++
++    private fun awaitDoh(providers: List<Provider>, deadline: Long, overallDeadline: Long): List<String>? {
++        val pending = mutableListOf<Triple<Provider, Int, CompletableFuture<Answer>>>()
++        for (provider in providers) {
++            pending.add(Triple(provider, 0, provider.a))
++            pending.add(Triple(provider, 1, provider.aaaa))
++        }
++        var first: Pair<Triple<Provider, Int, CompletableFuture<Answer>>, Answer>? = null
++        while (pending.isNotEmpty()) {
++            val left = deadline - System.nanoTime()
++            if (left <= 0L) break
++            val all = pending.map { it.third as CompletableFuture<*> }.toTypedArray()
++            runCatching { CompletableFuture.anyOf(*all).get(left, TimeUnit.NANOSECONDS) }
++            val iterator = pending.iterator()
++            while (iterator.hasNext()) {
++                val item = iterator.next()
++                if (!item.third.isDone) continue
++                val answer = runCatching { item.third.getNow(Answer(false, emptyList())) }.getOrNull()
++                iterator.remove()
++                if (answer != null && answer.ok) {
++                    first = item to answer
++                    break
++                }
++            }
++            if (first != null) break
++        }
++        if (first == null) {
++            if (providers.all { it.a.isDone && it.aaaa.isDone }) {
++                dohDownUntil = System.currentTimeMillis() + DOH_REST_MS
++            }
++            return null
++        }
++        val (item, answer) = first
++        val (provider, family, _) = item
++        val other = if (family == 0) provider.aaaa else provider.a
++        val ips = LinkedHashSet<String>()
++        ips.addAll(answer.ips)
++        val graceLeft = overallDeadline - System.nanoTime()
++        val waitNs = minOf(graceLeft, AAAA_GRACE_MS * 1_000_000L)
++        if (waitNs > 0L) {
++            val second = runCatching { other.get(waitNs, TimeUnit.NANOSECONDS) }.getOrNull()
++            if (second != null && second.ok) ips.addAll(second.ips)
++        }
++        dohDownUntil = 0L
++        return ips.toList()
++    }
++
++    private fun dohQuery(host: String, type: Int, endpoint: String): Answer {
++        val query = UralDnsWire.query(host, type)
++        if (query.isEmpty()) return Answer(false, emptyList())
++        var connection: HttpsURLConnection? = null
++        return try {
++            val conn = (URL(endpoint).openConnection() as HttpsURLConnection).apply {
++                connectTimeout = DOH_TIMEOUT_MS
++                readTimeout = DOH_TIMEOUT_MS
++                requestMethod = "POST"
++                doOutput = true
++                useCaches = false
++                instanceFollowRedirects = false
++                setRequestProperty("Content-Type", "application/dns-message")
++                setRequestProperty("Accept", "application/dns-message")
++                setRequestProperty("User-Agent", "UralVPN")
++            }
++            connection = conn
++            conn.outputStream.use { it.write(query) }
++            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
++                runCatching { conn.errorStream?.close() }
++                return Answer(false, emptyList())
++            }
++            val body = conn.inputStream.use { it.readBytes() }
++            Answer(true, UralDnsWire.parse(body, type))
++        } catch (e: Exception) {
++            Answer(false, emptyList())
++        } finally {
++            runCatching { connection?.disconnect() }
++        }
++    }
++
++    internal fun sortIps(ips: List<String>, preferIpv6: Boolean): List<String> =
++        ips.distinct().sortedBy { ip ->
++            if (preferIpv6) (if (':' in ip) 0 else 1) else (if (':' in ip) 1 else 0)
++        }
++}
++
++/** Minimal DNS wire format encoder and A/AAAA answer parser for DoH. */
++internal object UralDnsWire {
++    const val TYPE_A = 1
++    const val TYPE_AAAA = 28
++
++    fun query(name: String, type: Int): ByteArray {
++        val clean = name.trim().trimEnd('.')
++        if (clean.isEmpty()) return ByteArray(0)
++        val labels = clean.split('.')
++        if (labels.size > 127 || labels.any { label ->
++                label.isEmpty() || label.length > 63 ||
++                    label.any { ch -> ch.code <= 32 || ch.code > 126 }
++            }
++        ) {
++            return ByteArray(0)
++        }
++        val out = ByteArrayOutputStream(labels.sumOf { it.length + 1 } + 18)
++        fun u16(value: Int) {
++            out.write((value shr 8) and 0xff)
++            out.write(value and 0xff)
++        }
++        u16(0) // ID 0 is recommended for DoH
++        u16(0x0100) // recursion desired
++        u16(1) // questions
++        u16(0); u16(0); u16(0)
++        for (label in labels) {
++            val bytes = label.toByteArray(Charsets.US_ASCII)
++            out.write(bytes.size)
++            out.write(bytes)
++        }
++        out.write(0)
++        u16(type)
++        u16(1) // IN
++        return out.toByteArray()
++    }
++
++    fun parse(packet: ByteArray, type: Int, offset: Int = 0, length: Int = packet.size): List<String> {
++        val end = offset + length
++        if (offset < 0 || length < 12 || end > packet.size) return emptyList()
++        val flags = readU16(packet, offset + 2, end)
++        if (flags < 0 || (flags and 0x8000) == 0 || (flags and 0x000f) != 0) return emptyList()
++        val qdCount = readU16(packet, offset + 4, end)
++        val anCount = readU16(packet, offset + 6, end)
++        if (qdCount < 0 || anCount < 0) return emptyList()
++        var pos = offset + 12
++        repeat(qdCount) {
++            pos = skipName(packet, pos, end) ?: return emptyList()
++            if (pos + 4 > end) return emptyList()
++            pos += 4
++        }
++        val result = LinkedHashSet<String>()
++        repeat(anCount) {
++            pos = skipName(packet, pos, end) ?: return emptyList()
++            if (pos + 10 > end) return emptyList()
++            val rtype = readU16(packet, pos, end)
++            val rclass = readU16(packet, pos + 2, end)
++            val rdlen = readU16(packet, pos + 8, end)
++            pos += 10
++            if (rtype < 0 || rclass < 0 || rdlen < 0 || pos + rdlen > end) return emptyList()
++            if (rclass == 1 && rtype == type && (type == TYPE_A || type == TYPE_AAAA)) {
++                val expected = if (type == TYPE_A) 4 else 16
++                if (rdlen == expected) {
++                    val raw = packet.copyOfRange(pos, pos + rdlen)
++                    val address = runCatching { InetAddress.getByAddress(raw).hostAddress }.getOrNull()
++                    if (!address.isNullOrBlank()) result.add(address)
++                }
++            }
++            pos += rdlen
++        }
++        return result.toList()
++    }
++
++    private fun readU16(data: ByteArray, at: Int, end: Int): Int {
++        if (at < 0 || at + 2 > end) return -1
++        return ((data[at].toInt() and 0xff) shl 8) or (data[at + 1].toInt() and 0xff)
++    }
++
++    private fun skipName(packet: ByteArray, start: Int, end: Int): Int? {
++        var pos = start
++        var labels = 0
++        while (pos < end) {
++            val len = packet[pos].toInt() and 0xff
++            if (len == 0) return pos + 1
++            if ((len and 0xc0) == 0xc0) {
++                return if (pos + 1 < end) pos + 2 else null
++            }
++            if ((len and 0xc0) != 0 || len > 63) return null
++            pos += 1 + len
++            if (++labels > 127) return null
++        }
++        return null
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+index 63b6564..08f93ab 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+@@ -6,10 +6,6 @@ import com.google.gson.JsonParser
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+-import java.net.InetAddress
+-import java.util.concurrent.Callable
+-import java.util.concurrent.Executors
+-import java.util.concurrent.TimeUnit
+ 
+ /**
+  * UralVPN: pre-resolve subscription server hostnames and put them into the Xray
+@@ -19,7 +15,6 @@ import java.util.concurrent.TimeUnit
+ object UralEndpointHosts {
+     private const val CACHE_KEY = "pref_uralvpn_endpoint_hosts_v1"
+     private const val CACHE_TTL_MS = 5 * 60 * 1000L
+-    private const val RESOLVE_BUDGET_MS = 1_500L
+     private val NON_PROXY_PROTOCOLS = setOf("freedom", "blackhole", "loopback", "dns")
+ 
+     private val lock = Any()
+@@ -107,6 +102,7 @@ object UralEndpointHosts {
+ 
+     private fun resolve(hosts: Collection<String>): Map<String, List<String>> {
+         val now = System.currentTimeMillis()
++        val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
+         val result = mutableMapOf<String, List<String>>()
+         val missing = mutableListOf<String>()
+         synchronized(lock) {
+@@ -114,12 +110,11 @@ object UralEndpointHosts {
+             val fresh = cacheAt > 0L && now - cacheAt <= CACHE_TTL_MS
+             for (host in hosts) {
+                 val cached = cache[host]
+-                if (!cached.isNullOrEmpty()) result[host] = cached
++                if (!cached.isNullOrEmpty()) result[host] = UralDnsResolver.sortIps(cached, preferIpv6)
+                 if (!fresh || cached.isNullOrEmpty()) missing.add(host)
+             }
+         }
+         if (missing.isEmpty()) return result
+-        val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
+         val fresh = resolveFresh(missing, preferIpv6)
+         if (fresh.isNotEmpty()) {
+             synchronized(lock) {
+@@ -132,35 +127,8 @@ object UralEndpointHosts {
+         return result
+     }
+ 
+-    private fun resolveFresh(hosts: List<String>, preferIpv6: Boolean): Map<String, List<String>> {
+-        val out = mutableMapOf<String, List<String>>()
+-        if (hosts.isEmpty()) return out
+-        val pool = Executors.newFixedThreadPool(hosts.size.coerceAtMost(8))
+-        try {
+-            val futures = hosts.map { host ->
+-                host to pool.submit(Callable {
+-                    runCatching {
+-                        InetAddress.getAllByName(host)
+-                            .mapNotNull { it.hostAddress?.substringBefore('%') }
+-                            .filter { it.isNotBlank() }
+-                    }.getOrDefault(emptyList())
+-                })
+-            }
+-            val deadline = System.nanoTime() + RESOLVE_BUDGET_MS * 1_000_000L
+-            for ((host, future) in futures) {
+-                val left = deadline - System.nanoTime()
+-                if (left <= 0L) break
+-                val ips = runCatching { future.get(left, TimeUnit.NANOSECONDS) }.getOrNull().orEmpty()
+-                if (ips.isNotEmpty()) out[host] = sortIps(ips, preferIpv6)
+-            }
+-        } finally {
+-            pool.shutdownNow()
+-        }
+-        return out
+-    }
+-
+-    private fun sortIps(ips: List<String>, preferIpv6: Boolean): List<String> =
+-        ips.distinct().sortedBy { ip -> if (preferIpv6) (if (':' in ip) 0 else 1) else (if (':' in ip) 1 else 0) }
++    private fun resolveFresh(hosts: List<String>, preferIpv6: Boolean): Map<String, List<String>> =
++        UralDnsResolver.resolveFresh(hosts, preferIpv6)
+ 
+     private fun loadCacheLocked() {
+         if (cacheAt > 0L) return
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsWireTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsWireTest.kt
+new file mode 100644
+index 0000000..5a8b1df
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsWireTest.kt
+@@ -0,0 +1,90 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++import java.io.ByteArrayOutputStream
++import java.net.InetAddress
++
++class UralDnsWireTest {
++    @Test
++    fun buildsQueryWithTypeAndClass() {
++        val query = UralDnsWire.query("node.example.net", UralDnsWire.TYPE_AAAA)
++        assertTrue(query.size > 20)
++        assertEquals(0, query[0].toInt())
++        assertEquals(1, query[2].toInt())
++        assertEquals(1, query[5].toInt())
++        val end = query.size
++        assertEquals(0, query[end - 4].toInt())
++        assertEquals(UralDnsWire.TYPE_AAAA, query[end - 3].toInt() and 0xff)
++        assertEquals(0, query[end - 2].toInt())
++        assertEquals(1, query[end - 1].toInt())
++    }
++
++    @Test
++    fun rejectsBrokenNames() {
++        assertTrue(UralDnsWire.query("bad..name", UralDnsWire.TYPE_A).isEmpty())
++        assertTrue(UralDnsWire.query("a".repeat(64) + ".example", UralDnsWire.TYPE_A).isEmpty())
++    }
++
++    @Test
++    fun parsesAAndAaaaAnswers() {
++        val a = packet(0x8180, answer(UralDnsWire.TYPE_A, byteArrayOf(203.toByte(), 0, 113.toByte(), 7)))
++        assertEquals(listOf("203.0.113.7"), UralDnsWire.parse(a, UralDnsWire.TYPE_A))
++
++        val raw6 = ByteArray(16).also {
++            it[0] = 0x20; it[1] = 0x01; it[2] = 0x0d; it[3] = 0xb8.toByte(); it[15] = 1
++        }
++        val aaaa = packet(0x8180, answer(UralDnsWire.TYPE_AAAA, raw6))
++        assertEquals(
++            listOf(InetAddress.getByAddress(raw6).hostAddress),
++            UralDnsWire.parse(aaaa, UralDnsWire.TYPE_AAAA),
++        )
++    }
++
++    @Test
++    fun ignoresErrorsAndTruncatedPackets() {
++        assertEquals(emptyList<String>(), UralDnsWire.parse(packet(0x8183), UralDnsWire.TYPE_A))
++        assertEquals(emptyList<String>(), UralDnsWire.parse(ByteArray(5), UralDnsWire.TYPE_A))
++        val a = packet(0x8180, answer(UralDnsWire.TYPE_A, byteArrayOf(203.toByte(), 0, 113.toByte(), 7)))
++        assertEquals(emptyList<String>(), UralDnsWire.parse(a, UralDnsWire.TYPE_A, length = a.size - 2))
++    }
++
++    private fun packet(flags: Int, vararg answers: ByteArray): ByteArray {
++        val out = ByteArrayOutputStream()
++        fun u16(value: Int) {
++            out.write((value shr 8) and 0xff)
++            out.write(value and 0xff)
++        }
++        u16(0)
++        u16(flags)
++        u16(1)
++        u16(answers.size)
++        u16(0)
++        u16(0)
++        out.write(7)
++        out.write("example".toByteArray(Charsets.US_ASCII))
++        out.write(3)
++        out.write("com".toByteArray(Charsets.US_ASCII))
++        out.write(0)
++        u16(UralDnsWire.TYPE_A)
++        u16(1)
++        answers.forEach { out.write(it) }
++        return out.toByteArray()
++    }
++
++    private fun answer(type: Int, rdata: ByteArray): ByteArray {
++        val out = ByteArrayOutputStream()
++        out.write(0xc0)
++        out.write(0x0c)
++        out.write(0)
++        out.write(type)
++        out.write(0)
++        out.write(1)
++        out.write(byteArrayOf(0, 0, 0, 60))
++        out.write((rdata.size shr 8) and 0xff)
++        out.write(rdata.size and 0xff)
++        out.write(rdata)
++        return out.toByteArray()
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+index cf582e1..5b60306 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+@@ -40,4 +40,16 @@ class UralEndpointHostsTest {
+         val direct = root.getAsJsonArray("outbounds")[1].asJsonObject
+         assertFalse(direct.has("streamSettings"))
+     }
++
++    @Test
++    fun sortsAddressesByPreference() {
++        assertEquals(
++            listOf("203.0.113.7", "2001:db8::7"),
++            UralDnsResolver.sortIps(listOf("2001:db8::7", "203.0.113.7"), preferIpv6 = false),
++        )
++        assertEquals(
++            listOf("2001:db8::7", "203.0.113.7"),
++            UralDnsResolver.sortIps(listOf("203.0.113.7", "2001:db8::7"), preferIpv6 = true),
++        )
++    }
+ }
