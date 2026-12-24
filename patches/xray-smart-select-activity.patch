@@ -1,0 +1,275 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+index 9bc7ec2..e26f020 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSmartSelect.kt
+@@ -284,3 +284,30 @@ object UralSmartSelect {
+         )
+     }
+ }
++
++/** Battery-saving gate for smart-selection checks. */
++enum class SmartSelectTrigger { INITIAL, PERIODIC, NETWORK, SCREEN }
++
++object UralSmartSelectGate {
++    const val IDLE_BYTES = 2_048L
++    const val SERVED_BYTES = 65_536L
++    const val MIN_WINDOW_MS = 30_000L
++
++    enum class Skip { BACKGROUND, IDLE, SERVED }
++
++    fun skipReason(
++        trigger: SmartSelectTrigger,
++        background: Boolean,
++        elapsedMs: Long,
++        trafficDelta: Long?,
++    ): Skip? {
++        if (background && trigger != SmartSelectTrigger.NETWORK) return Skip.BACKGROUND
++        if (trigger != SmartSelectTrigger.PERIODIC || elapsedMs < MIN_WINDOW_MS) return null
++        if (trafficDelta == null) return null
++        return when {
++            trafficDelta <= IDLE_BYTES -> Skip.IDLE
++            trafficDelta >= SERVED_BYTES -> Skip.SERVED
++            else -> null
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+index 3c1ff8d..a0ac4d4 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralSmartSelectService.kt
+@@ -9,8 +9,11 @@ import android.net.ConnectivityManager
+ import android.net.Network
+ import android.net.NetworkCapabilities
+ import android.net.NetworkRequest
++import android.net.TrafficStats
+ import android.os.IBinder
+ import android.os.PowerManager
++import android.os.Process
++import android.os.SystemClock
+ import androidx.core.content.ContextCompat
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+@@ -22,7 +25,9 @@ import com.v2ray.ang.handler.AppLocaleManager
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.handler.SmartSelectReason
++import com.v2ray.ang.handler.SmartSelectTrigger
+ import com.v2ray.ang.handler.UralSmartSelect
++import com.v2ray.ang.handler.UralSmartSelectGate
+ import com.v2ray.ang.handler.UralNetworkType
+ import com.v2ray.ang.handler.UralSmartSelectPolicy
+ import com.v2ray.ang.helper.MessageHelper
+@@ -49,15 +54,17 @@ import java.util.concurrent.ConcurrentHashMap
+ class UralSmartSelectService : Service() {
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+     private var loopJob: Job? = null
+-    private val networkChange = Channel<Unit>(Channel.CONFLATED)
++    private val wakeups = Channel<SmartSelectTrigger>(Channel.CONFLATED)
++    private var lastTrafficBaselineBytes: Long? = null
++    private var lastTrafficBaselineAtMs: Long = 0L
+     private var connectivityManager: ConnectivityManager? = null
+     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+     private var lastNetwork: Network? = null
+     private var hasNetworkBaseline = false
+     private val screenOnReceiver = object : BroadcastReceiver() {
+         override fun onReceive(context: Context?, intent: Intent?) {
+-            if (intent?.action == Intent.ACTION_SCREEN_ON) {
+-                networkChange.trySend(Unit)
++            if (intent?.action == Intent.ACTION_SCREEN_ON || intent?.action == Intent.ACTION_USER_PRESENT) {
++                wakeups.trySend(SmartSelectTrigger.SCREEN)
+             }
+         }
+     }
+@@ -78,7 +85,7 @@ class UralSmartSelectService : Service() {
+         loopJob?.cancel()
+         unregisterNetworkCallback()
+         runCatching { unregisterReceiver(screenOnReceiver) }
+-        networkChange.close()
++        wakeups.close()
+         scope.cancel()
+         NotificationHelper.stopForeground(this)
+         super.onDestroy()
+@@ -101,27 +108,58 @@ class UralSmartSelectService : Service() {
+                     return@launch
+                 }
+                 delay(INITIAL_DELAY_MS)
+-                networkChange.tryReceive()
++                wakeups.tryReceive()
++                var trigger = SmartSelectTrigger.INITIAL
+                 while (isActive) {
+                     if (!UralSmartSelect.isEnabled() || !isCoreRunning()) {
+                         stopSelf()
+                         return@launch
+                     }
+-                    try {
+-                        runTick()
+-                    } catch (cancelled: CancellationException) {
+-                        throw cancelled
+-                    } catch (error: Exception) {
+-                        LogUtil.e(AppConfig.TAG, "SmartSelect: check failed", error)
++                    val background = isBackground()
++                    val now = SystemClock.elapsedRealtime()
++                    val elapsed = if (lastTrafficBaselineAtMs > 0L) now - lastTrafficBaselineAtMs else 0L
++                    val delta = if (trigger == SmartSelectTrigger.PERIODIC) {
++                        val current = trafficBytes()
++                        val baseline = lastTrafficBaselineBytes
++                        if (current != null && baseline != null) (current - baseline).coerceAtLeast(0L) else null
++                    } else {
++                        null
++                    }
++                    val skip = UralSmartSelectGate.skipReason(trigger, background, elapsed, delta)
++                    if (skip != null) {
++                        LogUtil.i(AppConfig.TAG, "SmartSelect: check skipped ($skip)")
++                        if (skip != UralSmartSelectGate.Skip.BACKGROUND) {
++                            resetTrafficBaseline()
++                        }
++                    } else {
++                        try {
++                            runTick()
++                        } catch (cancelled: CancellationException) {
++                            throw cancelled
++                        } catch (error: Exception) {
++                            LogUtil.e(AppConfig.TAG, "SmartSelect: check failed", error)
++                        } finally {
++                            resetTrafficBaseline()
++                        }
+                     }
+                     val intervalMs = effectiveIntervalMs()
+-                    val networkChanged = withTimeoutOrNull(intervalMs) {
+-                        networkChange.receive()
+-                    } != null
+-                    if (networkChanged) {
+-                        // Give Android a moment to finish the network switch before pinging.
+-                        delay(NETWORK_CHANGE_SETTLE_MS)
+-                        networkChange.tryReceive()
++                    val next = if (isBackground()) {
++                        // Do not wake up periodically while the screen is off or in Doze:
++                        // wait for screen-on or a network change instead.
++                        wakeups.receive()
++                    } else {
++                        withTimeoutOrNull(intervalMs) { wakeups.receive() }
++                    }
++                    if (next == null) {
++                        trigger = SmartSelectTrigger.PERIODIC
++                    } else {
++                        when (next) {
++                            SmartSelectTrigger.NETWORK -> delay(NETWORK_CHANGE_SETTLE_MS)
++                            SmartSelectTrigger.SCREEN -> delay(SCREEN_ON_SETTLE_MS)
++                            else -> Unit
++                        }
++                        wakeups.tryReceive()
++                        trigger = next
+                     }
+                 }
+             }
+@@ -222,6 +260,24 @@ class UralSmartSelectService : Service() {
+         )
+     }
+ 
++    private fun isBackground(): Boolean {
++        val pm = getSystemService(PowerManager::class.java) ?: return false
++        return !pm.isInteractive || pm.isDeviceIdleMode
++    }
++
++    private fun trafficBytes(): Long? {
++        val uid = Process.myUid()
++        val rx = TrafficStats.getUidRxBytes(uid)
++        val tx = TrafficStats.getUidTxBytes(uid)
++        if (rx < 0L || tx < 0L) return null
++        return rx + tx
++    }
++
++    private fun resetTrafficBaseline() {
++        lastTrafficBaselineBytes = trafficBytes()
++        lastTrafficBaselineAtMs = SystemClock.elapsedRealtime()
++    }
++
+     private fun registerNetworkCallback() {
+         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+         connectivityManager = cm
+@@ -237,7 +293,7 @@ class UralSmartSelectService : Service() {
+             override fun onLost(network: Network) {
+                 if (network != lastNetwork) return
+                 lastNetwork = null
+-                networkChange.trySend(Unit)
++                wakeups.trySend(SmartSelectTrigger.NETWORK)
+             }
+ 
+             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+@@ -257,7 +313,7 @@ class UralSmartSelectService : Service() {
+         }
+         if (network != lastNetwork) {
+             lastNetwork = network
+-            networkChange.trySend(Unit)
++            wakeups.trySend(SmartSelectTrigger.NETWORK)
+         }
+     }
+ 
+@@ -276,7 +332,10 @@ class UralSmartSelectService : Service() {
+             ContextCompat.registerReceiver(
+                 this,
+                 screenOnReceiver,
+-                IntentFilter(Intent.ACTION_SCREEN_ON),
++                IntentFilter().apply {
++                    addAction(Intent.ACTION_SCREEN_ON)
++                    addAction(Intent.ACTION_USER_PRESENT)
++                },
+                 ContextCompat.RECEIVER_NOT_EXPORTED,
+             )
+         }.onFailure { LogUtil.w(AppConfig.TAG, "SmartSelect: screen receiver failed", it) }
+@@ -297,6 +356,7 @@ class UralSmartSelectService : Service() {
+         private const val MEASURE_TIMEOUT_MS = 150_000L
+         private const val SWITCH_RESULT_TIMEOUT_MS = 12_000L
+         private const val NETWORK_CHANGE_SETTLE_MS = 1_500L
++        private const val SCREEN_ON_SETTLE_MS = 500L
+         private const val SCREEN_OFF_MULTIPLIER = 3L
+         private const val SCREEN_OFF_MIN_INTERVAL_MS = 15 * 60 * 1000L
+ 
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+index 4cf600a..eec2303 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSmartSelectTest.kt
+@@ -145,4 +145,43 @@ class UralSmartSelectTest {
+             )
+         )
+     }
++
++    @Test
++    fun defersPeriodicChecksInBackgroundExceptNetworkChange() {
++        assertEquals(
++            UralSmartSelectGate.Skip.BACKGROUND,
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.PERIODIC, true, 300_000L, 100_000L),
++        )
++        assertEquals(
++            UralSmartSelectGate.Skip.BACKGROUND,
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.INITIAL, true, 30_000L, null),
++        )
++        assertNull(
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.NETWORK, true, 300_000L, 0L),
++        )
++        assertNull(
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.SCREEN, false, 300_000L, 0L),
++        )
++    }
++
++    @Test
++    fun skipsPeriodicChecksWhenTrafficIsIdleOrServed() {
++        assertEquals(
++            UralSmartSelectGate.Skip.IDLE,
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.PERIODIC, false, 300_000L, 0L),
++        )
++        assertEquals(
++            UralSmartSelectGate.Skip.SERVED,
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.PERIODIC, false, 300_000L, 200_000L),
++        )
++        assertNull(
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.PERIODIC, false, 300_000L, 20_000L),
++        )
++        assertNull(
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.PERIODIC, false, 10_000L, 0L),
++        )
++        assertNull(
++            UralSmartSelectGate.skipReason(SmartSelectTrigger.PERIODIC, false, 300_000L, null),
++        )
++    }
+ }
