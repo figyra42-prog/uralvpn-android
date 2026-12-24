@@ -1,0 +1,53 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+index a3bd0c2..7516ff2 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+@@ -53,6 +53,7 @@ object UralWarp {
+     private const val WARP_DNS = "1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001"
+     private const val DEFAULT_ENDPOINT = "engage.cloudflareclient.com:2408"
+     private val DEFAULT_PORTS = listOf(2408, 500, 1701, 4500)
++    private val EXTRA_ENDPOINT_HOSTS = listOf("162.159.192.1", "162.159.195.1", "188.114.97.1")
+     internal const val NOISE_MASK =
+         "{\"udp\":[{\"type\":\"noise\",\"settings\":{\"reset\":\"60-120\",\"noise\":[{\"rand\":\"32-96\",\"delay\":\"8-24\"},{\"rand\":\"32-96\",\"delay\":\"8-24\"}]}}]}"
+ 
+@@ -128,13 +129,12 @@ object UralWarp {
+             error("WARP: cannot save the group")
+         }
+         val ids = ArrayList<String>()
+-        for (port in portsFor(device)) {
+-            val id = profileId(port)
++        fun addProfile(id: String, host: String, port: Int, title: String) {
+             val profile = ProfileItem.create(EConfigType.WIREGUARD).apply {
+                 subscriptionId = GROUP_ID
+                 manual = true
+-                remarks = if (port == 2408) LOCATION_TITLE else "$LOCATION_TITLE :$port"
+-                server = device.endpointHost
++                remarks = title
++                server = host
+                 serverPort = port.toString()
+                 secretKey = device.privateKey
+                 publicKey = device.peerPublicKey
+@@ -148,6 +148,23 @@ object UralWarp {
+             MmkvManager.encodeServerConfig(id, profile)
+             ids.add(id)
+         }
++        for (port in portsFor(device)) {
++            addProfile(
++                profileId(port),
++                device.endpointHost,
++                port,
++                if (port == 2408) LOCATION_TITLE else "$LOCATION_TITLE :$port",
++            )
++        }
++        for (host in EXTRA_ENDPOINT_HOSTS) {
++            if (host == device.endpointHost) continue
++            addProfile(
++                "$PROFILE_ID-ip-${host.replace('.', '-')}",
++                host,
++                2408,
++                "$LOCATION_TITLE $host",
++            )
++        }
+         val updated = ArrayList<String>(ids)
+         MmkvManager.decodeServerList(GROUP_ID).forEach { guid ->
+             if (guid !in ids && !isProfile(guid)) updated.add(guid)

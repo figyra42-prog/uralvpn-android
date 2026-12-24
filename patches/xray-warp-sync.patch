@@ -1,0 +1,40 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+index 30205ad..a3bd0c2 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+@@ -89,6 +89,15 @@ object UralWarp {
+         MmkvManager.encodeSettings(PREF_ENABLED, true)
+     }
+ 
++    /** Refreshes WARP profiles after an app update without contacting Cloudflare. */
++    fun syncIfEnabled() {
++        if (!isEnabled()) return
++        runCatching {
++            val device = loadDevice() ?: return@runCatching
++            ensureProfiles(device)
++        }
++    }
++
+     fun disable() {
+         MmkvManager.encodeSettings(PREF_ENABLED, false)
+         val selected = MmkvManager.getSelectServer()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 8d2c24a..9d217c2 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -28,6 +28,7 @@ import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.handler.SubscriptionInfoParser
+ import com.v2ray.ang.handler.UralRusApps
+ import com.v2ray.ang.handler.UralSfaMigration
++import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.handler.UralSimulation
+ import com.v2ray.ang.ui.base.BaseViewModel
+ import com.v2ray.ang.receiver.WidgetProvider
+@@ -147,6 +148,7 @@ class MainViewModel(
+         collectServiceEvents()
+         viewModelScope.launch(ioDispatcher) {
+             val application = getApplication<Application>()
++            UralWarp.syncIfEnabled()
+             // Migration reads the real app's profiles.db and MMKV store. A mock or
+             // foreign Application cannot provide them, so leave that case untouched.
+             if (application is AngApplication) {
