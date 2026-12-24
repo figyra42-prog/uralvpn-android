@@ -1,0 +1,586 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+new file mode 100644
+index 0000000..6adf2d2
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralWarp.kt
+@@ -0,0 +1,335 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonObject
++import com.google.gson.JsonParser
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.dto.entities.SubscriptionItem
++import com.v2ray.ang.enums.EConfigType
++import com.v2ray.ang.util.JsonUtil
++import java.math.BigInteger
++import java.net.HttpURLConnection
++import java.net.URL
++import java.security.SecureRandom
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++import java.util.TimeZone
++
++/**
++ * UralVPN: Cloudflare WARP as a separate location.
++ *
++ * Registers a free WARP device with Cloudflare, stores the WireGuard keys
++ * locally and creates a hidden-until-enabled "WARP" group with one WireGuard
++ * profile. The Xray core then dials Cloudflare directly from the phone.
++ */
++object UralWarp {
++    const val PREF_ENABLED = "pref_uralvpn_warp_enabled"
++    internal const val PREF_DEVICE = "pref_uralvpn_warp_device_v1"
++    internal const val GROUP_ID = "uralvpn-warp"
++    internal const val PROFILE_ID = "uralvpn-warp-profile"
++    internal const val GROUP_TITLE = "WARP"
++    internal const val LOCATION_TITLE = "🌐 WARP (Cloudflare)"
++
++    private const val API_URL = "https://api.cloudflareclient.com/v0a2158/reg"
++    private const val USER_AGENT = "okhttp/3.12.1"
++    private const val CLIENT_VERSION = "a-6.30-3596"
++    private const val CONNECT_TIMEOUT_MS = 15_000
++    private const val READ_TIMEOUT_MS = 20_000
++    private const val WARP_MTU = 1280
++    private const val WARP_DNS = "1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001"
++    private const val DEFAULT_ENDPOINT = "engage.cloudflareclient.com:2408"
++
++    internal data class Device(
++        val privateKey: String,
++        val publicKey: String,
++        val peerPublicKey: String,
++        val reserved: String,
++        val address: String,
++        val endpointHost: String,
++        val endpointPort: Int,
++    )
++
++    fun isEnabled(): Boolean = MmkvManager.decodeSettingsBool(PREF_ENABLED, false)
++
++    fun isGroup(id: String): Boolean = id == GROUP_ID
++
++    fun isProfile(id: String?): Boolean = id == PROFILE_ID
++
++    fun enable(): Result<Unit> = runCatching {
++        val device = loadDevice() ?: register().also(::saveDevice)
++        ensureProfile(device)
++        MmkvManager.encodeSettings(PREF_ENABLED, true)
++    }
++
++    fun disable() {
++        MmkvManager.encodeSettings(PREF_ENABLED, false)
++        if (MmkvManager.getSelectServer() == PROFILE_ID) {
++            val fallback = MmkvManager.decodeAllServerList().firstOrNull { it != PROFILE_ID }
++            if (fallback != null) {
++                MmkvManager.setSelectServer(fallback)
++                SettingsChangeManager.makeRestartService()
++            }
++        }
++    }
++
++    fun reset(): Result<Unit> = runCatching {
++        MmkvManager.encodeSettings(PREF_ENABLED, false)
++        MmkvManager.encodeSettings(PREF_DEVICE, "")
++        MmkvManager.removeSubscription(GROUP_ID)
++    }
++
++    private fun ensureProfile(device: Device) {
++        val group = SubscriptionItem(
++            remarks = GROUP_TITLE,
++            url = "",
++            enabled = true,
++            autoUpdate = false,
++            lastUpdated = System.currentTimeMillis(),
++        )
++        if (!MmkvManager.encodeSubscription(GROUP_ID, group)) {
++            error("WARP: cannot save the group")
++        }
++        val profile = ProfileItem.create(EConfigType.WIREGUARD).apply {
++            subscriptionId = GROUP_ID
++            manual = true
++            remarks = LOCATION_TITLE
++            server = device.endpointHost
++            serverPort = device.endpointPort.toString()
++            secretKey = device.privateKey
++            publicKey = device.peerPublicKey
++            preSharedKey = null
++            reserved = device.reserved
++            localAddress = device.address
++            mtu = WARP_MTU
++            remoteDNS = WARP_DNS
++            finalMask = null
++        }
++        MmkvManager.encodeServerConfig(PROFILE_ID, profile)
++        val current = MmkvManager.decodeServerList(GROUP_ID)
++        if (PROFILE_ID !in current) {
++            val updated = ArrayList<String>(current.size + 1)
++            updated.add(PROFILE_ID)
++            updated.addAll(current)
++            MmkvManager.encodeServerList(updated, GROUP_ID)
++        }
++    }
++
++    private fun loadDevice(): Device? {
++        val raw = MmkvManager.decodeSettingsString(PREF_DEVICE).orEmpty()
++        if (raw.isBlank()) return null
++        return runCatching { JsonUtil.fromJsonSafe(raw, Device::class.java) }.getOrNull()
++    }
++
++    private fun saveDevice(device: Device) {
++        MmkvManager.encodeSettings(PREF_DEVICE, JsonUtil.toJson(device))
++    }
++
++    private fun register(): Device {
++        val random = SecureRandom()
++        val privateKey = ByteArray(32).also(random::nextBytes)
++        val publicKey = UralX25519.publicKey(privateKey)
++        val publicKeyB64 = UralBase64.encode(publicKey)
++        val body = JsonObject().apply {
++            addProperty("install_id", "")
++            addProperty("fcm_token", "")
++            addProperty("tos", isoNow())
++            addProperty("key", publicKeyB64)
++            addProperty("type", "Android")
++            addProperty("locale", "en_US")
++            addProperty("model", "PC")
++            addProperty("serial_number", "")
++        }
++        val response = postJson(API_URL, body.toString())
++        return parseRegistration(response, UralBase64.encode(privateKey), publicKeyB64)
++    }
++
++    private fun postJson(url: String, body: String): String {
++        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
++            connectTimeout = CONNECT_TIMEOUT_MS
++            readTimeout = READ_TIMEOUT_MS
++            requestMethod = "POST"
++            doOutput = true
++            useCaches = false
++            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
++            setRequestProperty("Accept", "application/json")
++            setRequestProperty("User-Agent", USER_AGENT)
++            setRequestProperty("CF-Client-Version", CLIENT_VERSION)
++        }
++        try {
++            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
++            val code = connection.responseCode
++            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
++            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
++            if (code !in 200..299) error("WARP: HTTP $code")
++            return text
++        } finally {
++            connection.disconnect()
++        }
++    }
++
++    internal fun parseRegistration(
++        response: String,
++        privateKeyB64: String,
++        publicKeyB64: String,
++    ): Device {
++        val root = JsonParser.parseString(response).asJsonObject
++        val config = root.getAsJsonObject("config") ?: error("WARP: no config")
++        val clientId = config.get("client_id")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
++        val reserved = UralBase64.decode(clientId).take(3)
++            .joinToString(",") { (it.toInt() and 0xff).toString() }
++        val peer = config.getAsJsonArray("peers")?.firstOrNull()?.asJsonObject ?: error("WARP: no peer")
++        val peerPublicKey = peer.get("public_key")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
++        require(peerPublicKey.isNotBlank()) { "WARP: no peer key" }
++        val endpoint = peer.get("endpoint")?.takeIf { it.isJsonObject }?.asJsonObject
++        val hostPort = endpoint?.get("host")?.takeIf { it.isJsonPrimitive }?.asString
++            ?.takeIf { it.isNotBlank() } ?: DEFAULT_ENDPOINT
++        val host = hostPort.substringBeforeLast(':').ifEmpty { "engage.cloudflareclient.com" }
++        val port = hostPort.substringAfterLast(':', "2408").toIntOrNull() ?: 2408
++        val addresses = config.getAsJsonObject("interface")?.getAsJsonObject("addresses")
++            ?: error("WARP: no addresses")
++        val v4 = addresses.get("v4")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
++        val v6 = addresses.get("v6")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
++        require(v4.isNotBlank()) { "WARP: no IPv4 address" }
++        val local = buildList {
++            add(if ('/' in v4) v4 else "$v4/32")
++            if (v6.isNotBlank()) add(if ('/' in v6) v6 else "$v6/128")
++        }.joinToString(",")
++        return Device(
++            privateKey = privateKeyB64,
++            publicKey = publicKeyB64,
++            peerPublicKey = peerPublicKey,
++            reserved = reserved,
++            address = local,
++            endpointHost = host,
++            endpointPort = port,
++        )
++    }
++
++    private fun isoNow(): String =
++        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
++            timeZone = TimeZone.getTimeZone("UTC")
++        }.format(Date())
++}
++
++/** X25519 (Curve25519 Montgomery ladder) for WARP device keys. */
++internal object UralX25519 {
++    private val P = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19))
++    private val A24 = BigInteger.valueOf(121665)
++    private val EXP = P.subtract(BigInteger.valueOf(2))
++
++    fun publicKey(privateKey: ByteArray): ByteArray {
++        require(privateKey.size == 32) { "X25519: private key must be 32 bytes" }
++        return scalarMult(privateKey, littleEndian(9))
++    }
++
++    fun sharedSecret(privateKey: ByteArray, publicKey: ByteArray): ByteArray {
++        require(privateKey.size == 32 && publicKey.size == 32) { "X25519: keys must be 32 bytes" }
++        val u = publicKey.copyOf()
++        u[31] = (u[31].toInt() and 0x7f).toByte()
++        return scalarMult(privateKey, u)
++    }
++
++    private fun scalarMult(privateKey: ByteArray, uBytes: ByteArray): ByteArray {
++        val e = privateKey.copyOf()
++        e[0] = (e[0].toInt() and 248).toByte()
++        e[31] = ((e[31].toInt() and 127) or 64).toByte()
++        val x1 = fromLittleEndian(uBytes).mod(P)
++        var x2 = BigInteger.ONE
++        var z2 = BigInteger.ZERO
++        var x3 = x1
++        var z3 = BigInteger.ONE
++        var swap = 0
++        for (t in 254 downTo 0) {
++            val kt = (e[t ushr 3].toInt() ushr (t and 7)) and 1
++            swap = swap xor kt
++            if (swap == 1) {
++                val tx = x2; x2 = x3; x3 = tx
++                val tz = z2; z2 = z3; z3 = tz
++            }
++            swap = kt
++            val a = (x2 + z2).mod(P)
++            val aa = (a * a).mod(P)
++            val b = (x2 - z2).mod(P)
++            val bb = (b * b).mod(P)
++            val eValue = (aa - bb).mod(P)
++            val c = (x3 + z3).mod(P)
++            val d = (x3 - z3).mod(P)
++            val da = (d * a).mod(P)
++            val cb = (c * b).mod(P)
++            x3 = ((da + cb) * (da + cb)).mod(P)
++            z3 = (x1 * ((da - cb) * (da - cb)).mod(P)).mod(P)
++            x2 = (aa * bb).mod(P)
++            z2 = (eValue * (aa + A24 * eValue).mod(P)).mod(P)
++        }
++        if (swap == 1) {
++            val tx = x2; x2 = x3; x3 = tx
++            val tz = z2; z2 = z3; z3 = tz
++        }
++        val result = (x2 * z2.modPow(EXP, P)).mod(P)
++        return littleEndian32(result)
++    }
++
++    private fun fromLittleEndian(bytes: ByteArray): BigInteger {
++        val bigEndian = ByteArray(bytes.size)
++        for (i in bytes.indices) bigEndian[bytes.size - 1 - i] = bytes[i]
++        return BigInteger(1, bigEndian)
++    }
++
++    private fun littleEndian(value: Int): ByteArray = littleEndian32(BigInteger.valueOf(value.toLong()))
++
++    private fun littleEndian32(value: BigInteger): ByteArray {
++        val raw = value.toByteArray()
++        val out = ByteArray(32)
++        val count = minOf(raw.size, 32)
++        for (i in 0 until count) out[i] = raw[raw.size - 1 - i]
++        return out
++    }
++}
++
++/** Small standard base64 codec so it works on every supported Android API without dependencies. */
++internal object UralBase64 {
++    private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
++
++    fun encode(bytes: ByteArray): String {
++        if (bytes.isEmpty()) return ""
++        val out = StringBuilder((bytes.size + 2) / 3 * 4)
++        var i = 0
++        while (i < bytes.size) {
++            val b0 = bytes[i].toInt() and 0xff
++            val b1 = if (i + 1 < bytes.size) bytes[i + 1].toInt() and 0xff else 0
++            val b2 = if (i + 2 < bytes.size) bytes[i + 2].toInt() and 0xff else 0
++            out.append(ALPHABET[b0 ushr 2])
++            out.append(ALPHABET[((b0 and 0x03) shl 4) or (b1 ushr 4)])
++            out.append(if (i + 1 < bytes.size) ALPHABET[((b1 and 0x0f) shl 2) or (b2 ushr 6)] else '=')
++            out.append(if (i + 2 < bytes.size) ALPHABET[b2 and 0x3f] else '=')
++            i += 3
++        }
++        return out.toString()
++    }
++
++    fun decode(text: String): ByteArray {
++        val clean = text.trim().filterNot { it.isWhitespace() }
++        if (clean.isEmpty()) return ByteArray(0)
++        val out = java.io.ByteArrayOutputStream(clean.length * 3 / 4)
++        var buffer = 0
++        var bits = 0
++        for (ch in clean) {
++            if (ch == '=') break
++            val value = when (ch) {
++                in 'A'..'Z' -> ch - 'A'
++                in 'a'..'z' -> ch - 'a' + 26
++                in '0'..'9' -> ch - '0' + 52
++                '+' -> 62
++                '/' -> 63
++                else -> return ByteArray(0)
++            }
++            buffer = (buffer shl 6) or value
++            bits += 6
++            if (bits >= 8) {
++                bits -= 8
++                out.write((buffer ushr bits) and 0xff)
++            }
++        }
++        return out.toByteArray()
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionVisibility.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionVisibility.kt
+index 94ee852..b0fa2ab 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionVisibility.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionVisibility.kt
+@@ -3,6 +3,7 @@ package com.v2ray.ang.ui.main
+ import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
+ import com.v2ray.ang.dto.entities.SubscriptionCache
+ import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralWarp
+ 
+ private const val PREF_PINNED_SUBSCRIPTION = "pref_uralvpn_pinned_subscription"
+ 
+@@ -27,7 +28,10 @@ internal fun orderSubscriptions(
+  * It is storage plumbing and must never appear as a user-facing group or in subscription lists.
+  */
+ internal fun visibleSubscriptions(subscriptions: List<SubscriptionCache>): List<SubscriptionCache> =
+-    subscriptions.filterNot { it.guid == DEFAULT_SUBSCRIPTION_ID }
++    subscriptions.filterNot {
++        it.guid == DEFAULT_SUBSCRIPTION_ID ||
++            (it.guid == UralWarp.GROUP_ID && !UralWarp.isEnabled())
++    }
+ 
+ internal fun orderedVisibleSubscriptions(subscriptions: List<SubscriptionCache>): List<SubscriptionCache> =
+     orderSubscriptions(visibleSubscriptions(subscriptions), pinnedSubscriptionId())
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index d77a0e7..9597c98 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -47,6 +47,7 @@ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.MmkvManager.rememberMmkvBool
+ import com.v2ray.ang.handler.MmkvManager.rememberMmkvString
+ import com.v2ray.ang.handler.SettingsChangeManager
++import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.handler.UralSubscriptionPrivacy
+ import com.v2ray.ang.root.RootManager
+@@ -239,6 +240,8 @@ fun SettingsScreen(
+     var uiTheme by rememberMmkvString(AppConfig.PREF_UI_THEME, "default")
+ 
+     var ipv6Enabled by rememberMmkvBool(AppConfig.PREF_IPV6_ENABLED, false)
++    var warpEnabled by remember { mutableStateOf(UralWarp.isEnabled()) }
++    val warpBusy by viewModel.warpBusy.collectAsStateWithLifecycle()
+     var sendHwid by rememberMmkvBool(UralSubscriptionPrivacy.PREF_SEND_HWID, true)
+     var preferIpv6 by rememberMmkvBool(AppConfig.PREF_PREFER_IPV6, false)
+     var sniffingEnabled by rememberMmkvBool(AppConfig.PREF_SNIFFING_ENABLED, true)
+@@ -387,6 +390,19 @@ fun SettingsScreen(
+                     checked = isBooted,
+                     onCheckedChange = { isBooted = it }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_warp),
++                    summary = stringResource(
++                        if (warpBusy) R.string.summary_pref_warp_loading else R.string.summary_pref_warp
++                    ),
++                    checked = warpEnabled,
++                    enabled = !warpBusy,
++                    onCheckedChange = { enabled ->
++                        viewModel.setWarpEnabled(enabled) { ok ->
++                            warpEnabled = if (ok) enabled else UralWarp.isEnabled()
++                        }
++                    }
++                )
+             }
+ 
+             CollapsiblePreferenceGroupHeader(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+index ff90904..e7e872d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+@@ -1,6 +1,7 @@
+ package com.v2ray.ang.ui.settings
+ 
+ import android.app.Application
++import androidx.lifecycle.viewModelScope
+ import android.content.Intent
+ import android.os.Build
+ import android.os.PowerManager
+@@ -12,8 +13,11 @@ import com.v2ray.ang.handler.AlwaysOnVpn
+ import com.v2ray.ang.handler.AlwaysOnVpnState
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsChangeManager
++import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.root.RootManager
+ import com.v2ray.ang.ui.base.BaseViewModel
++import com.v2ray.ang.util.LogUtil
++import kotlinx.coroutines.launch
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+@@ -33,6 +37,9 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
+     private val _hasOrdinaryProfiles = MutableStateFlow(false)
+     val hasOrdinaryProfiles = _hasOrdinaryProfiles.asStateFlow()
+ 
++    private val _warpBusy = MutableStateFlow(false)
++    val warpBusy = _warpBusy.asStateFlow()
++
+     suspend fun refreshOrdinaryProfilesPresence() {
+         _hasOrdinaryProfiles.value = withContext(Dispatchers.IO) {
+             MmkvManager.decodeAllServerList().any { guid ->
+@@ -65,6 +72,32 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
+         }
+     }
+ 
++    /** Registers or hides the separate Cloudflare WARP location. */
++    fun setWarpEnabled(enabled: Boolean, onDone: (Boolean) -> Unit = {}) {
++        if (_warpBusy.value) return
++        _warpBusy.value = true
++        viewModelScope.launch {
++            val result = withContext(Dispatchers.IO) {
++                if (enabled) {
++                    UralWarp.enable()
++                } else {
++                    UralWarp.disable()
++                    Result.success(Unit)
++                }
++            }
++            _warpBusy.value = false
++            if (result.isSuccess) {
++                SettingsChangeManager.makeSetupGroupTab()
++                toast(if (enabled) R.string.toast_warp_enabled else R.string.toast_warp_disabled)
++                onDone(true)
++            } else {
++                result.exceptionOrNull()?.let { LogUtil.w(AppConfig.TAG, "Failed to enable WARP", it) }
++                toastError(R.string.toast_warp_failed)
++                onDone(false)
++            }
++        }
++    }
++
+     /** Persists the developer simulation switch; the core applies it when the config is rebuilt. */
+     fun setSimulateBlock(enabled: Boolean) {
+         MmkvManager.encodeSettings(AppConfig.PREF_SIMULATE_BLOCK, enabled)
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 2cc5eec..b2c7835 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -289,6 +289,12 @@
+     <string name="per_app_proxy_mode_hint_bypass_on">С включённым «Обходом»: выбранные приложения напрямую, остальные через VPN.</string>
+     <string name="per_app_proxy_mode_hint_bypass_off">Без «Обхода»: выбранные приложения через VPN, остальные напрямую.</string>
+     <string name="per_app_proxy_mode_auto">В меню можно автоматически выбрать приложения, которые должны использовать прокси.</string>
++    <string name="title_pref_warp">WARP (Cloudflare)</string>
++    <string name="summary_pref_warp">Добавляет отдельную локацию WARP. Регистрация занимает пару секунд.</string>
++    <string name="summary_pref_warp_loading">Регистрация WARP…</string>
++    <string name="toast_warp_enabled">WARP готов. Выберите вкладку WARP в списке локаций.</string>
++    <string name="toast_warp_disabled">WARP скрыт из списка локаций.</string>
++    <string name="toast_warp_failed">Не удалось подключить WARP. Проверьте интернет и попробуйте снова.</string>
+     <string name="title_pref_is_booted">Автоподключение при загрузке устройства</string>
+     <string name="summary_pref_is_booted">Автоматически подключаться к выбранному серверу после загрузки устройства. Android может ограничивать запуск в фоне.</string>
+     <string name="title_system_vpn_settings">Системные настройки VPN</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index db5cd3b..3830b6b 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -289,6 +289,12 @@
+     <string name="per_app_proxy_mode_hint_bypass_on">With «Bypass Mode» on: selected apps connect directly, the rest use the VPN.</string>
+     <string name="per_app_proxy_mode_hint_bypass_off">Without «Bypass Mode»: selected apps use the VPN, the rest connect directly.</string>
+     <string name="per_app_proxy_mode_auto">The menu can automatically select apps that should use the proxy.</string>
++    <string name="title_pref_warp">WARP (Cloudflare)</string>
++    <string name="summary_pref_warp">Adds a separate WARP location. Registration takes a few seconds.</string>
++    <string name="summary_pref_warp_loading">Registering WARP device…</string>
++    <string name="toast_warp_enabled">WARP is ready. Choose the WARP tab in the locations list.</string>
++    <string name="toast_warp_disabled">WARP hidden from the locations list.</string>
++    <string name="toast_warp_failed">Could not set up WARP. Check the connection and try again.</string>
+     <string name="title_pref_is_booted">Connect after device boot</string>
+     <string name="summary_pref_is_booted">Automatically connect to the selected server after the device starts. Android may restrict background starts.</string>
+     <string name="title_system_vpn_settings">System VPN settings</string>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt
+new file mode 100644
+index 0000000..6617e42
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralWarpTest.kt
+@@ -0,0 +1,73 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertArrayEquals
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class UralWarpTest {
++    private fun hex(value: String): ByteArray =
++        ByteArray(value.length / 2) { index ->
++            value.substring(index * 2, index * 2 + 2).toInt(16).toByte()
++        }
++
++    private fun hexOf(bytes: ByteArray): String =
++        bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
++
++    @Test
++    fun x25519MatchesRfc7748Vector() {
++        val alicePrivate = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
++        val bobPrivate = hex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
++        val alicePublic = UralX25519.publicKey(alicePrivate)
++        val bobPublic = UralX25519.publicKey(bobPrivate)
++        assertEquals("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a", hexOf(alicePublic))
++        assertEquals("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f", hexOf(bobPublic))
++        assertEquals("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742", hexOf(UralX25519.sharedSecret(alicePrivate, bobPublic)))
++        assertEquals("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742", hexOf(UralX25519.sharedSecret(bobPrivate, alicePublic)))
++    }
++
++    @Test
++    fun base64RoundTrip() {
++        assertEquals("AQID", UralBase64.encode(byteArrayOf(1, 2, 3)))
++        assertArrayEquals(byteArrayOf(1, 2, 3), UralBase64.decode("AQID"))
++        assertArrayEquals(byteArrayOf(0xff.toByte(), 0xee.toByte(), 0xdd.toByte()), UralBase64.decode("/+7d"))
++        assertArrayEquals(ByteArray(0), UralBase64.decode(""))
++    }
++
++    @Test
++    fun parsesWarpRegistration() {
++        val response = """
++            {
++              "config": {
++                "client_id": "AQID",
++                "interface": {"addresses": {"v4": "172.16.0.2", "v6": "2606:4700:110::1"}},
++                "peers": [{"public_key": "peer-key", "endpoint": {"host": "engage.cloudflareclient.com:2408"}}]
++              }
++            }
++        """.trimIndent()
++        val device = UralWarp.parseRegistration(response, "private-key", "public-key")
++        assertEquals("private-key", device.privateKey)
++        assertEquals("public-key", device.publicKey)
++        assertEquals("peer-key", device.peerPublicKey)
++        assertEquals("1,2,3", device.reserved)
++        assertEquals("172.16.0.2/32,2606:4700:110::1/128", device.address)
++        assertEquals("engage.cloudflareclient.com", device.endpointHost)
++        assertEquals(2408, device.endpointPort)
++    }
++
++    @Test
++    fun fallsBackToDefaultEndpoint() {
++        val response = """
++            {
++              "config": {
++                "client_id": "AQID",
++                "interface": {"addresses": {"v4": "172.16.0.3"}},
++                "peers": [{"public_key": "peer-key"}]
++              }
++            }
++        """.trimIndent()
++        val device = UralWarp.parseRegistration(response, "private-key", "public-key")
++        assertEquals("engage.cloudflareclient.com", device.endpointHost)
++        assertEquals(2408, device.endpointPort)
++        assertEquals("172.16.0.3/32", device.address)
++    }
++}
