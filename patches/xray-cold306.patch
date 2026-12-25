@@ -1,0 +1,110 @@
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralColdCheckActivity.kt
+@@ -0,0 +1,107 @@
++package com.v2ray.ang.ui.main
++
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Context
++import android.net.ConnectivityManager
++import android.net.NetworkCapabilities
++import android.os.SystemClock
++import androidx.compose.runtime.*
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.unit.dp
++import com.v2ray.ang.ui.base.BaseComponentActivity
++import com.v2ray.ang.handler.MmkvManager
++import kotlinx.coroutines.*
++import okhttp3.*
++import java.net.InetAddress
++import java.net.InetSocketAddress
++import java.net.Proxy
++import java.util.concurrent.TimeUnit
++
++class UralColdCheckActivity : BaseComponentActivity() {
++    @Composable override fun ScreenContent() {
++        var url by remember { mutableStateOf("https://www.wikipedia.org/") }
++        var label by remember { mutableStateOf("") }
++        var report by remember { mutableStateOf("") }
++        var busy by remember { mutableStateOf(false) }
++        val scope = rememberCoroutineScope()
++        Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState())) {
++            Text("Первый запрос через VPN", style = MaterialTheme.typography.titleLarge)
++            Text("VPN должен быть включён. Укажи одну и ту же страницу во всех четырёх опытах. Новый HTTP-клиент исключает повторное использование соединения; кэш DNS Android и ядра не очищается.")
++            OutlinedTextField(value=url, onValueChange={url=it}, label={Text("HTTPS-адрес")}, enabled=!busy)
++            OutlinedTextField(value=label, onValueChange={label=it}, label={Text("Метка: сеть A/B, FakeDNS/DNS профиля")}, enabled=!busy)
++            Button(enabled=!busy,onClick={
++                busy=true
++                val target=url; val note=label
++                scope.launch {
++                    report=withContext(Dispatchers.IO) { UralColdRequest.run(applicationContext,target,note) }
++                    busy=false
++                }
++            }) { Text(if(busy) "Измеряем…" else "Измерить первый и повторный запрос") }
++            TextButton(enabled=report.isNotEmpty(),onClick={
++                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
++                    .setPrimaryClip(ClipData.newPlainText("UralVPN diagnostic",report))
++            }) { Text("Скопировать отчёт") }
++            Text(report)
++            TextButton(onClick={finish()}) { Text("Назад") }
++        }
++    }
++}
++
++internal object UralColdRequest {
++    fun run(context: Context, raw: String, note: String): String {
++        val url=runCatching { Request.Builder().url(raw.trim()).build().url }.getOrNull()
++            ?: return "Некорректный адрес"
++        if(url.scheme!="https" || url.username.isNotEmpty() || url.password.isNotEmpty()) return "Нужен HTTPS-адрес без логина и пароля"
++        val cm=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
++        val network=cm.activeNetwork
++        if(cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)!=true)
++            return "Сначала включи VPN. Измерение не выполнялось."
++        val physical=cm.allNetworks.mapNotNull { n -> cm.getNetworkCapabilities(n)?.let { c ->
++            if(!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) null
++            else when { c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)->"Wi-Fi"; c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)->"Mobile"; else->"Other" }
++        }}.distinct().joinToString()
++        val profile=MmkvManager.getSelectServer()?.let { MmkvManager.decodeServerConfig(it)?.remarks }.orEmpty()
++        val lines=java.util.Collections.synchronizedList(mutableListOf<String>())
++        val listener=object: EventListener() {
++            var start=0L
++            fun event(text:String) { lines.add("${(SystemClock.elapsedRealtimeNanos()-start)/1_000_000} ms | $text") }
++            override fun callStart(call:Call) {start=SystemClock.elapsedRealtimeNanos();event("start")}
++            override fun dnsStart(call:Call,domainName:String) { event("app DNS start") }
++            override fun dnsEnd(call:Call,domainName:String,inetAddressList:List<InetAddress>) {
++                event("app DNS end: "+inetAddressList.joinToString { if(it.address.size==16) "IPv6" else if((it.address[0].toInt() and 255)==198 && (it.address[1].toInt() and 254)==18) "FakeIP" else "IPv4" })
++            }
++            override fun connectStart(call:Call,inetSocketAddress:InetSocketAddress,proxy:Proxy) {event("TCP start (logical destination)")}
++            override fun connectEnd(call:Call,inetSocketAddress:InetSocketAddress,proxy:Proxy,protocol:Protocol?) {event("TCP end")}
++            override fun secureConnectStart(call:Call) {event("TLS start")}
++            override fun secureConnectEnd(call:Call,handshake:Handshake?) {event("TLS end")}
++            override fun responseHeadersStart(call:Call) {event("response headers start")}
++            override fun responseHeadersEnd(call:Call,response:Response) {event("HTTP ${response.code}")}
++            override fun callEnd(call:Call) {event("end")}
++            override fun callFailed(call:Call,ioe:java.io.IOException) {event("failed: "+ioe.javaClass.simpleName)}
++        }
++        val client=OkHttpClient.Builder().proxy(Proxy.NO_PROXY).eventListener(listener)
++            .cache(null).retryOnConnectionFailure(false).followRedirects(false)
++            .connectTimeout(15,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
++            .callTimeout(25,TimeUnit.SECONDS).build()
++        return try {
++            repeat(2) { index ->
++                lines.add(if(index==0) "FIRST (new HTTP connection)" else "REPEAT (reuse permitted)")
++                val request=Request.Builder().url(url).header("Cache-Control","no-cache, no-store").build()
++                try {
++                    client.newCall(request).execute().use { response ->
++                        val byte=response.body?.byteStream()?.read()
++                        listener.event(if(byte==null || byte<0) "body empty" else "first body byte")
++                    }
++                } catch(e:Exception) {lines.add("ERROR "+e.javaClass.simpleName)}
++            }
++            val unchanged=cm.activeNetwork==network
++            "UralVPN test306\nUTC: ${java.time.Instant.now()}\nCase: ${note.take(120)}\nNetwork: $physical\nProfile: $profile\nHost: ${url.host}\nNetwork unchanged: $unchanged\n"+
++                "Times are elapsed from start of each request. App DNS and logical TCP are measured; internal Xray DNS and physical proxy handshake are NOT separately measured. Per-app routing may bypass VPN.\n"+lines.joinToString("\n")
++        } finally {client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()}
++    }
++}
