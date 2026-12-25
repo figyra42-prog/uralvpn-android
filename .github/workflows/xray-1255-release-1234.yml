@@ -679,6 +679,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" delivery/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "UralVPN $VERSION_NAME" --notes-file build/release-notes/1.2.34.md
+            --title "UralVPN $VERSION_NAME" --notes-file "$RUNNER_TEMP/uralvpn-release-notes.md"
           gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets,url --jq '{isDraft,url,assets:[.assets[].name]}'
 
