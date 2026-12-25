@@ -70,15 +70,17 @@ object UralRuleLocations {
         if (probes.isNotEmpty()) {
             // A core exposes one observatory feature. Extend the existing kind,
             // preserving the panel's probe settings and selectors.
-            val key = if (root.has("burstObservatory")) "burstObservatory" else "observatory"
-            val obs = root.getAsJsonObject(key) ?: JsonObject().also {
-                it.addProperty("probeUrl", "https://www.gstatic.com/generate_204")
-                it.addProperty("probeInterval", "30s")
-                it.addProperty("enableConcurrency", true)
-                root.add(key, it)
+            val keys = listOf("observatory", "burstObservatory").filter { root.get(it)?.isJsonObject == true }.ifEmpty { listOf("observatory") }
+            for (key in keys) {
+                val obs = root.getAsJsonObject(key) ?: JsonObject().also {
+                    it.addProperty("probeUrl", "https://www.gstatic.com/generate_204")
+                    it.addProperty("probeInterval", "30s")
+                    it.addProperty("enableConcurrency", true)
+                    root.add(key, it)
+                }
+                val selectors = obs.getAsJsonArray("subjectSelector") ?: JsonArray().also { obs.add("subjectSelector", it) }
+                probes.forEach { tag -> if (selectors.none { it.asString == tag }) selectors.add(tag) }
             }
-            val selectors = obs.getAsJsonArray("subjectSelector") ?: JsonArray().also { obs.add("subjectSelector", it) }
-            probes.forEach { tag -> if (selectors.none { it.asString == tag }) selectors.add(tag) }
         }
     }
 
