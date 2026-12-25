@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$GITHUB_WORKSPACE"
+package=app.uralvpn.next
+mkdir -p baseline
+gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/940110404" > baseline/UralVPN-universal.apk
+adb install baseline/UralVPN-universal.apk
+before=$(adb shell dumpsys package "$package" | tr -d '\r')
+grep -Fq 'versionCode=4001306 ' <<<"$before"
+install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
+test -n "$install_time"
+adb install -r delivery/UralVPN-universal.apk
+after=$(adb shell dumpsys package "$package" | tr -d '\r')
+grep -Fq 'versionCode=4001308 ' <<<"$after"
+grep -Fq "firstInstallTime=$install_time" <<<"$after"
+echo 'Android accepted test308 (4001308) as an in-place update of test306 (4001306).'
+
+adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
+adb logcat -c
+adb shell am start -W -n "$package/com.v2ray.ang.ui.main.MainActivity"
+sleep 4
+assert_running() {
+  pid=$(adb shell pidof "$package" | tr -d '\r')
+  if [ -z "$pid" ]; then
+    echo "App process is not running: $1"
+    adb logcat -d -s AndroidRuntime:E
+    exit 1
+  fi
+  echo "App process remains alive: $1 (pid $pid)"
+}
+assert_running launch
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+sleep 3
+assert_running landscape
+adb shell settings put system user_rotation 0
+sleep 2
+assert_running portrait
+if adb logcat -d -s AndroidRuntime:E | grep -q 'FATAL EXCEPTION'; then
+  adb logcat -d -s AndroidRuntime:E
+  exit 1
+fi
+echo 'Main screen survived launch and portrait/landscape rotation.'
