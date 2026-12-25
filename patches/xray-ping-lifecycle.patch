@@ -203,3 +203,72 @@ new file mode 100644
 +        assertNull(config.outbounds.first().mux)
 +    }
 +}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
+@@ -37,7 +37,7 @@
+ 
+     internal data class Answer(val ok: Boolean, val ips: List<String>)
+ 
+-    private data class Provider(
++    internal data class Provider(
+         val a: CompletableFuture<Answer>,
+         val aaaa: CompletableFuture<Answer>,
+     )
+@@ -108,7 +108,7 @@
+             )
+         }
+ 
+-    private fun awaitDoh(providers: List<Provider>, deadline: Long, overallDeadline: Long): List<String>? {
++    internal fun awaitDoh(providers: List<Provider>, deadline: Long, overallDeadline: Long): List<String>? {
+         val pending = mutableListOf<Triple<Provider, Int, CompletableFuture<Answer>>>()
+         for (provider in providers) {
+             pending.add(Triple(provider, 0, provider.a))
+@@ -126,7 +126,7 @@
+                 if (!item.third.isDone) continue
+                 val answer = runCatching { item.third.getNow(Answer(false, emptyList())) }.getOrNull()
+                 iterator.remove()
+-                if (answer != null && answer.ok) {
++                if (answer != null && answer.ok && answer.ips.isNotEmpty()) {
+                     first = item to answer
+                     break
+                 }
+@@ -134,7 +134,12 @@
+             if (first != null) break
+         }
+         if (first == null) {
+-            if (providers.all { it.a.isDone && it.aaaa.isDone }) {
++            val responded = providers.any { provider ->
++                listOf(provider.a, provider.aaaa).any { future ->
++                    future.isDone && runCatching { future.getNow(Answer(false, emptyList())).ok }.getOrDefault(false)
++                }
++            }
++            if (!responded && providers.all { it.a.isDone && it.aaaa.isDone }) {
+                 dohDownUntil = System.currentTimeMillis() + DOH_REST_MS
+             }
+             return null
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsResolverTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsResolverTest.kt
+new file mode 100644
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsResolverTest.kt
+@@ -0,0 +1,20 @@
++package com.v2ray.ang.handler
++
++import java.util.concurrent.CompletableFuture
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class UralDnsResolverTest {
++    @Test
++    fun emptyAnswerCannotWinTheRaceAgainstAnotherProvidersAddress() {
++        fun answer(ok: Boolean, vararg ips: String) =
++            CompletableFuture.completedFuture(UralDnsResolver.Answer(ok, ips.toList()))
++        val emptyProvider = UralDnsResolver.Provider(answer(true), answer(true))
++        val workingProvider = UralDnsResolver.Provider(answer(true, "203.0.113.7"), answer(false))
++        val deadline = System.nanoTime() + 1_000_000_000L
++        assertEquals(
++            listOf("203.0.113.7"),
++            UralDnsResolver.awaitDoh(listOf(emptyProvider, workingProvider), deadline, deadline),
++        )
++    }
++}
