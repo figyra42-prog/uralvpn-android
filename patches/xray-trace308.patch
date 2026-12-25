@@ -1,0 +1,43 @@
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralCoreTrace.kt
+@@ -0,0 +1,40 @@
++package com.v2ray.ang.handler
++
++import android.content.Context
++import com.google.gson.JsonObject
++import java.io.File
++import java.io.RandomAccessFile
++
++/** Explicit, local-only diagnostic logging. Requires core reload after toggling. */
++object UralCoreTrace {
++    private const val KEY = "pref_uralvpn_core_trace_enabled"
++    fun enabled(): Boolean = MmkvManager.decodeSettingsBool(KEY, false)
++    private fun file(context: Context) = File(context.filesDir, "uralvpn-core-trace.log")
++    fun setEnabled(context: Context, enabled: Boolean) {
++        if (enabled) file(context).writeText("")
++        MmkvManager.encodeSettings(KEY, enabled)
++    }
++    fun apply(root: JsonObject, context: Context) {
++        if (!enabled()) return
++        val log = root.get("log")?.takeIf { it.isJsonObject }?.asJsonObject
++            ?: JsonObject().also { root.add("log", it) }
++        log.addProperty("loglevel", "debug")
++        log.addProperty("error", file(context).absolutePath)
++        log.addProperty("access", "none")
++        log.addProperty("dnsLog", true)
++        log.remove("disabled")
++    }
++    fun report(context: Context): String {
++        val f=file(context)
++        if(!f.exists()) return "Журнал ещё не создан. Включи запись и переподключи VPN."
++        return RandomAccessFile(f,"r").use { input ->
++            val length=input.length()
++            val start=(length-131072L).coerceAtLeast(0L)
++            input.seek(start)
++            val bytes=ByteArray((length-start).toInt()); input.readFully(bytes)
++            val text=String(bytes,Charsets.UTF_8)
++            "UralVPN core trace test308\nUTC: ${java.time.Instant.now()}\nEnabled: ${enabled()}\n"+
++                (if(start>0) text.substringAfter('\n') else text)
++        }
++    }
++}
