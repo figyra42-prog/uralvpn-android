@@ -58,12 +58,14 @@ time.sleep(2)
 assert any(n.get('checked')=='true' for n in tree().iter('node')), 'Picker selection lost on rotation'
 adb('shell','settings','put','system','user_rotation','0')
 time.sleep(1)
-adb('shell','input','keyevent','4')
+tap('Back')  # close the search field
+tap('Back')  # finish the picker and return its selection
 time.sleep(1)
 find('Selected: 1')
 assert 'com.android.settings' in ET.tostring(tree(), encoding='unicode')
 assert find('Save').get('enabled')=='false', 'routeOnly missing must prevent save'
 # The switch has a localized accessible name, unlike the explanatory label.
+find('Enable routeOnly', True)
 switch=next(n for n in tree().iter('node') if n.get('content-desc')=='Enable routeOnly')
 tap_node(switch)
 for _ in range(12):
