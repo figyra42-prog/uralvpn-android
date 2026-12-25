@@ -694,6 +694,16 @@ jobs:
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
           script: bash "$GITHUB_WORKSPACE/build/scripts/check-1234-test304.sh"
 
+      - name: Upload verified test APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: UralVPN-test304
+          path: |
+            delivery/*.apk
+            delivery/SHA256SUMS.txt
+          compression-level: 0
+          retention-days: 7
+
       - name: Save verified files in an unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
