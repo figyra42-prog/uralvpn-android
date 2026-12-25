@@ -109,7 +109,7 @@
  import android.net.NetworkCapabilities
  import android.net.NetworkRequest
  import com.v2ray.ang.AppConfig
-@@ -27,12 +28,14 @@
+@@ -27,12 +28,15 @@
      private val connectivity: ConnectivityManager,
      private val onUnderlyingNetworksChanged: (Array<Network>?) -> Unit,
      private val onHandover: () -> Unit,
@@ -120,11 +120,12 @@
      }
  
      private var upstream: Network? = null
++    private var hadNetwork = false
 +    private var linkState: UralNetworkLinkState? = null
      private var handoverJob: Job? = null
      private var registered = false
  
-@@ -49,6 +52,7 @@
+@@ -49,6 +53,7 @@
      private val request by lazy {
          NetworkRequest.Builder()
              .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -132,27 +133,27 @@
              .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
              .build()
      }
-@@ -57,6 +61,7 @@
+@@ -57,18 +62,39 @@
          override fun onAvailable(network: Network) {
              val previous = upstream
              upstream = network
 +            if (previous != network) linkState = null
              onUnderlyingNetworksChanged(arrayOf(network))
-             if (previous != null && previous != network) {
+-            if (previous != null && previous != network) {
++            if (hadNetwork && previous != network) {
                  scheduleHandover(network)
-@@ -64,11 +69,30 @@
-         }
- 
-         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
--            // it's a good idea to refresh capabilities
--            onUnderlyingNetworksChanged(arrayOf(network))
++            }
++            hadNetwork = true
++        }
++
++        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
 +            if (network == upstream) onUnderlyingNetworksChanged(arrayOf(network))
 +        }
 +
 +        override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
 +            if (network != upstream) return
 +            val now = UralNetworkLinkState(
-+                link.linkAddresses.map { it.toString() }.toSet(),
++                link.linkAddresses.filterNot { it.address.isLinkLocalAddress }.map { it.toString() }.toSet(),
 +                link.dnsServers.mapNotNull { it.hostAddress }.toSet(),
 +            )
 +            val before = linkState
@@ -161,9 +162,14 @@
 +                UralLinkChange.ADDRESS -> scheduleHandover(network)
 +                UralLinkChange.DNS -> onDnsChanged()
 +                UralLinkChange.NONE -> Unit
-+            }
+             }
          }
  
+-        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+-            // it's a good idea to refresh capabilities
+-            onUnderlyingNetworksChanged(arrayOf(network))
+-        }
+-
          override fun onLost(network: Network) {
 +            // A late loss callback for the old network must not clear the new one.
 +            if (network != upstream) return
@@ -173,15 +179,16 @@
              onUnderlyingNetworksChanged(null)
          }
      }
-@@ -93,6 +117,7 @@
+@@ -93,6 +119,8 @@
          handoverJob?.cancel()
          handoverJob = null
          upstream = null
 +        linkState = null
++        hadNetwork = false
          if (!registered) return
          registered = false
          try {
-@@ -108,7 +133,7 @@
+@@ -108,7 +136,7 @@
          handoverJob = CoroutineScope(Dispatchers.IO).launch {
              try {
                  delay(HANDOVER_DEBOUNCE_MS)
