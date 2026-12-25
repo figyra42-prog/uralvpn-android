@@ -41,7 +41,7 @@
  
      fun apply(root: JsonObject) {
          if (MmkvManager.decodeSettingsString(
-@@ -119,12 +151,14 @@
+@@ -119,12 +151,15 @@
          val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
          val result = mutableMapOf<String, List<String>>()
          val missing = mutableListOf<String>()
@@ -51,6 +51,7 @@
              loadCacheLocked()
 -            val fresh = cacheAt > 0L && now - cacheAt <= CACHE_TTL_MS
 +            val fresh = cacheAt > 0L && now >= cacheAt && now - cacheAt <= CACHE_TTL_MS
++            if (!fresh) cache.clear()
              for (host in hosts) {
                  val cached = cache[host]
 -                if (!cached.isNullOrEmpty()) result[host] = UralDnsResolver.sortIps(cached, preferIpv6)
@@ -58,7 +59,7 @@
                  if (!fresh || cached.isNullOrEmpty()) missing.add(host)
              }
          }
-@@ -132,13 +166,14 @@
+@@ -132,13 +167,14 @@
          val fresh = resolveFresh(missing, preferIpv6)
          if (fresh.isNotEmpty()) {
              synchronized(lock) {
