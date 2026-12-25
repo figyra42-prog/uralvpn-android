@@ -1,0 +1,204 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -25,7 +25,6 @@
+ import com.v2ray.ang.handler.UralSubscriptionDns
+ import com.v2ray.ang.handler.UralUserRouting
+ import com.v2ray.ang.handler.UralWarp
+-import com.v2ray.ang.util.HttpUtil
+ import com.v2ray.ang.util.JsonUtil
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.PackageUidResolver
+@@ -87,6 +86,7 @@
+                 return buildV2rayCustomConfig(configContext)
+             }
+             val v2rayConfig = buildUnifiedConfig(configContext)
++            v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
+             postProcessForSpeedtest(v2rayConfig)
+ 
+             return toConfigResult(configContext, v2rayConfig)
+@@ -268,7 +268,6 @@
+         )
+ 
+         applyObservability(v2rayConfig, balancerStrategies)
+-        resolveOutboundDomainsToHosts(v2rayConfig)
+ 
+         return v2rayConfig
+     }
+@@ -495,14 +494,11 @@
+     /**
+      * Trim runtime sections that are not needed for latency testing.
+      */
+-    private fun postProcessForSpeedtest(v2rayConfig: V2rayConfig) {
+-        v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
++    internal fun postProcessForSpeedtest(v2rayConfig: V2rayConfig) {
+         v2rayConfig.inbounds.clear()
+         v2rayConfig.routing.rules.clear()
+-        v2rayConfig.dns = null
+-        v2rayConfig.fakedns = null
++        // DNS, static endpoint hosts and FakeDNS must match the runtime profile.
+         v2rayConfig.stats = null
+-        v2rayConfig.policy = null
+         v2rayConfig.outbounds.forEach { key -> key.mux = null }
+     }
+ 
+@@ -510,10 +506,13 @@
+      * Serialize a runtime configuration into a standard result object.
+      */
+     private fun toConfigResult(configContext: CoreConfigContext, v2rayConfig: V2rayConfig): ConfigResult {
++        val json = JsonUtil.parseString(JsonUtil.toJson(v2rayConfig))?.asJsonObject
++            ?: error("Failed to serialize runtime configuration")
++        UralEndpointHosts.apply(json)
+         return ConfigResult(
+             status = true,
+             guid = configContext.guid,
+-            content = JsonUtil.toJsonPretty(v2rayConfig) ?: ""
++            content = JsonUtil.toJsonPretty(json) ?: ""
+         )
+     }
+ 
+@@ -1128,54 +1127,6 @@
+ 
+ 
+     /**
+-     * Resolve outbound domains to IPs and write resolved hosts to DNS map.
+-     */
+-    private fun resolveOutboundDomainsToHosts(v2rayConfig: V2rayConfig) {
+-        if (MmkvManager.decodeSettingsString(AppConfig.PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD, AppConfig.DEFAULT_OUTBOUND_DOMAIN_RESOLVE_METHOD) != "1") {
+-            return
+-        }
+-
+-        val proxyOutboundList = v2rayConfig.getAllProxyOutbound()
+-        val dns = v2rayConfig.dns ?: return
+-        val newHosts = dns.hosts?.toMutableMap() ?: mutableMapOf()
+-        val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
+-
+-        for (item in proxyOutboundList) {
+-            val domain = item.getServerAddress()
+-            if (domain.isNullOrEmpty()) {
+-                continue
+-            }
+-
+-            if (newHosts.containsKey(domain)) {
+-                item.ensureSockopt().domainStrategy = "UseIP"
+-                item.ensureSockopt().happyEyeballs = V2rayConfig.OutboundBean.StreamSettingsBean.HappyEyeballsBean(
+-                    prioritizeIPv6 = preferIpv6,
+-                    interleave = 2
+-                )
+-                continue
+-            }
+-
+-            val resolvedIps = HttpUtil.resolveHostToIP(domain, preferIpv6)
+-            if (resolvedIps.isNullOrEmpty()) {
+-                continue
+-            }
+-
+-            item.ensureSockopt().domainStrategy = "UseIP"
+-            item.ensureSockopt().happyEyeballs = V2rayConfig.OutboundBean.StreamSettingsBean.HappyEyeballsBean(
+-                prioritizeIPv6 = preferIpv6,
+-                interleave = 2
+-            )
+-            newHosts[domain] = if (resolvedIps.size == 1) {
+-                resolvedIps[0]
+-            } else {
+-                resolvedIps
+-            }
+-        }
+-
+-        dns.hosts = newHosts
+-    }
+-
+-    /**
+      * Convert one profile object into one outbound object.
+      */
+     private fun convertProfile2Outbound(profileItem: ProfileItem): V2rayConfig.OutboundBean? {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+@@ -107,12 +107,11 @@
+     }
+ 
+     /**
+-     * Keeps the address family the app prefers; an IPv6 answer next to a working IPv4
+-     * address must never be dialed for a server endpoint.
++     * Prefer an address family without removing the other family's fallback.
++     * Happy Eyeballs can recover when the preferred family is unreachable.
+      */
+     internal fun preferredAddresses(ips: List<String>, preferIpv6: Boolean): List<String> {
+-        val preferred = ips.filter { (':' in it) == preferIpv6 }
+-        return if (preferred.isNotEmpty()) preferred else ips
++        return UralDnsResolver.sortIps(ips, preferIpv6)
+     }
+ 
+     private fun resolve(hosts: Collection<String>): Map<String, List<String>> {
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+@@ -32,7 +32,7 @@
+             preferIpv6 = false,
+         )
+         val hosts = root.getAsJsonObject("dns").getAsJsonObject("hosts")
+-        assertEquals("203.0.113.7", hosts.get("node.example.net").asString)
++        assertEquals(listOf("203.0.113.7", "2001:db8::7"), hosts.getAsJsonArray("node.example.net").map { it.asString })
+         val proxy = root.getAsJsonArray("outbounds").first().asJsonObject
+         val sockopt = proxy.getAsJsonObject("streamSettings").getAsJsonObject("sockopt")
+         assertEquals("UseIP", sockopt.get("domainStrategy").asString)
+@@ -45,13 +45,13 @@
+     }
+ 
+     @Test
+-    fun keepsOnlyPreferredFamilyAndRacesSameFamilyAddresses() {
++    fun retainsFallbackFamilyAndRacesSameFamilyAddresses() {
+         assertEquals(
+-            listOf("203.0.113.7"),
++            listOf("203.0.113.7", "2001:db8::7"),
+             UralEndpointHosts.preferredAddresses(listOf("203.0.113.7", "2001:db8::7"), preferIpv6 = false),
+         )
+         assertEquals(
+-            listOf("2001:db8::7"),
++            listOf("2001:db8::7", "203.0.113.7"),
+             UralEndpointHosts.preferredAddresses(listOf("203.0.113.7", "2001:db8::7"), preferIpv6 = true),
+         )
+         assertEquals(
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProbeDnsPreservationTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProbeDnsPreservationTest.kt
+new file mode 100644
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProbeDnsPreservationTest.kt
+@@ -0,0 +1,37 @@
++package com.v2ray.ang.core
++
++import com.google.gson.Gson
++import com.v2ray.ang.dto.V2rayConfig
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Assertions.assertSame
++import org.junit.jupiter.api.Test
++
++class ProbeDnsPreservationTest {
++    @Test
++    fun lightweightProbeKeepsProfileDnsAndEndpointHosts() {
++        val config = Gson().fromJson(
++            """{
++              "log":{"loglevel":"warning"},
++              "inbounds":[{"tag":"socks","port":10808,"protocol":"socks"}],
++              "outbounds":[{"tag":"proxy","protocol":"freedom","mux":{"enabled":true}}],
++              "routing":{"rules":[]},
++              "dns":{"hosts":{"node.example.net":"203.0.113.7"},"servers":["1.1.1.1"]},
++              "fakedns":[{"ipPool":"198.18.0.0/15","poolSize":65535}],
++              "policy":{"system":{"statsOutboundUplink":true}},
++              "stats":{}
++            }""", V2rayConfig::class.java
++        )
++        val dns = config.dns
++        val fake = config.fakedns
++        val policy = config.policy
++        CoreConfigManager.postProcessForSpeedtest(config)
++        assertSame(dns, config.dns)
++        assertSame(fake, config.fakedns)
++        assertSame(policy, config.policy)
++        assertEquals("203.0.113.7", config.dns?.hosts?.get("node.example.net"))
++        assertEquals(0, config.inbounds.size)
++        assertNull(config.stats)
++        assertNull(config.outbounds.first().mux)
++    }
++}
