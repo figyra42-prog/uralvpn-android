@@ -20,17 +20,17 @@
 +package com.v2ray.ang.handler
 +
 +import com.google.gson.JsonParser
-+import org.junit.Assert.*
-+import org.junit.Test
++import org.junit.jupiter.api.Assertions.*
++import org.junit.jupiter.api.Test
 +
 +class UralTunRoutingTest {
 +    @Test fun customProfileOverridesIncludeFutureTunInbound() {
 +        val root = JsonParser.parseString("""{"inbounds":[{"tag":"socks"},{"tag":"http"},{"tag":"dns-in"},{"tag":"cdn-loop"}]}""").asJsonObject
 +        val tags=UralUserRouting.userInboundTags(root)
-+        assertTrue("Future browser TUN must match site override", "tun" in tags)
-+        assertTrue("Existing SOCKS path must still match", "socks" in tags)
-+        assertTrue("Existing HTTP path must still match", "http" in tags)
-+        assertFalse("Internal loop must not match user rule", "cdn-loop" in tags)
++        assertTrue("tun" in tags)
++        assertTrue("socks" in tags)
++        assertTrue("http" in tags)
++        assertFalse("cdn-loop" in tags)
 +    }
 +    @Test fun missingInboundsStillMatchesTunAddedLater() {
 +        assertEquals(listOf("tun"), UralUserRouting.userInboundTags(JsonParser.parseString("{}").asJsonObject))
