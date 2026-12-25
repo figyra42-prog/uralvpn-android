@@ -1,0 +1,84 @@
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralColdCheckActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralColdCheckActivity.kt
+@@ -31,7 +31,7 @@
+         val scope = rememberCoroutineScope()
+         Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState())) {
+             Text("Первый запрос через VPN", style = MaterialTheme.typography.titleLarge)
+-            Text("VPN должен быть включён. Укажи одну и ту же страницу во всех четырёх опытах. Новый HTTP-клиент исключает повторное использование соединения; кэш DNS Android и ядра не очищается.")
++            Text("Переподключи VPN после установки. Запрос идёт через локальный прокси ядра. Укажи одну и ту же страницу во всех четырёх опытах. Новый HTTP-клиент исключает повторное использование соединения; кэш DNS ядра не очищается. FakeDNS/TUN браузера этим тестом не проверяется.")
+             OutlinedTextField(value=url, onValueChange={url=it}, label={Text("HTTPS-адрес")}, enabled=!busy)
+             OutlinedTextField(value=label, onValueChange={label=it}, label={Text("Метка: сеть A/B, FakeDNS/DNS профиля")}, enabled=!busy)
+             Button(enabled=!busy,onClick={
+@@ -59,8 +59,8 @@
+         if(url.scheme!="https" || url.username.isNotEmpty() || url.password.isNotEmpty()) return "Нужен HTTPS-адрес без логина и пароля"
+         val cm=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+         val network=cm.activeNetwork
+-        if(cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)!=true)
+-            return "Сначала включи VPN. Измерение не выполнялось."
++        val proxyPort = com.v2ray.ang.handler.SettingsManager.diagnosticHttpPort()
++            ?: return "Переподключи VPN после установки этой сборки: активный порт ядра ещё не зарегистрирован."
+         val physical=cm.allNetworks.mapNotNull { n -> cm.getNetworkCapabilities(n)?.let { c ->
+             if(!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) null
+             else when { c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)->"Wi-Fi"; c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)->"Mobile"; else->"Other" }
+@@ -75,7 +75,7 @@
+             override fun dnsEnd(call:Call,domainName:String,inetAddressList:List<InetAddress>) {
+                 event("app DNS end: "+inetAddressList.joinToString { if(it.address.size==16) "IPv6" else if((it.address[0].toInt() and 255)==198 && (it.address[1].toInt() and 254)==18) "FakeIP" else "IPv4" })
+             }
+-            override fun connectStart(call:Call,inetSocketAddress:InetSocketAddress,proxy:Proxy) {event("TCP start (logical destination)")}
++            override fun connectStart(call:Call,inetSocketAddress:InetSocketAddress,proxy:Proxy) {event("TCP start (local core proxy)")}
+             override fun connectEnd(call:Call,inetSocketAddress:InetSocketAddress,proxy:Proxy,protocol:Protocol?) {event("TCP end")}
+             override fun secureConnectStart(call:Call) {event("TLS start")}
+             override fun secureConnectEnd(call:Call,handshake:Handshake?) {event("TLS end")}
+@@ -84,7 +84,13 @@
+             override fun callEnd(call:Call) {event("end")}
+             override fun callFailed(call:Call,ioe:java.io.IOException) {event("failed: "+ioe.javaClass.simpleName)}
+         }
+-        val client=OkHttpClient.Builder().proxy(Proxy.NO_PROXY).eventListener(listener)
++        val client=OkHttpClient.Builder().proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort)))
++            .proxyAuthenticator { _, response ->
++                val user=com.v2ray.ang.handler.SettingsManager.getSocksUsername()
++                val pass=com.v2ray.ang.handler.SettingsManager.getSocksPassword()
++                if(user==null || response.request.header("Proxy-Authorization")!=null) null
++                else response.request.newBuilder().header("Proxy-Authorization", Credentials.basic(user,pass.orEmpty())).build()
++            }.eventListener(listener)
+             .cache(null).retryOnConnectionFailure(false).followRedirects(false)
+             .connectTimeout(15,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
+             .callTimeout(25,TimeUnit.SECONDS).build()
+@@ -97,11 +103,11 @@
+                         val byte=response.body?.byteStream()?.read()
+                         listener.event(if(byte==null || byte<0) "body empty" else "first body byte")
+                     }
+-                } catch(e:Exception) {lines.add("ERROR "+e.javaClass.simpleName)}
++                } catch(e:Exception) {lines.add("ERROR (local core proxy/tunnel unavailable or request failed) "+e.javaClass.simpleName)}
+             }
+             val unchanged=cm.activeNetwork==network
+-            "UralVPN test306\nUTC: ${java.time.Instant.now()}\nCase: ${note.take(120)}\nNetwork: $physical\nProfile: $profile\nHost: ${url.host}\nNetwork unchanged: $unchanged\n"+
+-                "Times are elapsed from start of each request. App DNS and logical TCP are measured; internal Xray DNS and physical proxy handshake are NOT separately measured. Per-app routing may bypass VPN.\n"+lines.joinToString("\n")
++            "UralVPN test307\nUTC: ${java.time.Instant.now()}\nCase: ${note.take(120)}\nNetwork: $physical; path=local HTTP proxy\nProfile: $profile\nHost: ${url.host}\nNetwork unchanged: $unchanged\n"+
++                "Times are elapsed from start of each request. TCP is to local core proxy. CONNECT plus TLS includes tunnel setup and target resolution. Internal core DNS is not separately timed. FakeDNS/TUN browser path is NOT measured; profile routing rules still apply. No direct fallback.\n"+lines.joinToString("\n")
+         } finally {client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()}
+     }
+ }
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
+@@ -297,6 +297,7 @@
+     fun refreshRuntimeSocksPort(): Int? {
+         if (IsDynamicSocksPort()) {
+             runtimeSocksPort = generateRandomSocksPort()
++            MmkvManager.encodeSettings("pref_uralvpn_diagnostic_runtime_port", runtimeSocksPort!!.toString())
+             return runtimeSocksPort
+         }
+         return null
+@@ -314,6 +315,12 @@
+      * Get the HTTP port.
+      * @return The HTTP port.
+      */
++    fun diagnosticHttpPort(): Int? {
++        return if (IsDynamicSocksPort()) {
++            MmkvManager.decodeSettingsString("pref_uralvpn_diagnostic_runtime_port")?.toIntOrNull()?.takeIf { it in 1..65535 }
++        } else getHttpPort()
++    }
++
+     fun getHttpPort(): Int {
+         return getSocksPort() + if (Utils.isXray()) 0 else 1
+     }
