@@ -1,0 +1,40 @@
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralUserRouting.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralUserRouting.kt
+@@ -1,6 +1,8 @@
+-    private fun userInboundTags(root: JsonObject): List<String> {
+-        val inbounds = root.get("inbounds") as? JsonArray ?: return emptyList()
+-        return inbounds.mapNotNull { string(it, "tag") }
++    internal fun userInboundTags(root: JsonObject): List<String> {
++        // Custom JSON receives the Android TUN inbound later in CoreConfigManager.
++        // Include its tag now so user overrides also cover browser traffic.
++        val inbounds = root.get("inbounds") as? JsonArray
++        return (listOf("tun") + (inbounds?.mapNotNull { string(it, "tag") } ?: emptyList()))
+             .filter { it != AppConfig.TAG_DNS && it != CDN_LOOP_INBOUND }
+             .distinct()
+     }
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralTunRoutingTest.kt
+@@ -0,0 +1,23 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonParser
++import org.junit.Assert.*
++import org.junit.Test
++
++class UralTunRoutingTest {
++    @Test fun customProfileOverridesIncludeFutureTunInbound() {
++        val root = JsonParser.parseString("""{"inbounds":[{"tag":"socks"},{"tag":"http"},{"tag":"dns-in"},{"tag":"cdn-loop"}]}""").asJsonObject
++        val tags=UralUserRouting.userInboundTags(root)
++        assertTrue("Future browser TUN must match site override", "tun" in tags)
++        assertTrue("Existing SOCKS path must still match", "socks" in tags)
++        assertTrue("Existing HTTP path must still match", "http" in tags)
++        assertFalse("Internal loop must not match user rule", "cdn-loop" in tags)
++    }
++    @Test fun missingInboundsStillMatchesTunAddedLater() {
++        assertEquals(listOf("tun"), UralUserRouting.userInboundTags(JsonParser.parseString("{}").asJsonObject))
++    }
++    @Test fun existingTunIsNotDuplicated() {
++        val root=JsonParser.parseString("""{"inbounds":[{"tag":"tun"},{"tag":"socks"}]}""").asJsonObject
++        assertEquals(1,UralUserRouting.userInboundTags(root).count { it=="tun" })
++    }
++}
