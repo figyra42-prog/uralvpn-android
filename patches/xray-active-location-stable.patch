@@ -1,0 +1,181 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 21c7c42..ca375c2 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -29,6 +29,7 @@ import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.handler.SpeedtestManager
+ import com.v2ray.ang.handler.UralSimulation
++import com.v2ray.ang.handler.UralActiveOutboundTracker
+ import com.v2ray.ang.handler.UralSmartSelect
+ import com.v2ray.ang.helper.MessageHelper
+ import com.v2ray.ang.service.DialerNativeService
+@@ -61,8 +62,7 @@ object CoreServiceManager {
+     private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
+     private val mMsgReceive = ReceiveMessageHandler()
+     private var currentConfig: ProfileItem? = null
+-    @Volatile
+-    private var lastActiveOutboundTag: String? = null
++    private val activeOutboundTracker = UralActiveOutboundTracker()
+     private var processFinder: XrayProcessFinder? = null
+     private var browserDialer: IDialerService? = null
+     private var networkMonitor: NetworkMonitor? = null
+@@ -193,7 +193,7 @@ object CoreServiceManager {
+         }
+ 
+         currentConfig = config
+-        lastActiveOutboundTag = null
++        synchronized(activeOutboundTracker) { activeOutboundTracker.reset() }
+         var tunFd = vpnInterface?.fd ?: 0
+         val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
+         val dialerAddr = if (dialerMode != null) {
+@@ -496,6 +496,7 @@ object CoreServiceManager {
+             )
+         }
+ //        LogUtil.d(AppConfig.TAG, "Queried outbound traffic stats: $result")
++        synchronized(activeOutboundTracker) { activeOutboundTracker.update(result) }
+         return result
+     }
+ 
+@@ -747,23 +748,17 @@ object CoreServiceManager {
+                         val stats = queryAllOutboundTrafficStats()
+                         var uplink = 0L
+                         var downlink = 0L
+-                        val perTag = HashMap<String, Long>()
+                         stats.forEach { stat ->
+                             when (stat.direction) {
+                                 AppConfig.UPLINK -> uplink += stat.value
+                                 AppConfig.DOWNLINK -> downlink += stat.value
+                             }
+-                            val tag = stat.tag
+-                            if (tag != AppConfig.TAG_DIRECT && tag != AppConfig.TAG_BLOCKED && tag != "dns-out") {
+-                                perTag[tag] = (perTag[tag] ?: 0L) + stat.value
+-                            }
+                         }
+-                        val active = perTag.maxByOrNull { it.value }?.takeIf { it.value > 0L }?.key
+-                        if (active != null) lastActiveOutboundTag = active
++                        val active = synchronized(activeOutboundTracker) { activeOutboundTracker.activeTag }
+                         MessageHelper.sendMsg2UI(
+                             service,
+                             AppConfig.MSG_TRAFFIC_STATS,
+-                            TrafficCounters(uplink, downlink, lastActiveOutboundTag)
++                            TrafficCounters(uplink, downlink, active)
+                         )
+                     }
+                 }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralActiveOutboundTracker.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralActiveOutboundTracker.kt
+new file mode 100644
+index 0000000..ab51bb8
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralActiveOutboundTracker.kt
+@@ -0,0 +1,62 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.dto.OutboundTrafficStat
++
++/**
++ * UralVPN: picks the dominant proxy outbound from per-outbound traffic counters.
++ *
++ * Xray counts burst-observatory probes in outbound traffic stats too, so taking the
++ * max of one 2-second poll makes the active-location label jump between nodes and
++ * even show CDN probes while real traffic goes through a direct autopilot node.
++ * Scores decay with a half-life, small probe traffic is ignored, and a new node
++ * replaces the current one only after clearly overtaking it.
++ */
++internal class UralActiveOutboundTracker(
++    private val halfLifeMs: Double = 15_000.0,
++    private val minScoreBytes: Double = 8_192.0,
++    private val switchRatio: Double = 1.5,
++    private val floorBytes: Double = 256.0,
++) {
++    private val scores = HashMap<String, Double>()
++    private var updatedAt = 0L
++
++    var activeTag: String? = null
++        private set
++
++    fun reset() {
++        scores.clear()
++        updatedAt = 0L
++        activeTag = null
++    }
++
++    fun update(stats: List<OutboundTrafficStat>, nowMs: Long = System.currentTimeMillis()) {
++        if (updatedAt > 0L && nowMs > updatedAt) {
++            val decay = Math.pow(0.5, (nowMs - updatedAt) / halfLifeMs)
++            val iterator = scores.entries.iterator()
++            while (iterator.hasNext()) {
++                val entry = iterator.next()
++                val value = entry.value * decay
++                if (value < floorBytes) iterator.remove() else entry.setValue(value)
++            }
++        }
++        var added = 0L
++        for (stat in stats) {
++            val tag = stat.tag
++            if (tag.isEmpty() || tag == AppConfig.TAG_DIRECT || tag == AppConfig.TAG_BLOCKED || tag == "dns-out") {
++                continue
++            }
++            scores[tag] = (scores[tag] ?: 0.0) + stat.value
++            added += stat.value
++        }
++        updatedAt = nowMs
++        if (added <= 0L) return
++        val best = scores.maxByOrNull { it.value } ?: return
++        if (best.value < minScoreBytes) return
++        val current = activeTag
++        val currentScore = current?.let { scores[it] } ?: 0.0
++        if (current == null || current == best.key || currentScore <= 0.0 || best.value >= currentScore * switchRatio) {
++            activeTag = best.key
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralActiveOutboundTrackerTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralActiveOutboundTrackerTest.kt
+new file mode 100644
+index 0000000..9b33266
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralActiveOutboundTrackerTest.kt
+@@ -0,0 +1,42 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.dto.OutboundTrafficStat
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++
++class UralActiveOutboundTrackerTest {
++    private fun stat(tag: String, value: Long) = OutboundTrafficStat(tag, "uplink", value)
++
++    @Test
++    fun ignoresProbeSizedTraffic() {
++        val tracker = UralActiveOutboundTracker()
++        tracker.update(listOf(stat("auto-1", 600), stat("cdn-3", 900), stat("auto-2", 300)), 1_000L)
++        assertNull(tracker.activeTag)
++    }
++
++    @Test
++    fun sticksToDominantNodeAndIgnoresSmallJitter() {
++        val tracker = UralActiveOutboundTracker()
++        tracker.update(listOf(stat("auto-1", 50_000), stat("auto-2", 20_000)), 1_000L)
++        assertEquals("auto-1", tracker.activeTag)
++        // A small probe on another node must not replace the active node.
++        tracker.update(listOf(stat("auto-2", 5_000), stat("cdn-1", 1_000)), 3_000L)
++        assertEquals("auto-1", tracker.activeTag)
++        // A sustained majority on auto-2 eventually replaces auto-1.
++        tracker.update(listOf(stat("auto-2", 60_000)), 5_000L)
++        tracker.update(listOf(stat("auto-2", 60_000)), 7_000L)
++        assertEquals("auto-2", tracker.activeTag)
++    }
++
++    @Test
++    fun ignoresDirectAndBlockAndResets() {
++        val tracker = UralActiveOutboundTracker()
++        tracker.update(listOf(stat("direct", 100_000), stat("block", 100_000)), 1_000L)
++        assertNull(tracker.activeTag)
++        tracker.update(listOf(stat("auto-1", 50_000)), 2_000L)
++        assertEquals("auto-1", tracker.activeTag)
++        tracker.reset()
++        assertNull(tracker.activeTag)
++    }
++}
