@@ -538,6 +538,11 @@ func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, e
 	if url == "" {
 		url = "https://www.gstatic.com/generate_204"
 	}
+    minimumBody := int64(0)
+    if strings.HasSuffix(url, "#uralvpn-body=32768") {
+        minimumBody = 32768
+        url = strings.TrimSuffix(url, "#uralvpn-body=32768")
+    }
 	inst, release, err := acquireCore(ConfigureFileContent)
 	if err != nil {
 		return -1, err
@@ -571,8 +576,9 @@ func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, e
 		if err != nil {
 			return -1, err
 		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
+        readErr := readProbeBody(resp.Body, minimumBody)
+        _ = resp.Body.Close()
+        if readErr != nil { return -1, readErr }
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 			return -1, fmt.Errorf("invalid status: %s", resp.Status)
 		}
@@ -603,4 +609,14 @@ func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, e
 		return warm, nil
 	}
 	return first, nil
+}
+
+// A transfer check succeeds only after the requested body bytes arrive.
+func readProbeBody(body io.Reader, minimum int64) error {
+    if minimum > 0 {
+        _, err := io.CopyN(io.Discard, body, minimum)
+        return err
+    }
+    _, err := io.Copy(io.Discard, io.LimitReader(body, 65536))
+    return err
 }
