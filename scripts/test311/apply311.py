@@ -128,7 +128,7 @@ change(ui,'    val outboundTags = listOf("direct", "proxy", "block")','''    val
     var second by rememberSaveable(rule?.id) { mutableStateOf(UralRuleLocations.ids(rule?.outboundTag.orEmpty()).getOrNull(1).orEmpty()) }
     var third by rememberSaveable(rule?.id) { mutableStateOf(UralRuleLocations.ids(rule?.outboundTag.orEmpty()).getOrNull(2).orEmpty()) }
     val valid = (actionIndex != 3 || options.any { it.first == first && first.isNotEmpty() }) &&
-        (typeIndex != 2 || SettingsManager.canUseProcessRouting()) && values.isNotBlank()
+        (typeIndex != 2 || SettingsManager.canUseProcessRouting()) && values.split('\\n', ',', ' ').any { it.isNotBlank() }
 ''')
 change(ui,'        text = {\n            Column {','        text = {\n            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {')
 anchor='''                        actionIndex = actionOptions.indexOf(selected).coerceAtLeast(0)
