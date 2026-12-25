@@ -25,15 +25,35 @@ def find(label, scroll=False):
         found=nodes(label)
         if found:return found[0]
         if scroll:
-            adb('shell','input','swipe','500','1500','500','550','350')
+            size=list(map(int,re.findall(r'(\d+)x(\d+)', adb('shell','wm','size'))[-1]))
+            w,h=size
+            adb('shell','input','swipe',str(w//2),str(h*3//4),str(w//2),str(h//3),'350')
         time.sleep(.5)
     raise AssertionError('Missing UI node: '+label+'\n'+ET.tostring(tree(),encoding='unicode'))
 
 def tap(label, scroll=False):tap_node(find(label, scroll))
 
-pkg='app.uralvpn.next'
+def hide_keyboard():
+    state=adb('shell','dumpsys','input_method')
+    if 'mInputShown=true' in state or 'mIsInputViewShown=true' in state:
+        adb('shell','input','keyevent','4')
+        time.sleep(.5)
+
+def enabled(label):
+    root=tree()
+    parents={c:p for p in root.iter() for c in p}
+    n=nodes(label,root)[0]
+    while True:
+        if n.get('enabled')=='false':return False
+        if n.get('clickable')=='true':return True
+        if n not in parents:return True
+        n=parents[n]
+
+pkg='app.uralvpn.next' 
 adb('root')
 adb('wait-for-device')
+adb('shell','wm','size','720x1600')
+adb('shell','wm','density','320')
 adb('shell','am','force-stop',pkg)
 adb('shell','am','start','-W','-n',pkg+'/com.v2ray.ang.ui.routing.UralRulesActivity')
 time.sleep(2)
@@ -43,12 +63,13 @@ tap('Custom rule')
 edit=next(n for n in tree().iter('node') if n.get('class')=='android.widget.EditText')
 tap_node(edit)
 adb('shell','input','text','Picker312')
-adb('shell','input','keyevent','111')
-tap('Domains and sites')
+hide_keyboard()
+tap('Domains and sites', True)
 tap('Applications')
 tap('Choose applications')
 tap('Search')
 adb('shell','input','text','com.android.settings')
+hide_keyboard()
 time.sleep(1)
 tap('com.android.settings')
 # Confirm the picker retains its selection during activity recreation.
@@ -63,15 +84,15 @@ tap('Back')  # finish the picker and return its selection
 time.sleep(1)
 find('Selected: 1')
 assert 'com.android.settings' in ET.tostring(tree(), encoding='unicode')
-assert find('Save').get('enabled')=='false', 'routeOnly missing must prevent save'
+assert not enabled('Save'), 'routeOnly missing must prevent save'
 # The switch has a localized accessible name, unlike the explanatory label.
 find('Enable routeOnly', True)
 switch=next(n for n in tree().iter('node') if n.get('content-desc')=='Enable routeOnly')
 tap_node(switch)
 for _ in range(12):
-    if find('Save').get('enabled')=='true':break
+    if enabled('Save'):break
     time.sleep(.5)
-assert find('Save').get('enabled')=='true', 'routeOnly did not enable app-rule saving'
+assert enabled('Save'), 'routeOnly did not enable app-rule saving'
 tap('Save')
 find('Picker312', True)
 adb('shell','am','force-stop',pkg)
@@ -94,6 +115,7 @@ assert any(n.get('checked')=='true' and n.get('content-desc')=='Enable routeOnly
 tap('Choose applications')
 tap('Search')
 adb('shell','input','text','com.android.settings')
+hide_keyboard()
 time.sleep(1)
 assert any(n.get('checked')=='true' for n in tree().iter('node')), 'Saved packages were not passed back to picker'
 print('TEST312: app list, search, selection, rotation, routeOnly gate, save and reopen passed')
