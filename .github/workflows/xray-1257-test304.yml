@@ -535,7 +535,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-sticky-leastload.py" "$xray_build"
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-instance-dns.py" "$xray_build"
           gofmt -w "$xray_build/core/context.go" "$xray_build/transport/internet/dialer.go" "$xray_build/app/proxyman/outbound/handler.go" "$xray_build/proxy/freedom/freedom.go" libv2ray_ping.go libv2ray_ping_test.go
-          go test -race -count=1 -timeout 90s -v libv2ray_ping.go libv2ray_ping_test.go
+          python3 "$GITHUB_WORKSPACE/build/scripts/test-native-probes.py"
           gofmt -w "$xray_build/common/uraldirectdns" "$xray_build/app/dispatcher/default.go" "$xray_build/proxy/freedom/freedom.go" "$xray_build/app/router/strategy_leastload.go" ural_dns_experiment.go
           go mod tidy
           go test -v github.com/xtls/xray-core/common/uraldirectdns
