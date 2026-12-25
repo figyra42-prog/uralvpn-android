@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	corenet "github.com/xtls/xray-core/common/net"
 	core "github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/dns"
+	"github.com/xtls/xray-core/transport/internet"
 	_ "github.com/xtls/xray-core/main/distro/all"
 )
 
@@ -203,4 +205,19 @@ func TestProbeJanitorClosesBothCachesButKeepsReferencedCore(t *testing.T) {
 func TestTransferProbeRejectsShortBody(t *testing.T) {
     if readProbeBody(strings.NewReader("short"), 32768) == nil { t.Fatal("short body accepted") }
     if err := readProbeBody(strings.NewReader(strings.Repeat("a",32768)),32768); err != nil { t.Fatal(err) }
+}
+
+func TestSystemDialTracePreservesCallerCallbacks(t *testing.T) {
+    listener, err := net.Listen("tcp4", "127.0.0.1:0")
+    if err != nil { t.Fatal(err) }
+    defer listener.Close()
+    var starts atomic.Int32
+    ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+        ConnectStart: func(network, addr string) { starts.Add(1) },
+    })
+    dest := corenet.TCPDestination(corenet.IPAddress(net.ParseIP("127.0.0.1")), corenet.Port(listener.Addr().(*net.TCPAddr).Port))
+    conn, err := (&internet.DefaultSystemDialer{}).Dial(ctx, nil, dest, nil)
+    if err != nil { t.Fatal(err) }
+    defer conn.Close()
+    if starts.Load() != 1 { t.Fatalf("existing callback invoked %d times", starts.Load()) }
 }
