@@ -1,0 +1,105 @@
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+@@ -18,8 +18,40 @@
+     private val NON_PROXY_PROTOCOLS = setOf("freedom", "blackhole", "loopback", "dns")
+ 
+     private val lock = Any()
++    private var generation = 0L
++    private var networkKey: String? = null
+     private var cacheAt = 0L
+     private val cache = mutableMapOf<String, List<String>>()
++
++    fun observeNetwork(context: android.content.Context) {
++        val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
++            as? android.net.ConnectivityManager ?: return
++        val key = runCatching {
++            cm.allNetworks.filter { n ->
++                cm.getNetworkCapabilities(n)?.let {
++                    it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
++                        it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
++                } == true
++            }.map { n -> n.toString() + ":" + cm.getLinkProperties(n)?.dnsServers.orEmpty().joinToString() }
++                .sorted().joinToString("|")
++        }.getOrNull() ?: return
++        synchronized(lock) {
++            if (networkKey != key) {
++                networkKey = key
++                invalidateLocked()
++            }
++        }
++    }
++
++    fun invalidate() = synchronized(lock) { invalidateLocked() }
++
++    private fun invalidateLocked() {
++        generation++
++        cache.clear()
++        cacheAt = 0L
++        UralDnsResolver.resetNetwork()
++        saveCacheLocked()
++    }
+ 
+     fun apply(root: JsonObject) {
+         if (MmkvManager.decodeSettingsString(
+@@ -119,12 +151,14 @@
+         val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
+         val result = mutableMapOf<String, List<String>>()
+         val missing = mutableListOf<String>()
++        val startedGeneration: Long
+         synchronized(lock) {
++            startedGeneration = generation
+             loadCacheLocked()
+-            val fresh = cacheAt > 0L && now - cacheAt <= CACHE_TTL_MS
++            val fresh = cacheAt > 0L && now >= cacheAt && now - cacheAt <= CACHE_TTL_MS
+             for (host in hosts) {
+                 val cached = cache[host]
+-                if (!cached.isNullOrEmpty()) result[host] = UralDnsResolver.sortIps(cached, preferIpv6)
++                if (fresh && !cached.isNullOrEmpty()) result[host] = UralDnsResolver.sortIps(cached, preferIpv6)
+                 if (!fresh || cached.isNullOrEmpty()) missing.add(host)
+             }
+         }
+@@ -132,13 +166,14 @@
+         val fresh = resolveFresh(missing, preferIpv6)
+         if (fresh.isNotEmpty()) {
+             synchronized(lock) {
++                if (generation != startedGeneration) return emptyMap()
+                 cache.putAll(fresh)
+                 cacheAt = System.currentTimeMillis()
+                 saveCacheLocked()
+             }
+             result.putAll(fresh)
+         }
+-        return result
++        return synchronized(lock) { if (generation == startedGeneration) result else emptyMap() }
+     }
+ 
+     private fun resolveFresh(hosts: List<String>, preferIpv6: Boolean): Map<String, List<String>> =
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
+@@ -35,6 +35,8 @@
+     @Volatile
+     private var dohDownUntil = 0L
+ 
++    fun resetNetwork() { dohDownUntil = 0L }
++
+     internal data class Answer(val ok: Boolean, val ips: List<String>)
+ 
+     internal data class Provider(
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -134,6 +134,7 @@
+         )
+         UralFastDns.apply(json, UralFastDns.isEnabled())
+         UralSubscriptionDns.applyCustom(json, profile?.subscriptionId)
++        UralEndpointHosts.observeNetwork(configContext.context)
+         UralEndpointHosts.apply(json)
+ 
+         // Keep traffic statistics for the live speed display. The notification has its own
+@@ -507,6 +508,7 @@
+     private fun toConfigResult(configContext: CoreConfigContext, v2rayConfig: V2rayConfig): ConfigResult {
+         val json = JsonUtil.parseString(JsonUtil.toJson(v2rayConfig))?.asJsonObject
+             ?: error("Failed to serialize runtime configuration")
++        UralEndpointHosts.observeNetwork(configContext.context)
+         UralEndpointHosts.apply(json)
+         return ConfigResult(
+             status = true,
