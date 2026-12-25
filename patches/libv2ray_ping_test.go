@@ -86,6 +86,33 @@ func TestProbeDoesNotReplaceAnotherInstancesDNS(t *testing.T) {
 	check()
 }
 
+func TestProbeURLCannotBypassAnUnavailableOutbound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	configuration := `{"log":{"loglevel":"none"},"outbounds":[{"tag":"proxy","protocol":"blackhole"},{"tag":"direct","protocol":"freedom"}],"routing":{"rules":[{"type":"field","network":"tcp","outboundTag":"direct"}]}}`
+	inst, err := buildCore(configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		destination, err := corenet.ParseDestination(network + ":" + address)
+		if err != nil {
+			return nil, err
+		}
+		return core.Dial(probeOutboundContext(ctx, inst), inst, destination)
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 500 * time.Millisecond}
+	response, err := client.Get(server.URL)
+	if err == nil {
+		response.Body.Close()
+		t.Fatal("probe bypassed the unavailable outbound through a direct rule")
+	}
+}
+
 func TestProbeLateBuildIsClosedAndRetainsItsConcurrencySlot(t *testing.T) {
 	inst := newProbeTestCore(t, "127.0.0.1")
 	gate := make(chan struct{})
