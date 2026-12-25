@@ -718,6 +718,16 @@ jobs:
           fi
           printf '\nЕсли вашей сборки нет в списке, используйте полный APK.\n' >> "$RUNNER_TEMP/uralvpn-release-notes.md"
 
+      - name: Preserve signed APKs for UI validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: UralVPN-test312-candidate
+          path: |
+            delivery/*.apk
+            delivery/SHA256SUMS.txt
+          compression-level: 0
+          retention-days: 7
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
