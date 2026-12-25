@@ -199,3 +199,8 @@ func TestProbeJanitorClosesBothCachesButKeepsReferencedCore(t *testing.T) {
 		t.Fatal("janitor closed a core still used by a probe")
 	}
 }
+
+func TestTransferProbeRejectsShortBody(t *testing.T) {
+    if readProbeBody(strings.NewReader("short"), 32768) == nil { t.Fatal("short body accepted") }
+    if err := readProbeBody(strings.NewReader(strings.Repeat("a",32768)),32768); err != nil { t.Fatal(err) }
+}
