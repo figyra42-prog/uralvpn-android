@@ -25,7 +25,7 @@ diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b
  
          return v2rayConfig
      }
-@@ -495,14 +494,11 @@
+@@ -495,14 +494,10 @@
      /**
       * Trim runtime sections that are not needed for latency testing.
       */
@@ -33,7 +33,7 @@ diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b
 -        v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
 +    internal fun postProcessForSpeedtest(v2rayConfig: V2rayConfig) {
          v2rayConfig.inbounds.clear()
-         v2rayConfig.routing.rules.clear()
+-        v2rayConfig.routing.rules.clear()
 -        v2rayConfig.dns = null
 -        v2rayConfig.fakedns = null
 +        // DNS, static endpoint hosts and FakeDNS must match the runtime profile.
@@ -42,7 +42,7 @@ diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b
          v2rayConfig.outbounds.forEach { key -> key.mux = null }
      }
  
-@@ -510,10 +506,13 @@
+@@ -510,10 +505,13 @@
       * Serialize a runtime configuration into a standard result object.
       */
      private fun toConfigResult(configContext: CoreConfigContext, v2rayConfig: V2rayConfig): ConfigResult {
@@ -57,7 +57,7 @@ diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b
          )
      }
  
-@@ -1128,54 +1127,6 @@
+@@ -1128,54 +1126,6 @@
  
  
      /**
@@ -164,7 +164,7 @@ diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProbeDnsPreservationTe
 new file mode 100644
 --- /dev/null
 +++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProbeDnsPreservationTest.kt
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,38 @@
 +package com.v2ray.ang.core
 +
 +import com.google.gson.Gson
@@ -182,7 +182,7 @@ new file mode 100644
 +              "log":{"loglevel":"warning"},
 +              "inbounds":[{"tag":"socks","port":10808,"protocol":"socks"}],
 +              "outbounds":[{"tag":"proxy","protocol":"freedom","mux":{"enabled":true}}],
-+              "routing":{"rules":[]},
++              "routing":{"rules":[{"type":"field","port":"53","outboundTag":"proxy"}]},
 +              "dns":{"hosts":{"node.example.net":"203.0.113.7"},"servers":["1.1.1.1"]},
 +              "fakedns":[{"ipPool":"198.18.0.0/15","poolSize":65535}],
 +              "policy":{"system":{"statsOutboundUplink":true}},
@@ -196,6 +196,7 @@ new file mode 100644
 +        assertSame(dns, config.dns)
 +        assertSame(fake, config.fakedns)
 +        assertSame(policy, config.policy)
++        assertEquals(1, config.routing.rules.size)
 +        assertEquals("203.0.113.7", config.dns?.hosts?.get("node.example.net"))
 +        assertEquals(0, config.inbounds.size)
 +        assertNull(config.stats)
