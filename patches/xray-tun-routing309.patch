@@ -1,12 +1,14 @@
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralUserRouting.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralUserRouting.kt
-@@ -1,6 +1,8 @@
+@@ -282,9 +282,10 @@
+         return candidate?.let { string(it, "tag") }?.let { RoutingTarget(outboundTag = it) }
+     }
+ 
 -    private fun userInboundTags(root: JsonObject): List<String> {
 -        val inbounds = root.get("inbounds") as? JsonArray ?: return emptyList()
 -        return inbounds.mapNotNull { string(it, "tag") }
 +    internal fun userInboundTags(root: JsonObject): List<String> {
-+        // Custom JSON receives the Android TUN inbound later in CoreConfigManager.
-+        // Include its tag now so user overrides also cover browser traffic.
++        // Custom JSON gets Android TUN after user rules are generated.
 +        val inbounds = root.get("inbounds") as? JsonArray
 +        return (listOf("tun") + (inbounds?.mapNotNull { string(it, "tag") } ?: emptyList()))
              .filter { it != AppConfig.TAG_DNS && it != CDN_LOOP_INBOUND }
