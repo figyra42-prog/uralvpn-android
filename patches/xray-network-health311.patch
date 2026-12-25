@@ -1,0 +1,225 @@
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralWatchdog.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralWatchdog.kt
+@@ -48,6 +48,9 @@
+     private var probe: suspend () -> Boolean = { false }
+ 
+     @Volatile
++    private var canCheck: () -> Boolean = { true }
++
++    @Volatile
+     private var reload: suspend () -> Boolean = { false }
+ 
+     @Synchronized
+@@ -55,10 +58,12 @@
+         isRunning: () -> Boolean,
+         probe: suspend () -> Boolean,
+         onReload: suspend () -> Boolean,
++        ready: () -> Boolean = { true },
+     ) {
+         if (scope != null) return
+         running = isRunning
+         this.probe = probe
++        canCheck = ready
+         reload = onReload
+         failures = FailureCounter(FAILS_BEFORE_RELOAD)
+         val newScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+@@ -87,6 +92,7 @@
+         failures.reset()
+         probe = { false }
+         reload = { false }
++        canCheck = { true }
+         LogUtil.i(AppConfig.TAG, "UralWatchdog: stopped")
+     }
+ 
+@@ -109,6 +115,10 @@
+ 
+     private suspend fun check(owner: CoroutineScope) {
+         if (scope !== owner || !running()) return
++        if (!canCheck()) {
++            failures.reset()
++            return
++        }
+         if (!checking.compareAndSet(false, true)) return
+         try {
+             val alive = try {
+@@ -119,6 +129,11 @@
+                 false
+             }
+             if (scope !== owner) return
++            // Network may disappear or enter Doze while the probe is pending.
++            if (!canCheck()) {
++                failures.reset()
++                return
++            }
+             if (alive) {
+                 failures.onAlive()
+                 return
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -7,6 +7,8 @@
+ import android.content.Intent
+ import android.content.IntentFilter
+ import android.net.ConnectivityManager
++import android.net.NetworkCapabilities
++import android.os.PowerManager
+ import android.os.Build
+ import android.os.ParcelFileDescriptor
+ import android.system.OsConstants
+@@ -219,6 +221,17 @@
+                 isRunning = { isRunning() },
+                 probe = { probeTunnel() },
+                 onReload = { reloadCore() },
++                ready = {
++                    val power = service.getSystemService(PowerManager::class.java)
++                    val cm = service.getSystemService(ConnectivityManager::class.java)
++                    power?.isDeviceIdleMode != true && cm?.allNetworks?.any { network ->
++                        val caps = cm.getNetworkCapabilities(network)
++                        caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == false &&
++                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
++                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
++                            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
++                    } == true
++                },
+             )
+         }
+     }
+@@ -292,7 +305,14 @@
+                 serviceControl?.get()?.setUnderlyingNetworks(networks)
+                 UralWatchdog.scheduleNetworkCheck()
+             },
+-            onHandover = { reloadCore() },
++            onHandover = {
++                com.v2ray.ang.handler.UralEndpointHosts.invalidate()
++                reloadCore()
++            },
++            onDnsChanged = {
++                com.v2ray.ang.handler.UralEndpointHosts.invalidate()
++                UralWatchdog.scheduleNetworkCheck()
++            },
+         ).also { it.register() }
+     }
+ 
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/NetworkMonitor.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/NetworkMonitor.kt
+@@ -2,6 +2,7 @@
+ 
+ import android.net.ConnectivityManager
+ import android.net.Network
++import android.net.LinkProperties
+ import android.net.NetworkCapabilities
+ import android.net.NetworkRequest
+ import com.v2ray.ang.AppConfig
+@@ -27,12 +28,14 @@
+     private val connectivity: ConnectivityManager,
+     private val onUnderlyingNetworksChanged: (Array<Network>?) -> Unit,
+     private val onHandover: () -> Unit,
++    private val onDnsChanged: () -> Unit = {},
+ ) {
+     private companion object {
+         const val HANDOVER_DEBOUNCE_MS = 1000L
+     }
+ 
+     private var upstream: Network? = null
++    private var linkState: UralNetworkLinkState? = null
+     private var handoverJob: Job? = null
+     private var registered = false
+ 
+@@ -49,6 +52,7 @@
+     private val request by lazy {
+         NetworkRequest.Builder()
+             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
++            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+             .build()
+     }
+@@ -57,6 +61,7 @@
+         override fun onAvailable(network: Network) {
+             val previous = upstream
+             upstream = network
++            if (previous != network) linkState = null
+             onUnderlyingNetworksChanged(arrayOf(network))
+             if (previous != null && previous != network) {
+                 scheduleHandover(network)
+@@ -64,11 +69,30 @@
+         }
+ 
+         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+-            // it's a good idea to refresh capabilities
+-            onUnderlyingNetworksChanged(arrayOf(network))
++            if (network == upstream) onUnderlyingNetworksChanged(arrayOf(network))
++        }
++
++        override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
++            if (network != upstream) return
++            val now = UralNetworkLinkState(
++                link.linkAddresses.map { it.toString() }.toSet(),
++                link.dnsServers.mapNotNull { it.hostAddress }.toSet(),
++            )
++            val before = linkState
++            linkState = now
++            when (UralNetworkLinkState.change(before, now)) {
++                UralLinkChange.ADDRESS -> scheduleHandover(network)
++                UralLinkChange.DNS -> onDnsChanged()
++                UralLinkChange.NONE -> Unit
++            }
+         }
+ 
+         override fun onLost(network: Network) {
++            // A late loss callback for the old network must not clear the new one.
++            if (network != upstream) return
++            upstream = null
++            linkState = null
++            handoverJob?.cancel()
+             onUnderlyingNetworksChanged(null)
+         }
+     }
+@@ -93,6 +117,7 @@
+         handoverJob?.cancel()
+         handoverJob = null
+         upstream = null
++        linkState = null
+         if (!registered) return
+         registered = false
+         try {
+@@ -108,7 +133,7 @@
+         handoverJob = CoroutineScope(Dispatchers.IO).launch {
+             try {
+                 delay(HANDOVER_DEBOUNCE_MS)
+-                onHandover()
++                if (upstream == network && registered) onHandover()
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Exception) {
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/UralNetworkLinkState.kt
+@@ -0,0 +1,14 @@
++package com.v2ray.ang.service
++
++internal enum class UralLinkChange { NONE, DNS, ADDRESS }
++
++internal data class UralNetworkLinkState(val addresses: Set<String>, val dns: Set<String>) {
++    companion object {
++        fun change(before: UralNetworkLinkState?, now: UralNetworkLinkState): UralLinkChange = when {
++            before == null -> UralLinkChange.NONE
++            before.addresses != now.addresses -> UralLinkChange.ADDRESS
++            before.dns != now.dns -> UralLinkChange.DNS
++            else -> UralLinkChange.NONE
++        }
++    }
++}
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/service/UralNetworkLinkStateTest.kt
+@@ -0,0 +1,13 @@
++package com.v2ray.ang.service
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class UralNetworkLinkStateTest {
++    private val a = UralNetworkLinkState(setOf("192.168.1.5/24"), setOf("1.1.1.1"))
++    @Test fun firstCallbackIsBaseline() { assertEquals(UralLinkChange.NONE, UralNetworkLinkState.change(null, a)) }
++    @Test fun unchangedLinkDoesNothing() { assertEquals(UralLinkChange.NONE, UralNetworkLinkState.change(a, a.copy())) }
++    @Test fun dnsOnlyKeepsConnections() { assertEquals(UralLinkChange.DNS, UralNetworkLinkState.change(a, a.copy(dns = setOf("9.9.9.9")))) }
++    @Test fun changedAddressReconnects() { assertEquals(UralLinkChange.ADDRESS, UralNetworkLinkState.change(a, a.copy(addresses = setOf("192.168.1.6/24")))) }
++    @Test fun addressChangeWinsOverDns() { assertEquals(UralLinkChange.ADDRESS, UralNetworkLinkState.change(a, UralNetworkLinkState(setOf("10.0.0.2/24"), emptySet()))) }
++}
