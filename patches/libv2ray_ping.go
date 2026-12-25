@@ -17,7 +17,9 @@ import (
 
 	corenet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/serial"
+	"github.com/xtls/xray-core/common/session"
 	core "github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/outbound"
 	coreserial "github.com/xtls/xray-core/infra/conf/serial"
 )
 
@@ -72,7 +74,7 @@ func MeasureOutboundDelayEx(ConfigureFileContent string, mode string, addr strin
 		}
 		httpCtx, httpCancel := stageCtx()
 		defer httpCancel()
-		return measureInstDelay(httpCtx, inst, url)
+		return measureInstDelay(probeOutboundContext(httpCtx, inst), inst, url)
 	case "tcp", "tls":
 		dialCtx, dialCancel := stageCtx()
 		defer dialCancel()
@@ -80,7 +82,7 @@ func MeasureOutboundDelayEx(ConfigureFileContent string, mode string, addr strin
 	default:
 		defaultCtx, defaultCancel := stageCtx()
 		defer defaultCancel()
-		return measureInstDelay(defaultCtx, inst, url)
+		return measureInstDelay(probeOutboundContext(defaultCtx, inst), inst, url)
 	}
 }
 
@@ -319,7 +321,7 @@ func dialOnce(ctx context.Context, inst *core.Instance, mode, addr, sni string) 
 		return -1, err
 	}
 	start := time.Now()
-	conn, err := core.Dial(ctx, inst, dest)
+	conn, err := core.Dial(probeOutboundContext(ctx, inst), inst, dest)
 	if err != nil {
 		return -1, err
 	}
@@ -454,12 +456,16 @@ func buildCore(configJSON string) (*core.Instance, error) {
 		return nil, fmt.Errorf("config load error: %w", err)
 	}
 	config.Inbound = nil
+	if len(config.Outbound) > 0 && config.Outbound[0].Tag == "" {
+		config.Outbound[0].Tag = "uralvpn-probe-default"
+	}
 	var essentialApp []*serial.TypedMessage
 	for _, app := range config.App {
 		if app.Type == "xray.app.proxyman.OutboundConfig" ||
 			app.Type == "xray.app.dispatcher.Config" ||
 			app.Type == "xray.app.log.Config" ||
 			app.Type == "xray.app.policy.Config" ||
+			app.Type == "xray.app.router.Config" ||
 			strings.HasPrefix(app.Type, "xray.app.dns.") {
 			essentialApp = append(essentialApp, app)
 		}
@@ -474,6 +480,19 @@ func buildCore(configJSON string) (*core.Instance, error) {
 		return nil, fmt.Errorf("startup failed: %w", err)
 	}
 	return inst, nil
+}
+
+// Keep DNS routing intact while forcing the measured request through the tested
+// outbound. Otherwise a direct/bypass rule for the test URL can report a dead VPN
+// as healthy. DNS dispatches use their own instance context and normal routes.
+func probeOutboundContext(ctx context.Context, inst *core.Instance) context.Context {
+	manager, ok := inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
+	if ok {
+		if handler := manager.GetDefaultHandler(); handler != nil && handler.Tag() != "" {
+			return session.SetForcedOutboundTagToContext(ctx, handler.Tag())
+		}
+	}
+	return ctx
 }
 
 func startCoreJanitor() {
@@ -534,7 +553,7 @@ func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, e
 			if err != nil {
 				return nil, err
 			}
-			return core.Dial(ctx, inst, dest)
+			return core.Dial(probeOutboundContext(ctx, inst), inst, dest)
 		},
 	}
 	defer tr.CloseIdleConnections()
