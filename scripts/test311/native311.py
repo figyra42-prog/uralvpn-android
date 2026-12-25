@@ -76,7 +76,7 @@ change('app/proxyman/outbound/handler.go','\toutbounds := session.OutboundsFromC
     // and observatory probes. Temporary cores own independent counters.
     if inbound:=session.InboundFromContext(ctx); inbound!=nil && h.proxyConfig!=nil &&
         (inbound.Tag=="tun" || inbound.Tag=="socks" || inbound.Tag=="http") && ob.Target.Port!=53 {
-        switch h.proxyConfig.Type {
+        switch string(h.proxyConfig.ProtoReflect().Descriptor().FullName()) {
         case "xray.proxy.freedom.Config", "xray.proxy.blackhole.Config", "xray.proxy.dns.Config", "xray.proxy.loopback.Config":
         default: link.Writer=uralhealth.Track(ctx,link.Writer)
         }
