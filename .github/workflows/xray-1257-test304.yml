@@ -562,7 +562,7 @@ jobs:
           chmod 755 gradlew
           ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainGroupConnectionTest --tests com.v2ray.ang.ui.main.LocationFilterTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.ClashFmtTest --tests com.v2ray.ang.fmt.SingBoxFmtTest --tests com.v2ray.ang.fmt.WireguardConfTest --tests com.v2ray.ang.handler.UralRemoteRuleParserTest --tests com.v2ray.ang.handler.UralProfileDnsTest --tests com.v2ray.ang.handler.UralBinaryRuleParserTest --tests com.v2ray.ang.handler.UralSubscriptionRulesTest --tests com.v2ray.ang.handler.UralSubscriptionPrivacyTest --tests com.v2ray.ang.handler.UralSubscriptionDnsTest --tests com.v2ray.ang.handler.SubscriptionInfoParserTest --tests com.v2ray.ang.handler.UralRuleConflictsTest --tests com.v2ray.ang.handler.UralSmartSelectTest --tests com.v2ray.ang.handler.UralDeepLinkTest --tests com.v2ray.ang.service.PingQueuePolicyTest --tests com.v2ray.ang.handler.UralRefreshSchedulerTest --tests com.v2ray.ang.handler.UpdateCheckerManagerTest --tests com.v2ray.ang.handler.UralDirectDnsTest --tests com.v2ray.ang.core.SmartSwitchTransactionTest --tests com.v2ray.ang.receiver.WidgetLabelTest --tests com.v2ray.ang.handler.UralEndpointHostsTest --tests com.v2ray.ang.handler.UralDnsWireTest --tests com.v2ray.ang.handler.UralWarpTest --tests com.v2ray.ang.ui.main.AutopilotLocationTest --tests com.v2ray.ang.handler.UralActiveOutboundTrackerTest
           ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.core.ProbeDnsPreservationTest --tests com.v2ray.ang.handler.UralEndpointHostsTest
-          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin :app:assemblePlaystoreDebug
+          ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
 
       - name: Download flag assets
         run: |
@@ -598,7 +598,7 @@ jobs:
             echo "ALIAS_PASS=$KS_KEY_PASS"
           } >> local.properties
           chmod 755 gradlew
-          ./gradlew assemblePlaystoreRelease -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
+          ./gradlew :app:assemblePlaystoreDebug assemblePlaystoreRelease -PbuildNumber="${BUILD_NUMBER}" -PappVersionName="${VERSION_NAME}"
 
       - name: Prepare and verify full APKs and OTA deltas
         env:
