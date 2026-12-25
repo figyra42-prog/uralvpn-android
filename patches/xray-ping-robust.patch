@@ -1,0 +1,94 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+index 08f93ab..c5641f5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+@@ -69,8 +69,9 @@ object UralEndpointHosts {
+             ?: JsonObject().also { root.add("dns", it) }
+         val hostsObj = dns.get("hosts")?.takeIf { it.isJsonObject }?.asJsonObject
+             ?: JsonObject().also { dns.add("hosts", it) }
+-        for ((host, ips) in hosts) {
+-            if (ips.isEmpty() || hostsObj.has(host)) continue
++        for ((host, allIps) in hosts) {
++            if (allIps.isEmpty() || hostsObj.has(host)) continue
++            val ips = preferredAddresses(allIps, preferIpv6)
+             if (ips.size == 1) {
+                 hostsObj.addProperty(host, ips[0])
+             } else {
+@@ -94,12 +95,26 @@ object UralEndpointHosts {
+                     JsonObject().apply {
+                         addProperty("prioritizeIPv6", preferIpv6)
+                         addProperty("interleave", 2)
++                        // Xray only races addresses when both fields are non-zero; with zero
++                        // it picks a random address from the DNS answer, which can be an
++                        // unreachable IPv6 one.
++                        addProperty("tryDelayMs", 250)
++                        addProperty("maxConcurrentTry", 2)
+                     },
+                 )
+             }
+         }
+     }
+ 
++    /**
++     * Keeps the address family the app prefers; an IPv6 answer next to a working IPv4
++     * address must never be dialed for a server endpoint.
++     */
++    internal fun preferredAddresses(ips: List<String>, preferIpv6: Boolean): List<String> {
++        val preferred = ips.filter { (':' in it) == preferIpv6 }
++        return if (preferred.isNotEmpty()) preferred else ips
++    }
++
+     private fun resolve(hosts: Collection<String>): Map<String, List<String>> {
+         val now = System.currentTimeMillis()
+         val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+index 5b60306..4e09130 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+@@ -32,15 +32,44 @@ class UralEndpointHostsTest {
+             preferIpv6 = false,
+         )
+         val hosts = root.getAsJsonObject("dns").getAsJsonObject("hosts")
+-        assertEquals(2, hosts.getAsJsonArray("node.example.net").size())
++        assertEquals("203.0.113.7", hosts.get("node.example.net").asString)
+         val proxy = root.getAsJsonArray("outbounds").first().asJsonObject
+         val sockopt = proxy.getAsJsonObject("streamSettings").getAsJsonObject("sockopt")
+         assertEquals("UseIP", sockopt.get("domainStrategy").asString)
+-        assertFalse(sockopt.getAsJsonObject("happyEyeballs").get("prioritizeIPv6").asBoolean)
++        val eyeballs = sockopt.getAsJsonObject("happyEyeballs")
++        assertFalse(eyeballs.get("prioritizeIPv6").asBoolean)
++        assertEquals(250, eyeballs.get("tryDelayMs").asInt)
++        assertEquals(2, eyeballs.get("maxConcurrentTry").asInt)
+         val direct = root.getAsJsonArray("outbounds")[1].asJsonObject
+         assertFalse(direct.has("streamSettings"))
+     }
+ 
++    @Test
++    fun keepsOnlyPreferredFamilyAndRacesSameFamilyAddresses() {
++        assertEquals(
++            listOf("203.0.113.7"),
++            UralEndpointHosts.preferredAddresses(listOf("203.0.113.7", "2001:db8::7"), preferIpv6 = false),
++        )
++        assertEquals(
++            listOf("2001:db8::7"),
++            UralEndpointHosts.preferredAddresses(listOf("203.0.113.7", "2001:db8::7"), preferIpv6 = true),
++        )
++        assertEquals(
++            listOf("2001:db8::7"),
++            UralEndpointHosts.preferredAddresses(listOf("2001:db8::7"), preferIpv6 = false),
++        )
++        val second = JsonParser.parseString(
++            """{"dns":{},"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"node.example.net","port":443}]}}]}"""
++        ).asJsonObject
++        UralEndpointHosts.injectHosts(
++            second,
++            mapOf("node.example.net" to listOf("198.51.100.7", "203.0.113.7")),
++            preferIpv6 = false,
++        )
++        val hosts = second.getAsJsonObject("dns").getAsJsonObject("hosts")
++        assertEquals(2, hosts.getAsJsonArray("node.example.net").size())
++    }
++
+     @Test
+     fun sortsAddressesByPreference() {
+         assertEquals(

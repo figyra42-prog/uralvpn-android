@@ -373,8 +373,8 @@ var (
 )
 
 const (
-	coreIdleTimeout   = 2 * time.Minute
-	coreJanitorPeriod = 30 * time.Second
+	coreIdleTimeout   = 30 * time.Second
+	coreJanitorPeriod = 10 * time.Second
 )
 
 func coreKey(configJSON string) string {
@@ -388,7 +388,7 @@ func coreKey(configJSON string) string {
 var buildSem = make(chan struct{}, 2)
 
 // buildDeadline bounds a single core build so a stuck build cannot hang the caller.
-const buildDeadline = 12 * time.Second
+const buildDeadline = 20 * time.Second
 
 func acquireCore(configJSON string) (*core.Instance, func(), error) {
 	startCoreJanitor()
@@ -505,9 +505,10 @@ func reapIdleCores() {
 
 // MeasureOutboundDelayWarm measures a warm HTTP round-trip through the cached outbound core:
 // the first request establishes the DNS/TCP/TLS/proxy connection, the second request reuses
-// that connection and is the value returned. This keeps the displayed ping warm, like a
-// second request on an already-open browser connection, while the core build itself is
-// reused from the shared cache.
+// that connection and is the value returned when it succeeds. The first request keeps its own
+// budget and is retried once (like the previous probe); if only the warm request fails, the
+// successful first measurement is still reported, so a working location is never shown as
+// unavailable because of a stale keep-alive connection or a slow cold start.
 func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, error) {
 	if url == "" {
 		url = "https://www.gstatic.com/generate_204"
@@ -531,11 +532,11 @@ func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, e
 		},
 	}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: 12 * time.Second}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	client := &http.Client{Transport: tr}
 
-	request := func() (int64, error) {
+	request := func(timeout time.Duration) (int64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 		if err != nil {
 			return -1, err
@@ -556,8 +557,25 @@ func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, e
 		}
 		return delay, nil
 	}
-	if _, err := request(); err != nil {
-		return -1, err
+
+	// Two attempts with independent 12s budgets, as in the pre-warm probe: a cold tunnel
+	// through a mobile network must not consume the budget of the warm measurement.
+	var first int64
+	var lastErr error
+	for attempt := 0; attempt < 2 && first <= 0; attempt++ {
+		delay, reqErr := request(12 * time.Second)
+		if reqErr == nil && delay > 0 {
+			first = delay
+			break
+		}
+		lastErr = reqErr
 	}
-	return request()
+	if first <= 0 {
+		return -1, lastErr
+	}
+	// Second request goes over the open connection; when it fails, keep the first result.
+	if warm, warmErr := request(6 * time.Second); warmErr == nil && warm > 0 {
+		return warm, nil
+	}
+	return first, nil
 }
