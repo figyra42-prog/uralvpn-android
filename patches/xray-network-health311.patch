@@ -65,7 +65,7 @@
  import android.os.Build
  import android.os.ParcelFileDescriptor
  import android.system.OsConstants
-@@ -219,6 +221,17 @@
+@@ -258,6 +260,17 @@
                  isRunning = { isRunning() },
                  probe = { probeTunnel() },
                  onReload = { reloadCore() },
@@ -81,9 +81,9 @@
 +                    } == true
 +                },
              )
+             if (!isReload) UralSmartSelectService.startIfEnabled(service)
          }
-     }
-@@ -292,7 +305,14 @@
+@@ -335,7 +348,14 @@
                  serviceControl?.get()?.setUnderlyingNetworks(networks)
                  UralWatchdog.scheduleNetworkCheck()
              },
