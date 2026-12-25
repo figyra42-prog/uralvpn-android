@@ -238,7 +238,7 @@ func acquireRoutingCore(configJSON string) (*core.Instance, func(), error) {
 	routingCoreMu.Lock()
 	if entry, ok := routingCoreCache[key]; ok {
 		entry.refs++
-		entry.last = now
+		entry.last = time.Now()
 		routingCoreMu.Unlock()
 		return entry.inst, func() { releaseRoutingCore(entry) }, nil
 	}
