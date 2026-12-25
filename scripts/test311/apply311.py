@@ -72,6 +72,10 @@ change(watch,'        try {\n            val alive = try {','''        try {
                 return
             }
             val alive = try {''')
+p=r/watch; s=p.read_text()
+s=s.replace('if (!canCheck()) {\n            failures.reset()', 'if (!canCheck()) {\n            healthMark = null\n            failures.reset()')
+s=s.replace('if (!canCheck()) {\n                failures.reset()', 'if (!canCheck()) {\n                healthMark = null\n                failures.reset()')
+p.write_text(s)
 # Smart selection uses per-core response evidence instead of Android UID totals,
 # which also include direct traffic, subscriptions and probe connections.
 smart=src+'service/UralSmartSelectService.kt'
