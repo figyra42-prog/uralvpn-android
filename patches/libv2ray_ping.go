@@ -231,15 +231,9 @@ var (
 
 func acquireRoutingCore(configJSON string) (*core.Instance, func(), error) {
 	startCoreJanitor()
+	reapIdleCores()
 	key := coreKey(configJSON)
 	routingCoreMu.Lock()
-	now := time.Now()
-	for k, entry := range routingCoreCache {
-		if entry.refs == 0 && now.Sub(entry.last) > coreIdleTimeout {
-			entry.inst.Close()
-			delete(routingCoreCache, k)
-		}
-	}
 	if entry, ok := routingCoreCache[key]; ok {
 		entry.refs++
 		entry.last = now
@@ -275,24 +269,9 @@ func releaseRoutingCore(entry *coreCacheEntry) {
 }
 
 func buildRoutingCoreBounded(configJSON string) (*core.Instance, error) {
-	buildSem <- struct{}{}
-	defer func() { <-buildSem }()
-
-	type buildResult struct {
-		inst *core.Instance
-		err  error
-	}
-	done := make(chan buildResult, 1)
-	go func() {
-		inst, err := buildRoutingCore(configJSON)
-		done <- buildResult{inst: inst, err: err}
-	}()
-	select {
-	case res := <-done:
-		return res.inst, res.err
-	case <-time.After(buildDeadline):
-		return nil, fmt.Errorf("core build timed out")
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), buildDeadline)
+	defer cancel()
+	return buildProbeCore(ctx, configJSON, buildRoutingCore)
 }
 
 // buildRoutingCore keeps the inbounds and every app (router, observatory) so the
@@ -307,6 +286,7 @@ func buildRoutingCore(configJSON string) (*core.Instance, error) {
 		return nil, fmt.Errorf("instance creation failed: %w", err)
 	}
 	if err := inst.Start(); err != nil {
+		_ = inst.Close()
 		return nil, fmt.Errorf("startup failed: %w", err)
 	}
 	return inst, nil
@@ -430,23 +410,41 @@ func releaseCore(entry *coreCacheEntry) {
 }
 
 func buildCoreBounded(configJSON string) (*core.Instance, error) {
-	buildSem <- struct{}{}
-	defer func() { <-buildSem }()
+	ctx, cancel := context.WithTimeout(context.Background(), buildDeadline)
+	defer cancel()
+	return buildProbeCore(ctx, configJSON, buildCore)
+}
+
+// The builder owns its semaphore slot until it actually exits. A caller timing out
+// must neither allow more concurrent builders nor abandon a late running instance.
+func buildProbeCore(ctx context.Context, configJSON string, build func(string) (*core.Instance, error)) (*core.Instance, error) {
+	select {
+	case buildSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("core build queue timed out: %w", ctx.Err())
+	}
 
 	type buildResult struct {
 		inst *core.Instance
 		err  error
 	}
-	done := make(chan buildResult, 1)
+	done := make(chan buildResult)
 	go func() {
-		inst, err := buildCore(configJSON)
-		done <- buildResult{inst: inst, err: err}
+		defer func() { <-buildSem }()
+		inst, err := build(configJSON)
+		select {
+		case done <- buildResult{inst: inst, err: err}:
+		case <-ctx.Done():
+			if inst != nil {
+				_ = inst.Close()
+			}
+		}
 	}()
 	select {
 	case res := <-done:
 		return res.inst, res.err
-	case <-time.After(buildDeadline):
-		return nil, fmt.Errorf("core build timed out")
+	case <-ctx.Done():
+		return nil, fmt.Errorf("core build timed out: %w", ctx.Err())
 	}
 }
 
@@ -460,7 +458,9 @@ func buildCore(configJSON string) (*core.Instance, error) {
 	for _, app := range config.App {
 		if app.Type == "xray.app.proxyman.OutboundConfig" ||
 			app.Type == "xray.app.dispatcher.Config" ||
-			app.Type == "xray.app.log.Config" {
+			app.Type == "xray.app.log.Config" ||
+			app.Type == "xray.app.policy.Config" ||
+			strings.HasPrefix(app.Type, "xray.app.dns.") {
 			essentialApp = append(essentialApp, app)
 		}
 	}
@@ -470,6 +470,7 @@ func buildCore(configJSON string) (*core.Instance, error) {
 		return nil, fmt.Errorf("instance creation failed: %w", err)
 	}
 	if err := inst.Start(); err != nil {
+		_ = inst.Close()
 		return nil, fmt.Errorf("startup failed: %w", err)
 	}
 	return inst, nil
@@ -489,15 +490,20 @@ func startCoreJanitor() {
 
 func reapIdleCores() {
 	now := time.Now()
+	closeIdleCores(now, &coreCacheMu, coreCache)
+	closeIdleCores(now, &routingCoreMu, routingCoreCache)
+}
+
+func closeIdleCores(now time.Time, mu *sync.Mutex, cache map[string]*coreCacheEntry) {
 	var expired []*core.Instance
-	coreCacheMu.Lock()
-	for key, entry := range coreCache {
+	mu.Lock()
+	for key, entry := range cache {
 		if entry.refs == 0 && now.Sub(entry.last) > coreIdleTimeout {
 			expired = append(expired, entry.inst)
-			delete(coreCache, key)
+			delete(cache, key)
 		}
 	}
-	coreCacheMu.Unlock()
+	mu.Unlock()
 	for _, inst := range expired {
 		inst.Close()
 	}
