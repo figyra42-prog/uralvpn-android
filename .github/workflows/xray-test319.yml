@@ -522,13 +522,6 @@ jobs:
           git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-ping-effect.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-ping-effect.patch"
 
-      - name: Check services through the profile routing (Autopilot) and save DNS switches at once
-        working-directory: xray
-        run: |
-          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-service-check-routing.patch"
-          git apply "$GITHUB_WORKSPACE/build/patches/xray-service-check-routing.patch"
-          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-routing-autosave.patch"
-          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-autosave.patch"
 
       - name: Make application location rules discoverable
         run: python3 build/scripts/app-locations-menu.py xray
@@ -633,6 +626,14 @@ jobs:
 
       - name: Restore DNS switch and daemon policy on native cache hits
         run: python3 build/scripts/test314/apply-dns-app.py xray
+
+      - name: Check services through the profile routing (Autopilot) and save DNS switches at once
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-service-check-routing.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-service-check-routing.patch"
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-routing-autosave.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-routing-autosave.patch"
 
       - name: Setup Java
         uses: actions/setup-java@v6.1.0
