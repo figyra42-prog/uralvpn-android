@@ -1,0 +1,56 @@
+name: Verify test312 app picker on signed APK
+on:
+  push:
+    branches: [validation/1.2.34-test312-ui]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-test312-ui
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: build
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools'
+      - name: Download exact signed test312 input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17871440892/zip" > candidate.zip
+          echo '52f653ae81c5c35a9178e7117e8294678e0af9752eff3814e76a6463c6c13b11  candidate.zip' | sha256sum -c -
+          mkdir delivery
+          unzip -q candidate.zip -d delivery
+          (cd delivery && sha256sum --ignore-missing -c SHA256SUMS.txt)
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check app picker, routeOnly, save and restore
+        timeout-minutes: 10
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
+          script: bash "$GITHUB_WORKSPACE/build/scripts/test312/check-1234-test312.sh"
+      - name: Upload verified test312 APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: UralVPN-test312
+          path: |
+            delivery/*.apk
+            delivery/SHA256SUMS.txt
+          compression-level: 0
+          retention-days: 7
