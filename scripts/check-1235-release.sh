@@ -13,7 +13,7 @@ old_install=$(adb shell dumpsys package "$package" | sed -n 's/^ *firstInstallTi
 test -n "$old_install"
 adb install -r delivery/UralVPN-universal.apk
 adb shell dumpsys package "$package" > baseline315/after.txt
-grep -Fq 'versionCode=4001316 ' baseline315/after.txt
+grep -Fq 'versionCode=4001317 ' baseline315/after.txt
 grep -Fq "firstInstallTime=$old_install" baseline315/after.txt
 echo 'Android accepted 1.2.35 over phone-tested test315 without reinstall.'
 adb uninstall "$package"
@@ -26,7 +26,7 @@ install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
 test -n "$install_time"
 adb install -r delivery/UralVPN-universal.apk
 after=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001316 ' <<<"$after"
+grep -Fq 'versionCode=4001317 ' <<<"$after"
 grep -Fq "firstInstallTime=$install_time" <<<"$after"
 echo 'Android accepted 1.2.35 as an in-place update of public 1.2.34.'
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
@@ -39,6 +39,8 @@ if adb logcat -d -s AndroidRuntime:E | grep -q 'FATAL EXCEPTION'; then
   adb logcat -d -s AndroidRuntime:E
   exit 1
 fi
+
+python3 build/scripts/check-app-locations-menu.py
 
 python3 build/scripts/test314/check-dns314.py
 

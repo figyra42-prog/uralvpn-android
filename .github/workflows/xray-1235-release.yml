@@ -9,7 +9,7 @@ permissions:
   contents: write
   actions: read
 env:
-  BUILD_NUMBER: '316'
+  BUILD_NUMBER: '317'
   VERSION_NAME: '1.2.35'
   RELEASE_TAG: v1.2.35
 jobs:
@@ -515,6 +515,9 @@ jobs:
           python3 "$GITHUB_WORKSPACE/build/scripts/test313/apply313.py" "$GITHUB_WORKSPACE/xray"
           python3 "$GITHUB_WORKSPACE/build/scripts/test314/apply314.py" "$GITHUB_WORKSPACE/xray"
           python3 "$GITHUB_WORKSPACE/build/scripts/test315/apply315.py" "$GITHUB_WORKSPACE/xray"
+
+      - name: Make application location rules discoverable
+        run: python3 build/scripts/app-locations-menu.py xray
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
