@@ -791,3 +791,8 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+
+      - name: Save tested APKs to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash build/scripts/publish-test-draft.sh "$BUILD_NUMBER" "$GITHUB_SHA" "build/release-notes/$VERSION_NAME-test$BUILD_NUMBER.md"

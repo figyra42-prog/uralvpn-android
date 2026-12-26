@@ -1,0 +1,38 @@
+name: Save verified test314 to GitHub Releases
+on:
+  push:
+    branches: [delivery/1.2.34-test314]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-test314
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: build
+          persist-credentials: false
+      - name: Require completed Android validation of exact build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51901731516" --jq '.conclusion')" = success
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51901731516" --jq '.head_sha')" = 4584bd4b99b128877079e4889142981c926fff20
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17893893154" --jq '.workflow_run.id')" = 51901731516
+      - name: Download verified signed APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17893893154/zip" > verified.zip
+          echo '7eafbede6f1af652d58ff25ad5d32c522899dd1c9626c7568dcbb39938c56a91  verified.zip' | sha256sum -c -
+          mkdir delivery
+          unzip -q verified.zip -d delivery
+          (cd delivery && sha256sum --ignore-missing -c SHA256SUMS.txt)
+      - name: Create test314 release draft with APK assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash build/scripts/publish-test-draft.sh 314 626ac22736499fac364b5a0336da23f5176c8da9 build/release-notes/1.2.34-test314.md
