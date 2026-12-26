@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$GITHUB_WORKSPACE"
 package=app.uralvpn.next
+adb install -r delivery/app.uralvpn.ruleprobe.apk
+adb install -r delivery/app.uralvpn.otherprobe.apk
 adb install -r delivery/UralVPN-debug-universal.apk
 adb shell pm clear "$package"
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
