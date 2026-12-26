@@ -49,6 +49,18 @@ def enabled(label):
         if n not in parents:return True
         n=parents[n]
 
+def checked_control(label):
+    root=tree()
+    parents={c:p for p in root.iter() for c in p}
+    matches=[n for n in root.iter('node') if n.get('content-desc')==label]
+    if not matches:return False
+    n=matches[0]
+    while True:
+        controls=[c for c in n.iter('node') if c.get('checkable')=='true']
+        if controls:return controls[0].get('checked')=='true'
+        if n not in parents:return False
+        n=parents[n]
+
 pkg='app.uralvpn.next' 
 adb('root')
 adb('wait-for-device')
@@ -111,7 +123,12 @@ while node in parents:
 else:raise AssertionError('Saved rule has no menu')
 tap('Edit')
 find('Selected: 1')
-assert any(n.get('checked')=='true' and n.get('content-desc')=='Enable routeOnly' for n in tree().iter('node'))
+for _ in range(8):
+    if checked_control('Enable routeOnly'):break
+    time.sleep(.5)
+assert checked_control('Enable routeOnly'), 'routeOnly was not restored: '+ET.tostring(tree(),encoding='unicode')
+assert enabled('Save'), 'Reopened app rule must remain valid'
+print('TEST312: routeOnly and saved application rule restored after process restart')
 tap('Choose applications')
 tap('Search')
 adb('shell','input','text','com.android.settings')
