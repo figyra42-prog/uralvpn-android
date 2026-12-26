@@ -39,6 +39,11 @@ change(loc, '    const val PREFIX = "ural-location:"', '''    const val PREFIX =
         }
     }
 
+    internal fun editorBindings(): Map<String, String> {
+        val aliases = bindings()
+        return aliases.mapNotNull { (id, _) -> resolveAlias(id, aliases)?.let { id to it } }.toMap()
+    }
+
     fun editableIds(target: String): List<String> {
         val aliases = bindings()
         return ids(target).map { resolveAlias(it, aliases) ?: it }
@@ -108,10 +113,34 @@ change(mmkv, '            removeProfilePayloads(removablePayloads)', '''        
                 profiles, rawConfigs, subscriptionId, removablePayloads,
             )
             removeProfilePayloads(removablePayloads - keepRulePayloads)''')
-ui=r/src/'ui/routing/UralRulesActivity.kt';s=ui.read_text()
-anchor='UralRuleLocations.ids(rule?.outboundTag.orEmpty())'
-if s.count(anchor)!=3:raise SystemExit('Unexpected rule editor ID readers')
-ui.write_text(s.replace(anchor,'UralRuleLocations.editableIds(rule?.outboundTag.orEmpty())'))
+# The editor receives alias/label snapshots from its ViewModel; Compose never reads the binding store.
+state=src+'ui/routing/UralRuleEditorPolicy.kt'
+change(state,'    val loading: Boolean = true,','''    val loading: Boolean = true,
+    val locationBindings: Map<String, String> = emptyMap(),
+    val locationLabels: Map<String, String> = emptyMap(),''')
+vm=src+'ui/routing/UralRulesViewModel.kt'
+change(vm,'                        loading = false, locations = locations, routeOnly = routeOnly,','''                        loading = false, locations = locations, routeOnly = routeOnly,
+                        locationBindings = UralRuleLocations.editorBindings(),
+                        locationLabels = MmkvManager.decodeRoutingRulesets().orEmpty()
+                            .map { it.outboundTag }.filter { it.startsWith(UralRuleLocations.PREFIX) }
+                            .distinct().associateWith { UralRuleLocations.label(it) },''')
+change(vm,'        persist(list)\n    }\n\n    fun delete', '        persist(list)\n        prepareEditor()\n    }\n\n    fun delete')
+ui=src+'ui/routing/UralRulesActivity.kt'
+change(ui,'import androidx.compose.runtime.Composable','import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.LaunchedEffect')
+change(ui,'                    rule = rule,','                    rule = rule,\n                    locationLabels = editorState.locationLabels,')
+change(ui,'private fun RuleCard(\n    rule: RulesetItem,','private fun RuleCard(\n    rule: RulesetItem,\n    locationLabels: Map<String, String>,')
+change(ui,'text = ruleSummary(rule),','text = ruleSummary(rule, locationLabels),')
+change(ui,'RuleChip(text = ruleTargetLabel(rule))','RuleChip(text = ruleTargetLabel(rule, locationLabels))')
+change(ui,'private fun ruleSummary(rule: RulesetItem): String','private fun ruleSummary(rule: RulesetItem, locationLabels: Map<String, String>): String')
+change(ui,'ifEmpty { ruleTargetLabel(rule) }','ifEmpty { ruleTargetLabel(rule, locationLabels) }')
+change(ui,'private fun ruleTargetLabel(rule: RulesetItem): String','private fun ruleTargetLabel(rule: RulesetItem, locationLabels: Map<String, String>): String')
+change(ui,'UralRuleLocations.label(rule.outboundTag)','(locationLabels[rule.outboundTag] ?: stringResource(R.string.rule311_locations))')
+anchor="    var third by rememberSaveable(rule?.id) { mutableStateOf(UralRuleLocations.ids(rule?.outboundTag.orEmpty()).getOrNull(2).orEmpty()) }"
+change(ui,anchor,anchor+'''\n    LaunchedEffect(editorState.locationBindings) {
+        first = editorState.locationBindings[first] ?: first
+        second = editorState.locationBindings[second] ?: second
+        third = editorState.locationBindings[third] ?: third
+    }''')
 # Add native-backed, emulator-only config generation regression. It is absent from release APKs.
 debug=r/'V2rayNG/app/src/debug'
 (debug/'java/com/v2ray/ang/handler').mkdir(parents=True,exist_ok=True)
