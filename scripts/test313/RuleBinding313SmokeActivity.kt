@@ -61,8 +61,13 @@ class RuleBinding313SmokeActivity : ComponentActivity() {
         MmkvManager.saveServerProfiles(mapOf("313-a1" to profile("Primary", sub), "313-b1" to profile("Reserve", sub)),
             mapOf("313-a1" to raw(19871), "313-b1" to raw(19872)), sub, false)
         val target = UralRuleLocations.encode(listOf("313-a1", "313-b1"))
-        MmkvManager.encodeRoutingRulesets(mutableListOf(RulesetItem(id = "313-rule", remarks = "Fixture app rule",
-            process = listOf("com.android.settings"), outboundTag = target, enabled = true, locked = false)))
+        MmkvManager.encodeRoutingRulesets(mutableListOf(
+            UralRulePresets.lan().copy(enabled = false),
+            UralRulePresets.russia().copy(enabled = false),
+            RulesetItem(id = "313-rule", remarks = "Fixture app rule",
+                process = listOf("com.android.settings"), outboundTag = target, enabled = true, locked = false),
+            UralRulePresets.global(),
+        ))
         config()
         MmkvManager.saveServerProfiles(mapOf("313-a2" to profile("Primary", sub), "313-b2" to profile("Reserve", sub)),
             mapOf("313-a2" to raw(19971), "313-b2" to raw(19972)), sub, false)
@@ -77,6 +82,9 @@ class RuleBinding313SmokeActivity : ComponentActivity() {
     }
 
     private fun verifyAfterRestart() {
+        check(MmkvManager.decodeRoutingRulesets().orEmpty().any { it.id == "313-rule" && it.enabled }) {
+            "Fixture rule did not survive normal app initialization"
+        }
         check(UralRuleLocations.editableIds(UralRuleLocations.encode(listOf("313-a1", "313-b1"))) == listOf("313-a2", "313-b2"))
         check(MmkvManager.decodeServerConfig("313-a1") == null && MmkvManager.decodeServerConfig("313-b1") == null)
         config()
