@@ -56,13 +56,13 @@ change(loc, '    const val PREFIX = "ural-location:"', '''    const val PREFIX =
             .flatMap { ids(it.outboundTag) }.toSet()
         val before = bindings()
         val after = before.filterKeys { it in references }.toMutableMap()
-        val protected = mutableSetOf<String>()
+        val retainedForRules = mutableSetOf<String>()
         var changed = false
         for (reference in references) {
             val current = resolveAlias(reference, before) ?: continue
             val old = MmkvManager.decodeServerConfig(current) ?: continue
             if (old.subscriptionId != subscriptionId || old.manual || current in profiles) continue
-            if (current in removing) protected.add(current)
+            if (current in removing) retainedForRules.add(current)
             val next = UralRuleLocationRebind.replacement(old, MmkvManager.decodeServerRaw(current),
                 profiles, rawConfigs, subscriptionId)
             if (next != null && next != reference) after[reference] = next else after.remove(reference)
@@ -71,7 +71,7 @@ change(loc, '    const val PREFIX = "ural-location:"', '''    const val PREFIX =
         if (!changed && before == after) return emptySet()
         if (!MmkvManager.encodeSettings(BINDINGS, JsonUtil.toJson(after))) {
             LogUtil.e(AppConfig.TAG, "Rule locations: binding write failed; retaining referenced profiles", IllegalStateException("MMKV write failed"))
-            return protected
+            return retainedForRules
         }
         return emptySet()
     }''')
