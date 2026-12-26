@@ -39,7 +39,7 @@ class RuleRouting314SmokeActivity : ComponentActivity() {
                 MmkvManager.encodeSettings(AppConfig.PREF_SIMULATE_BLOCK, false)
                 MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_DIRECT_DOMAINS, "")
                 MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_PROXY_DOMAINS, "")
-                MmkvManager.encodeSettings(AppConfig.PREF_DELAY_TEST_URL, "http://198.18.0.10:18080/generate_204")
+                MmkvManager.encodeSettings(AppConfig.PREF_DELAY_TEST_URL, "http://203.0.113.10:18080/generate_204")
                 for ((id, port) in listOf("314-main" to 19870, "314-rule" to 19871)) {
                     MmkvManager.encodeServerConfig(id, ProfileItem(configType = EConfigType.CUSTOM, remarks = id, subscriptionId = "314-fixture"))
                     MmkvManager.encodeServerRaw(id, raw(port))
@@ -68,7 +68,7 @@ class RuleRouting314SmokeActivity : ComponentActivity() {
                     val json = JsonParser.parseString(probe.content).asJsonObject
                     check(json.getAsJsonObject("routing").getAsJsonArray("rules").none { it.asJsonObject.has("process") })
                     check(json.getAsJsonArray("outbounds").none { it.asJsonObject.get("tag")?.asString?.startsWith("ural_rule_") == true })
-                    val ping = CoreNativeManager.measureOutboundDelay(probe.content, "http://198.18.0.10:18080/generate_204")
+                    val ping = CoreNativeManager.measureOutboundDelay(probe.content, "http://203.0.113.10:18080/generate_204")
                     check(ping > 0) { "native ping failed for $id" }
                     Log.i("URAL314_SMOKE", "PING_PASS $id $ping")
                 }

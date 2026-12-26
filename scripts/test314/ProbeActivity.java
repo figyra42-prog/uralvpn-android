@@ -14,7 +14,7 @@ public final class ProbeActivity extends Activity {
         new Thread(() -> {
             HttpURLConnection connection = null;
             try {
-                connection = (HttpURLConnection)new URL("http://198.18.0.10:18080/who").openConnection();
+                connection = (HttpURLConnection)new URL("http://203.0.113.10:18080/who").openConnection();
                 connection.setConnectTimeout(8000);
                 connection.setReadTimeout(8000);
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
