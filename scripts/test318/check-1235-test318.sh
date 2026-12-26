@@ -4,17 +4,17 @@ set -euo pipefail
 cd "$GITHUB_WORKSPACE"
 package=app.uralvpn.next
 mkdir -p baseline
-curl -fsSL --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.2.34/UralVPN-universal.apk" -o baseline/UralVPN-universal.apk
+curl -fsSL --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.2.35/UralVPN-universal.apk" -o baseline/UralVPN-universal.apk
 adb install baseline/UralVPN-universal.apk
 before=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001302 ' <<<"$before"
+grep -Fq 'versionCode=4001317 ' <<<"$before"
 install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
 test -n "$install_time"
 adb install -r delivery/UralVPN-universal.apk
 after=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001303 ' <<<"$after"
+grep -Fq 'versionCode=4001318 ' <<<"$after"
 grep -Fq "firstInstallTime=$install_time" <<<"$after"
-echo 'Android accepted test303 (4001303) as an in-place update of 1.2.34.'
+echo 'Android accepted test318 (4001318) as an in-place update of 1.2.35.'
 
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
 adb logcat -c
