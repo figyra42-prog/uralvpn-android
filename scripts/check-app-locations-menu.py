@@ -10,7 +10,8 @@ def open_drawer():
     tap('Menu')
     find(label)
 def assert_destination():
-    find(help_text,True)
+    root=tree()
+    assert any(help_text in n.get('text','') for n in root.iter('node')), 'App location guide missing: '+ET.tostring(root,encoding='unicode')
     find('Picker313',True)
     print('PASS app locations: guide and existing saved app rule visible')
 open_drawer()

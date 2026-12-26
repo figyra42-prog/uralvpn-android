@@ -1,0 +1,89 @@
+name: Verify exact 1.2.35 signed candidate
+on:
+  push:
+    branches: [validation/1.2.35-public]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-public-1235
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: build
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download exact signed public candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51929852471" --jq .head_sha)" = '5bfa0c7c9d3653ba7d68ac2c7f0588fbc1cfcb69'
+          for attempt in $(seq 1 36); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/51929852471/artifacts" > artifact-list.json
+            id=$(jq -r '.artifacts[] | select(.name == "UralVPN-1.2.35-candidate" and .expired == false) | .id' artifact-list.json)
+            if test -n "$id"; then break; fi
+            sleep 10
+          done
+          test -n "$id"
+          digest=$(jq -r --argjson id "$id" '.artifacts[] | select(.id == $id) | .digest' artifact-list.json)
+          test "${digest#sha256:}" != "$digest"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > candidate.zip
+          printf '%s  candidate.zip\n' "${digest#sha256:}" | sha256sum -c -
+          mkdir delivery
+          unzip -q candidate.zip -d delivery
+          (cd delivery && sha256sum --ignore-missing -c SHA256SUMS.txt)
+          BTOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          for apk in delivery/UralVPN-arm64-v8a.apk delivery/UralVPN-universal.apk; do
+            "$BTOOLS/apksigner" verify --print-certs "$apk" > cert.txt
+            grep -q '092d8f97613277ed066c622ad291edd543b73bd6a828043e42d8b6f243a21e33' cert.txt
+            "$BTOOLS/aapt2" dump badging "$apk" > badging.txt
+            grep -q "versionCode='4001317'" badging.txt
+            grep -q "versionName='1.2.35'" badging.txt
+            ! grep -q application-debuggable badging.txt
+          done
+      - name: Build companion applications
+        run: bash build/scripts/test314/build-probes.sh
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify update, drawer shortcut, DNS and actual FakeDNS routes
+        timeout-minutes: 14
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1235-release.sh"
+      - name: Preserve verified public files
+        run: |
+          (cd delivery && sha256sum UralVPN-arm64-v8a.apk UralVPN-universal.apk SFA-version-metadata.json > SHA256SUMS.txt)
+          cp build/release-notes/1.2.35.md delivery/release-notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UralVPN-1.2.35-verified
+          path: |
+            delivery/UralVPN-arm64-v8a.apk
+            delivery/UralVPN-universal.apk
+            delivery/SFA-version-metadata.json
+            delivery/SHA256SUMS.txt
+            delivery/release-notes.md
+          compression-level: 0
+          retention-days: 7
