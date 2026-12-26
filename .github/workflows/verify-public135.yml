@@ -1,12 +1,12 @@
-name: Verify exact 1.2.35 signed candidate
+name: Verify exact 1.2.35 native routes
 on:
   push:
-    branches: [validation/1.2.35-public]
+    branches: [validation/1.2.35-native]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: verify-public-1235
+  group: verify-native-public-1235
   cancel-in-progress: true
 jobs:
   verify:
@@ -61,7 +61,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify update, drawer shortcut, DNS and actual FakeDNS routes
+      - name: Verify native profile restore and actual FakeDNS application routes
         timeout-minutes: 14
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -71,7 +71,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
-          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1235-release.sh"
+          script: bash "$GITHUB_WORKSPACE/build/scripts/check-1235-native.sh"
       - name: Preserve verified public files
         run: |
           (cd delivery && sha256sum UralVPN-arm64-v8a.apk UralVPN-universal.apk SFA-version-metadata.json > SHA256SUMS.txt)
