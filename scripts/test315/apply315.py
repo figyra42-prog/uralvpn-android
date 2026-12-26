@@ -91,4 +91,36 @@ anchor='                MmkvManager.encodeSettings(AppConfig.PREF_SIMULATE_BLOCK
 assert text.count(anchor)==1
 text=text.replace(anchor,anchor+'\n                MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, true)')
 fixture.write_text(text)
+tracker=src/'handler/UralActiveOutboundTracker.kt'
+text=tracker.read_text()
+old='''            if (tag.isEmpty() || tag == AppConfig.TAG_DIRECT || tag == AppConfig.TAG_BLOCKED || tag == "dns-out") {'''
+new='''            // Imported app-rule exits have independent traffic. They must not
+            // replace the primary autopilot tag used by the home-screen label.
+            if (tag.isEmpty() || tag == AppConfig.TAG_DIRECT || tag == AppConfig.TAG_BLOCKED || tag == "dns-out" ||
+                tag.startsWith("ural_rule_") || tag.startsWith("ural_dep_")) {'''
+assert text.count(old)==1,'Active-outbound tracker source changed'
+tracker.write_text(text.replace(old,new,1))
+tests=r/'V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralActiveOutboundTrackerTest.kt'
+text=tests.read_text();end=text.rfind('}')
+text=text[:end]+'''
+    @Test
+    fun appRuleTrafficKeepsAutopilotCountryAndDoesNotMaskRealFailover() {
+        val tracker = UralActiveOutboundTracker()
+        tracker.update(listOf(stat("auto-1", 50_000)), 1_000L)
+        tracker.update(listOf(stat("ural_rule_000_000", 50_000_000),
+            stat("ural_dep_ural_rule_000_000_1", 50_000_000), stat("auto-2", 200)), 3_000L)
+        assertEquals("auto-1", tracker.activeTag)
+        tracker.update(listOf(stat("auto-2", 100_000)), 5_000L)
+        assertEquals("auto-2", tracker.activeTag)
+    }
+
+    @Test
+    fun appRuleCannotBecomeThePrimaryAutopilotLocation() {
+        val tracker = UralActiveOutboundTracker()
+        tracker.update(listOf(stat("ural_rule_001_000", 50_000_000),
+            stat("ural_rule_missing_0", 50_000), stat("ural_dep_ural_rule_001_000_1", 50_000_000)), 1_000L)
+        assertNull(tracker.activeTag)
+    }
+'''+text[end:]
+tests.write_text(text)
 print('TEST315_LIVE_RULE_APPLY_AND_FAKE_DNS_REGRESSION_ENABLED')
