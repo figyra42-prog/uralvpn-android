@@ -1,4 +1,4 @@
-name: Diagnose live-rule application on test315
+name: Verify exact test315 candidate after async core restart
 on:
   push:
     branches: [validation/live-rules315-diagnose]
@@ -53,4 +53,14 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
-          script: bash "$GITHUB_WORKSPACE/build/scripts/test315/check-diagnose315.sh"
+          script: bash "$GITHUB_WORKSPACE/build/scripts/test315/check-ready315.sh"
+      - name: Preserve verified signed candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: UralVPN-test315-verified
+          path: |
+            delivery/UralVPN-arm64-v8a.apk
+            delivery/UralVPN-universal.apk
+            delivery/SHA256SUMS.txt
+          compression-level: 0
+          retention-days: 7
