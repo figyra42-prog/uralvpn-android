@@ -1,0 +1,56 @@
+name: Reproduce live-rule application on test314
+on:
+  push:
+    branches: [validation/live-rules315-baseline]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: live-rules315-baseline
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: build
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download exact signed test314 build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17894115958/zip" > candidate.zip
+          echo '98034f7522180ec8c5910266b7e20becee6b4041f94e2e2ec76d3834db348d32  candidate.zip' | sha256sum -c -
+          mkdir delivery
+          unzip -q candidate.zip -d delivery
+          (cd delivery && sha256sum --ignore-missing -c SHA256SUMS.txt)
+          mkdir -p xray/V2rayNG/app/build/outputs/apk/playstore/debug
+          cp delivery/UralVPN-debug-universal.apk xray/V2rayNG/app/build/outputs/apk/playstore/debug/test314-universal.apk
+      - name: Build companion applications
+        run: bash build/scripts/test314/build-probes.sh
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Reproduce saved rule ignored by running VPN
+        timeout-minutes: 12
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
+          script: bash "$GITHUB_WORKSPACE/build/scripts/test315/check-baseline315.sh"
