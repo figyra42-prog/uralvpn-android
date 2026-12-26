@@ -19,6 +19,10 @@ tap(label)
 assert_destination()
 for direction,activation in [('KEYCODE_TAB','KEYCODE_ENTER'),('KEYCODE_DPAD_DOWN','KEYCODE_DPAD_CENTER')]:
     open_drawer()
+    if direction == 'KEYCODE_DPAD_DOWN':
+        # The drawer was opened with touch on a phone emulator. Enter keyboard
+        # focus mode before checking directional traversal and D-pad activation.
+        adb('shell','input','keyevent','KEYCODE_TAB')
     for _ in range(16):
         root=tree()
         focused=[n for n in root.iter('node') if n.get('focused')=='true']
