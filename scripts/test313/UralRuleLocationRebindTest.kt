@@ -26,7 +26,7 @@ class UralRuleLocationRebindTest {
     }
     @Test fun neverFallsBackToAnotherSubscriptionOrFirstProfile() {
         assertNull(UralRuleLocationRebind.replacement(profile("Finland"), null,
-            mapOf("foreign" to profile("Finland", sub = "other"), "unrelated" to profile("Germany")), emptyMap(), "sub"))
+            mapOf("foreign" to profile("Finland", sub = "other"), "unrelated" to profile("Germany", "different.example")), emptyMap(), "sub"))
         assertNull(UralRuleLocationRebind.replacement(profile("Finland").copy(manual = true), null,
             mapOf("next" to profile("Finland")), emptyMap(), "sub"))
     }
