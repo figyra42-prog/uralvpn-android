@@ -785,13 +785,14 @@ jobs:
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
           script: bash "$GITHUB_WORKSPACE/build/scripts/check-1235-release.sh"
 
-      - name: Upload verified test APKs
+      - name: Upload verified public release files
         uses: actions/upload-artifact@v4
         with:
           name: UralVPN-1.2.35
           path: |
             delivery/UralVPN-arm64-v8a.apk
             delivery/UralVPN-universal.apk
+            delivery/*.apkdelta
             delivery/SHA256SUMS.txt
             delivery/SFA-version-metadata.json
           compression-level: 0

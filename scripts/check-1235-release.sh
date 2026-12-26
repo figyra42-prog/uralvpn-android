@@ -2,6 +2,21 @@
 set -euo pipefail
 cd "$GITHUB_WORKSPACE"
 package=app.uralvpn.next
+# Verify an in-place update from the exact phone-tested test315, then
+# exercise the public-version upgrade and UI on a clean baseline.
+mkdir -p baseline315
+gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17902831350/zip" > baseline315/test315.zip
+echo 'd9aeec4a4b660e739671c3c9303f75465f28412031fa78321efcc45a56cea8e1  baseline315/test315.zip' | sha256sum -c -
+unzip -j baseline315/test315.zip UralVPN-universal.apk -d baseline315
+adb install baseline315/UralVPN-universal.apk
+old_install=$(adb shell dumpsys package "$package" | sed -n 's/^ *firstInstallTime=//p' | head -1 | tr -d '\r')
+test -n "$old_install"
+adb install -r delivery/UralVPN-universal.apk
+adb shell dumpsys package "$package" > baseline315/after.txt
+grep -Fq 'versionCode=4001316 ' baseline315/after.txt
+grep -Fq "firstInstallTime=$old_install" baseline315/after.txt
+echo 'Android accepted 1.2.35 over phone-tested test315 without reinstall.'
+adb uninstall "$package"
 mkdir -p baseline
 gh release download v1.2.34 -R "$GITHUB_REPOSITORY" -p UralVPN-universal.apk -D baseline
 adb install baseline/UralVPN-universal.apk
