@@ -1,0 +1,271 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+index 235e27c..32d0e48 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainServerPager.kt
+@@ -1,5 +1,20 @@
+ package com.v2ray.ang.ui.main
+ 
++import androidx.compose.animation.AnimatedContent
++import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.FastOutSlowInEasing
++import androidx.compose.animation.core.RepeatMode
++import androidx.compose.animation.core.Spring
++import androidx.compose.animation.core.animateFloat
++import androidx.compose.animation.core.infiniteRepeatable
++import androidx.compose.animation.core.rememberInfiniteTransition
++import androidx.compose.animation.core.spring
++import androidx.compose.animation.core.tween
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.fadeOut
++import androidx.compose.animation.scaleIn
++import androidx.compose.animation.scaleOut
++import androidx.compose.animation.togetherWith
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.TextStyle
+ import androidx.compose.ui.res.painterResource
+@@ -72,6 +87,7 @@ import androidx.compose.ui.text.style.LineBreak
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.IntOffset
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+@@ -95,6 +111,42 @@ import sh.calvin.reorderable.rememberReorderableLazyGridState
+ import sh.calvin.reorderable.rememberReorderableLazyListState
+ import kotlin.math.abs
+ 
++/** Motion that accompanies a ping pass: rows glide to a new order and flash as values arrive. */
++private const val PING_FLASH_MS = 650
++private const val PING_PULSE_MS = 650
++
++@Composable
++private fun rememberPingFlash(delayMillis: Long): Animatable<Float, *> {
++    val flash = remember { Animatable(0f) }
++    var previous by remember { mutableStateOf(delayMillis) }
++    LaunchedEffect(delayMillis) {
++        if (delayMillis != previous) {
++            previous = delayMillis
++            if (delayMillis != 0L) {
++                flash.snapTo(1f)
++                flash.animateTo(0f, tween(durationMillis = PING_FLASH_MS, easing = FastOutSlowInEasing))
++            }
++        }
++    }
++    return flash
++}
++
++@Composable
++private fun rememberPingPulse(active: Boolean): Float {
++    if (!active) return 0f
++    val transition = rememberInfiniteTransition(label = "pingPulse")
++    val pulse by transition.animateFloat(
++        initialValue = 0.08f,
++        targetValue = 0.55f,
++        animationSpec = infiniteRepeatable(
++            animation = tween(durationMillis = PING_PULSE_MS, easing = FastOutSlowInEasing),
++            repeatMode = RepeatMode.Reverse,
++        ),
++        label = "pingPulseAlpha",
++    )
++    return pulse
++}
++
+ @Composable
+ internal fun GroupPagerPage(
+     groupId: String,
+@@ -364,7 +416,17 @@ private fun ServerListPage(
+                         }
+                     }
+                 } else {
+-                    content(null)
++                    Box(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .animateItem(
++                                fadeInSpec = tween<Float>(220),
++                                placementSpec = spring<IntOffset>(stiffness = Spring.StiffnessMediumLow),
++                                fadeOutSpec = tween<Float>(150),
++                            )
++                    ) {
++                        content(null)
++                    }
+                 }
+             }
+             footer?.let { footerContent ->
+@@ -453,16 +515,26 @@ private fun ServerListPage(
+                         }
+                     }
+                 } else {
+-                    UnderSubscriptionCard(panelBottomForRows) {
+-                        ServerItemRow(
+-                            row = row,
+-                            isSelected = row.guid == selectedGuid,
+-                            isAutopilot = row.guid == autopilotGuid,
+-                            isTesting = isTesting,
+-                            actions = actions,
+-                            showMoreButton = showMoreButton,
+-                            tvMode = tvMode
+-                        )
++                    Box(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .animateItem(
++                                fadeInSpec = tween<Float>(220),
++                                placementSpec = spring<IntOffset>(stiffness = Spring.StiffnessMediumLow),
++                                fadeOutSpec = tween<Float>(150),
++                            )
++                    ) {
++                        UnderSubscriptionCard(panelBottomForRows) {
++                            ServerItemRow(
++                                row = row,
++                                isSelected = row.guid == selectedGuid,
++                                isAutopilot = row.guid == autopilotGuid,
++                                isTesting = isTesting,
++                                actions = actions,
++                                showMoreButton = showMoreButton,
++                                tvMode = tvMode
++                            )
++                        }
+                     }
+                 }
+             }
+@@ -712,6 +784,15 @@ private fun AutopilotCard(
+     } else {
+         MaterialTheme.colorScheme.surfaceContainerHigh
+     }
++    val awaitingPing = isTesting && row.testDelayMillis == 0L
++    val pingFlash = rememberPingFlash(row.testDelayMillis)
++    val pingFlashColor = if (row.testDelayMillis > 0L) accent else colorPingRed
++    val cardBackground = if (pingFlash.value > 0f) {
++        lerp(cardColor, pingFlashColor.copy(alpha = 0.42f).compositeOver(cardColor), pingFlash.value)
++    } else {
++        cardColor
++    }
++    val waitingPulse = rememberPingPulse(awaitingPing)
+     val leadingIcon: @Composable () -> Unit = {
+         Box(
+             modifier = Modifier
+@@ -732,12 +813,18 @@ private fun AutopilotCard(
+         modifier = Modifier
+             .fillMaxWidth()
+             .padding(horizontal = 4.dp, vertical = 4.dp)
++            .graphicsLayer {
++                val scale = 1f + 0.012f * pingFlash.value
++                scaleX = scale
++                scaleY = scale
++            }
+             .clip(shape)
+-            .background(SolidColor(cardColor))
++            .background(SolidColor(cardBackground))
+             .then(
+                 when {
+                     focused -> Modifier.border(2.5.dp, accent, shape)
+                     isSelected -> Modifier.border(1.5.dp, accent.copy(alpha = 0.7f), shape)
++                    awaitingPing -> Modifier.border(1.5.dp, accent.copy(alpha = waitingPulse), shape)
+                     else -> Modifier
+                 }
+             )
+@@ -866,6 +953,15 @@ internal fun ServerListItem(
+     } else {
+         MaterialTheme.colorScheme.surfaceContainerHigh
+     }
++    val awaitingPing = isTesting && row.testDelayMillis == 0L
++    val pingFlash = rememberPingFlash(row.testDelayMillis)
++    val pingFlashColor = if (row.testDelayMillis > 0L) accent else colorPingRed
++    val cardBackground = if (pingFlash.value > 0f) {
++        lerp(cardColor, pingFlashColor.copy(alpha = 0.42f).compositeOver(cardColor), pingFlash.value)
++    } else {
++        cardColor
++    }
++    val waitingPulse = rememberPingPulse(awaitingPing)
+     val leadingIcon: @Composable () -> Unit = {
+         if (hasFlag) {
+             val flagContext = LocalContext.current
+@@ -906,6 +1002,11 @@ internal fun ServerListItem(
+         modifier = Modifier
+             .fillMaxWidth()
+             .padding(horizontal = 4.dp, vertical = 3.dp)
++            .graphicsLayer {
++                val scale = 1f + 0.012f * pingFlash.value
++                scaleX = scale
++                scaleY = scale
++            }
+             .shadow(
+                 elevation = 3.dp,
+                 shape = shape,
+@@ -914,11 +1015,12 @@ internal fun ServerListItem(
+                 spotColor = Color.Black.copy(alpha = 0.22f)
+             )
+             .clip(shape)
+-            .background(SolidColor(cardColor))
++            .background(SolidColor(cardBackground))
+             .then(
+                 when {
+                     focused -> Modifier.border(2.5.dp, accent, shape)
+                     isSelected -> Modifier.border(1.5.dp, accent.copy(alpha = 0.7f), shape)
++                    awaitingPing -> Modifier.border(1.5.dp, accent.copy(alpha = waitingPulse), shape)
+                     else -> Modifier
+                 }
+             )
+@@ -1059,23 +1161,49 @@ private fun ServerLatencyLabel(
+         contentAlignment = Alignment.Center,
+     ) {
+         if (ServerPingDisplay.showSpinner(isTesting, delayMillis)) {
++            val transition = rememberInfiniteTransition(label = "pingSpinner")
++            val pulse by transition.animateFloat(
++                initialValue = 0.5f,
++                targetValue = 1f,
++                animationSpec = infiniteRepeatable(
++                    animation = tween(durationMillis = 600, easing = FastOutSlowInEasing),
++                    repeatMode = RepeatMode.Reverse,
++                ),
++                label = "pingSpinnerPulse",
++            )
+             CircularProgressIndicator(
+-                modifier = Modifier.size(16.dp),
++                modifier = Modifier
++                    .size(16.dp)
++                    .graphicsLayer {
++                        alpha = pulse
++                        val scale = 0.82f + 0.22f * pulse
++                        scaleX = scale
++                        scaleY = scale
++                    },
+                 strokeWidth = 1.5.dp,
+                 color = MaterialTheme.colorScheme.primary,
+             )
+         } else {
+-            Text(
+-                text = result.ifEmpty { "—" },
+-                style = textStyle,
+-                maxLines = 1,
+-                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = textStyle.fontSize),
+-                color = when {
+-                    delayMillis < 0L -> colorPingRed
+-                    delayMillis > 0L -> pingGoodColor()
+-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
++            AnimatedContent(
++                targetState = result.ifEmpty { "—" },
++                transitionSpec = {
++                    (fadeIn(tween(200)) + scaleIn(initialScale = 0.8f)) togetherWith
++                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.9f))
+                 },
+-            )
++                label = "pingValue",
++            ) { text ->
++                Text(
++                    text = text,
++                    style = textStyle,
++                    maxLines = 1,
++                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = textStyle.fontSize),
++                    color = when {
++                        delayMillis < 0L -> colorPingRed
++                        delayMillis > 0L -> pingGoodColor()
++                        else -> MaterialTheme.colorScheme.onSurfaceVariant
++                    },
++                )
++            }
+         }
+     }
+ }
