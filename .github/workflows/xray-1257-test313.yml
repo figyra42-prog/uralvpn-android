@@ -1,4 +1,4 @@
-name: UralVPN Xray 1.2.34 test313 subscription rule binding fix
+name: UralVPN test314 app routing, independent ping and DNS switch
 on:
   push:
     branches: [release/1.2.34-test313]
@@ -9,9 +9,9 @@ permissions:
   contents: write
   actions: read
 env:
-  BUILD_NUMBER: '313'
+  BUILD_NUMBER: '314'
   VERSION_NAME: '1.2.34'
-  RELEASE_TAG: v0.0.0-test313
+  RELEASE_TAG: v0.0.0-test314
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -513,6 +513,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/build/scripts/test311/apply311.py" "$GITHUB_WORKSPACE/xray"
           python3 "$GITHUB_WORKSPACE/build/scripts/test312/apply312.py" "$GITHUB_WORKSPACE/xray"
           python3 "$GITHUB_WORKSPACE/build/scripts/test313/apply313.py" "$GITHUB_WORKSPACE/xray"
+          python3 "$GITHUB_WORKSPACE/build/scripts/test314/apply314.py" "$GITHUB_WORKSPACE/xray"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
@@ -608,6 +609,9 @@ jobs:
             xray/V2rayNG/app/libs
             xray/AndroidLibXrayLite/data
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
+
+      - name: Restore DNS switch and daemon policy on native cache hits
+        run: python3 build/scripts/test314/apply-dns-app.py xray
 
       - name: Setup Java
         uses: actions/setup-java@v6.1.0
@@ -730,7 +734,7 @@ jobs:
             fi
           done
           (cd delivery && shopt -s nullglob && sha256sum *.apk *.apkdelta SFA-version-metadata.json > SHA256SUMS.txt)
-          sed '/^## Обновление$/,$d' build/release-notes/1.2.34-test313.md > "$RUNNER_TEMP/uralvpn-release-notes.md"
+          sed '/^## Обновление$/,$d' build/release-notes/1.2.34-test314.md > "$RUNNER_TEMP/uralvpn-release-notes.md"
           cat >> "$RUNNER_TEMP/uralvpn-release-notes.md" <<'NOTES'
           ## Обновление
 
@@ -748,12 +752,15 @@ jobs:
       - name: Preserve signed APKs for UI validation
         uses: actions/upload-artifact@v4
         with:
-          name: UralVPN-test313-candidate
+          name: UralVPN-test314-candidate
           path: |
             delivery/*.apk
             delivery/SHA256SUMS.txt
           compression-level: 0
           retention-days: 7
+
+      - name: Build companion applications for real VPN routing validation
+        run: bash build/scripts/test314/build-probes.sh
 
       - name: Enable KVM
         run: |
@@ -771,12 +778,12 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
-          script: bash "$GITHUB_WORKSPACE/build/scripts/test313/check-1234-test313.sh"
+          script: bash "$GITHUB_WORKSPACE/build/scripts/test314/check-1234-test314.sh"
 
       - name: Upload verified test APKs
         uses: actions/upload-artifact@v4
         with:
-          name: UralVPN-test313
+          name: UralVPN-test314
           path: |
             delivery/UralVPN-arm64-v8a.apk
             delivery/UralVPN-universal.apk
