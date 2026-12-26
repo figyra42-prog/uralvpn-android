@@ -1,0 +1,71 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
+index 11ee3b3..b4482ed 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
+@@ -3,6 +3,7 @@ package com.v2ray.ang.handler
+ import android.content.Context
+ import com.v2ray.ang.core.CoreConfigManager
+ import com.v2ray.ang.core.CoreNativeManager
++import com.v2ray.ang.enums.EConfigType
+ 
+ data class UralServiceTarget(
+     val id: String,
+@@ -40,8 +41,21 @@ object UralServiceCheck {
+     ): Boolean {
+         val config = CoreConfigManager.getV2rayConfig4Speedtest(context, guid)
+         if (!config.status || config.content.isBlank()) return false
++        val profile = MmkvManager.decodeServerConfig(guid)
++        val rawConfig = if (profile?.configType == EConfigType.CUSTOM) {
++            MmkvManager.decodeServerRaw(guid).orEmpty()
++        } else {
++            ""
++        }
++        val throughRouting = usesRoutingProbe(rawConfig)
+         for (target in targets) {
+-            val delay = CoreNativeManager.measureOutboundDelay(config.content, target.url)
++            val delay = if (throughRouting) {
++                // A full Xray JSON with balancers (e.g. «Автопилот»): probe through the
++                // config's routing, like the location ping does, instead of its first outbound.
++                CoreNativeManager.measureConfigRoutingDelay(config.content, target.url)
++            } else {
++                CoreNativeManager.measureOutboundDelay(config.content, target.url)
++            }
+             val result = if (delay > 0L) {
+                 UralServiceCheckResult(target, UralServiceCheckStatus.AVAILABLE, delay)
+             } else {
+@@ -51,4 +65,7 @@ object UralServiceCheck {
+         }
+         return true
+     }
++
++    internal fun usesRoutingProbe(rawConfig: String): Boolean =
++        rawConfig.contains("\"balancers\"")
+ }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServiceCheckTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServiceCheckTest.kt
+new file mode 100644
+index 0000000..d75bda6
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServiceCheckTest.kt
+@@ -0,0 +1,22 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralServiceCheckTest {
++    @Test
++    fun balancerProfilesUseRoutingProbe() {
++        assertTrue(
++            UralServiceCheck.usesRoutingProbe(
++                """{"routing":{"rules":[],"balancers":[{"tag":"bal"}]}}""",
++            ),
++        )
++        assertFalse(
++            UralServiceCheck.usesRoutingProbe(
++                """{"routing":{"rules":[]},"outbounds":[{"tag":"proxy"}]}""",
++            ),
++        )
++        assertFalse(UralServiceCheck.usesRoutingProbe(""))
++    }
++}

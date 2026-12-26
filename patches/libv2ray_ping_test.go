@@ -115,6 +115,27 @@ func TestProbeURLCannotBypassAnUnavailableOutbound(t *testing.T) {
 	}
 }
 
+func TestProbeBuildsConfigWithBalancer(t *testing.T) {
+	configuration := `{
+	  "log":{"loglevel":"none"},
+	  "outbounds":[
+	    {"tag":"proxy","protocol":"blackhole"},
+	    {"tag":"auto-1","protocol":"freedom","settings":{}},
+	    {"tag":"auto-2","protocol":"freedom","settings":{}}
+	  ],
+	  "routing":{
+	    "rules":[{"type":"field","network":"tcp,udp","balancerTag":"bal"}],
+	    "balancers":[{"tag":"bal","selector":["auto"],"strategy":{"type":"leastLoad","settings":{"maxRTT":"5s","expected":1,"baselines":["120ms","250ms"],"tolerance":0.15}}}]
+	  },
+	  "burstObservatory":{"subjectSelector":["auto"],"pingConfig":{"destination":"http://www.gstatic.com/generate_204","interval":"10s","sampling":2,"timeout":"5s"}}
+	}`
+	inst, err := buildCore(configuration)
+	if err != nil {
+		t.Fatalf("balancer config must build with its observatory: %v", err)
+	}
+	_ = inst.Close()
+}
+
 func TestProbeLateBuildIsClosedAndRetainsItsConcurrencySlot(t *testing.T) {
 	inst := newProbeTestCore(t, "127.0.0.1")
 	gate := make(chan struct{})

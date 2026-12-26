@@ -466,7 +466,10 @@ func buildCore(configJSON string) (*core.Instance, error) {
 			app.Type == "xray.app.log.Config" ||
 			app.Type == "xray.app.policy.Config" ||
 			app.Type == "xray.app.router.Config" ||
-			strings.HasPrefix(app.Type, "xray.app.dns.") {
+			strings.HasPrefix(app.Type, "xray.app.dns.") ||
+			// Balancers in a routing config (e.g. «Автопилот») need their observatory
+			// apps; without them core.New fails with "not all dependencies are resolved".
+			strings.Contains(app.Type, "observatory") {
 			essentialApp = append(essentialApp, app)
 		}
 	}
