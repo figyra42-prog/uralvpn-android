@@ -1213,7 +1213,7 @@ index 98d8110..751f219 100644
                          toastError(R.string.subscription_hwid_required)
  
 diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
-index 2fd1a40..6fadb34 100644
+index 2fd1a40..cde13dd 100644
 --- a/V2rayNG/app/src/main/res/values-ru/strings.xml
 +++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
 @@ -740,9 +740,9 @@
@@ -1253,11 +1253,11 @@ index 2fd1a40..6fadb34 100644
 +    <string name="connection_dns_ok">DNS: работает (%1$d мс)</string>
 +    <string name="connection_dns_fail">DNS: не отвечает</string>
 +    <string name="connection_dns_unknown">DNS: не проверялся</string>
-+    <string name="sub_info_cdn_compact">CDN: %1$s / %2$s</string>
++    <string name="sub_info_cdn_compact">Мобильный: %1$s / %2$s</string>
 +    <string name="toast_app_rules_unavailable">Правила приложений работают только со встроенным Xray TUN (Android 10+) или root-доступом</string>
  </resources>
 diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
-index e01ac82..3c82b46 100644
+index e01ac82..1284701 100644
 --- a/V2rayNG/app/src/main/res/values/strings.xml
 +++ b/V2rayNG/app/src/main/res/values/strings.xml
 @@ -734,9 +734,9 @@
@@ -1297,7 +1297,7 @@ index e01ac82..3c82b46 100644
 +    <string name="connection_dns_ok">DNS: OK (%1$d ms)</string>
 +    <string name="connection_dns_fail">DNS: no response</string>
 +    <string name="connection_dns_unknown">DNS: not checked</string>
-+    <string name="sub_info_cdn_compact">CDN: %1$s / %2$s</string>
++    <string name="sub_info_cdn_compact">Mobile: %1$s / %2$s</string>
 +    <string name="toast_app_rules_unavailable">App rules require the built-in Xray TUN (Android 10+) or root access</string>
  </resources>
 diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt
