@@ -1,0 +1,1460 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AngApplication.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AngApplication.kt
+index ee1ad05..4956c11 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AngApplication.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AngApplication.kt
+@@ -10,6 +10,7 @@ import com.v2ray.ang.handler.AppLocaleManager
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.handler.UralRefreshScheduler
++import com.v2ray.ang.handler.UralCrashLog
+ import com.v2ray.ang.ui.compose.ThemeManager
+ 
+ class AngApplication : Application() {
+@@ -36,6 +37,9 @@ class AngApplication : Application() {
+     override fun onCreate() {
+         super.onCreate()
+ 
++        // Keep the last crash locally so support can receive it.
++        UralCrashLog.install(this)
++
+         MmkvManager.initialize(this)
+ 
+         AppLocaleManager.initialize(this)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 7533250..c32a13b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -74,6 +74,9 @@ object AppConfig {
+     const val PREF_UI_MODE_NIGHT = "pref_ui_mode_night"
+     const val PREF_UI_THEME = "pref_ui_theme"
+     const val PREF_CORE_RUNNING = "pref_uralvpn_core_running"
++    const val PREF_URALVPN_UPDATE_CHECK_AT = "pref_uralvpn_update_check_at"
++    const val PREF_URALVPN_UPDATE_DISMISSED = "pref_uralvpn_update_dismissed"
++    const val URALVPN_CABINET_URL = "https://servisbot.staryi.org/cabinet.html"
+     const val PREF_DYNAMIC_COLOR = "pref_dynamic_color"
+     const val PREF_IPV6_ENABLED = "pref_ipv6_enabled"
+     const val PREF_PREFER_IPV6 = "pref_prefer_ipv6"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/AppRulesUnavailableException.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/AppRulesUnavailableException.kt
+new file mode 100644
+index 0000000..feee4cc
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/AppRulesUnavailableException.kt
+@@ -0,0 +1,4 @@
++package com.v2ray.ang.core
++
++/** Thrown when an app (process) rule is used without the built-in TUN/root support it needs. */
++internal class AppRulesUnavailableException : IllegalStateException("App rules require embedded TUN or root")
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index 044578b..e5bd29c 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -44,7 +44,7 @@ object CoreConfigManager {
+         val config = initV2rayConfig(ctx)
+         config.outbounds.clear()
+         buildOutbounds(ctx.resolvedOutbounds.first(), true, mutableSetOf(), config, mutableMapOf(), mutableListOf())
+-        return JsonUtil.parseString(JsonUtil.toJson(config))!!.asJsonObject
++        return JsonUtil.parseString(JsonUtil.toJson(config)) ?: error("Некорректная конфигурация локации")
+     }
+ 
+     private var initConfigCache: String? = null
+@@ -75,6 +75,14 @@ object CoreConfigManager {
+                 errorMessage = context.getString(R.string.toast_proxy_chain_incomplete),
+                 errorResource = R.string.toast_proxy_chain_incomplete,
+             )
++        } catch (e: AppRulesUnavailableException) {
++            LogUtil.w(AppConfig.TAG, "App routing rules require embedded TUN or root")
++            return ConfigResult(
++                status = false,
++                guid = guid,
++                errorMessage = context.getString(R.string.toast_app_rules_unavailable),
++                errorResource = R.string.toast_app_rules_unavailable,
++            )
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "Failed to get V2ray config", e)
+             return ConfigResult(
+@@ -114,6 +122,14 @@ object CoreConfigManager {
+                 errorMessage = context.getString(R.string.toast_proxy_chain_incomplete),
+                 errorResource = R.string.toast_proxy_chain_incomplete,
+             )
++        } catch (e: AppRulesUnavailableException) {
++            LogUtil.w(AppConfig.TAG, "App routing rules require embedded TUN or root")
++            return ConfigResult(
++                status = false,
++                guid = guid,
++                errorMessage = context.getString(R.string.toast_app_rules_unavailable),
++                errorResource = R.string.toast_app_rules_unavailable,
++            )
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "Failed to get V2ray config for speedtest", e)
+             return ConfigResult(
+@@ -1248,7 +1264,7 @@ object CoreConfigManager {
+                 }
+             }
+         } else {
+-            require(rule.process.isNullOrEmpty()) { "Правила приложений требуют встроенный Xray TUN или root" }
++            if (!rule.process.isNullOrEmpty()) throw AppRulesUnavailableException()
+             rule.process = null
+         }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index bb71680..1c85ad6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -719,8 +719,11 @@ object CoreServiceManager {
+                         if (isStopping || isReloading || !isRunning()) return@launch
+                         val result = CoreConfigManager.getV2rayConfig(service, guid)
+                         if (!result.status) {
+-                            if (result.errorResource == R.string.toast_proxy_chain_incomplete) {
+-                                pendingResult.resultData = "incomplete_chain"
++                            when (result.errorResource) {
++                                R.string.toast_proxy_chain_incomplete ->
++                                    pendingResult.resultData = "incomplete_chain"
++                                R.string.toast_app_rules_unavailable ->
++                                    pendingResult.resultData = "app_rules"
+                             }
+                             return@launch
+                         }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt
+index e90e1f3..b5fd895 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/ProfileValidationResult.kt
+@@ -9,5 +9,6 @@ internal fun profileValidationMessage(result: String?): Int? = when (result) {
+     null, "valid" -> null
+     "vless" -> R.string.toast_vless_encryption_required
+     "incomplete_chain" -> R.string.toast_proxy_chain_incomplete
++    "app_rules" -> R.string.toast_app_rules_unavailable
+     else -> R.string.toast_config_file_invalid
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/SubscriptionUpdateResult.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/SubscriptionUpdateResult.kt
+index be3826a..2aba010 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/SubscriptionUpdateResult.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/SubscriptionUpdateResult.kt
+@@ -8,7 +8,9 @@ data class SubscriptionUpdateResult(
+     val successCount: Int = 0,     // Subscriptions updated successfully
+     val failureCount: Int = 0,     // Subscriptions failed to update
+     val skipCount: Int = 0,        // Subscriptions skipped (disabled)
+-    val hwidRequiredCount: Int = 0 // Subscriptions that require HWID
++    val hwidRequiredCount: Int = 0, // Subscriptions that require HWID
++    val expiredCount: Int = 0,     // Subscriptions rejected because they expired
++    val hwidLimitCount: Int = 0    // Subscriptions rejected because the device limit is reached
+ ) {
+     /**
+      * Combine two results by adding their counts
+@@ -19,8 +21,9 @@ data class SubscriptionUpdateResult(
+             successCount = this.successCount + other.successCount,
+             failureCount = this.failureCount + other.failureCount,
+             skipCount = this.skipCount + other.skipCount,
+-            hwidRequiredCount = this.hwidRequiredCount + other.hwidRequiredCount
++            hwidRequiredCount = this.hwidRequiredCount + other.hwidRequiredCount,
++            expiredCount = this.expiredCount + other.expiredCount,
++            hwidLimitCount = this.hwidLimitCount + other.hwidLimitCount
+         )
+     }
+ }
+-
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionUsageInfo.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionUsageInfo.kt
+index c2b0df8..1fc4d25 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionUsageInfo.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/dto/entities/SubscriptionUsageInfo.kt
+@@ -32,6 +32,10 @@ data class SubscriptionUsageInfo(
+     val bannerButtonText: String? = null,
+     /** Validated URL opened by the banner button. */
+     val bannerButtonUrl: String? = null,
++    /** CDN-Squad traffic used in bytes (optional, from the panel CDN counter). */
++    val cdnUsedBytes: Long? = null,
++    /** CDN-Squad traffic limit in bytes (optional, from the panel CDN counter). */
++    val cdnLimitBytes: Long? = null,
+ ) {
+     /** Bytes consumed so far (upload + download). */
+     val used: Long get() = upload + download
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+index e292eb7..3bad75d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/AngConfigManager.kt
+@@ -503,10 +503,12 @@ object AngConfigManager {
+ 
+             // Account info (traffic, expiry, support link) the panel sends in the response headers.
+             var usageInfo: SubscriptionUsageInfo? = null
++            var statusHeader: String? = null
+             var routingHeader: String? = null
+             var updateIntervalHeader: String? = null
+             var fallbackHeader: String? = null
+             val captureUsageInfo: (Headers) -> Unit = { headers ->
++                statusHeader = headers["Status"]
+                 routingHeader = headers["routing"]
+                 updateIntervalHeader = headers["profile-update-interval"]
+                 fallbackHeader = headers["x-uralvpn-fallback-urls"] ?: headers["fallback-urls"]
+@@ -574,8 +576,21 @@ object AngConfigManager {
+                 return SubscriptionUpdateResult(failureCount = 1)
+             }
+             if (UralSubscriptionPrivacy.isHwidRequiredStub(configText)) {
+-                LogUtil.w(AppConfig.TAG, "Subscription requires HWID; enable Send HWID")
+-                return SubscriptionUpdateResult(failureCount = 1, hwidRequiredCount = 1)
++                val reason = UralSubscriptionPrivacy.classifyHwidStub(
++                    statusHeader = statusHeader,
++                    hwidSent = UralSubscriptionPrivacy.shouldSendHwid(url),
++                )
++                LogUtil.w(AppConfig.TAG, "Subscription stub returned: $reason")
++                return when (reason) {
++                    UralSubscriptionPrivacy.HwidStubReason.EXPIRED ->
++                        SubscriptionUpdateResult(failureCount = 1, expiredCount = 1)
++
++                    UralSubscriptionPrivacy.HwidStubReason.HWID_LIMIT ->
++                        SubscriptionUpdateResult(failureCount = 1, hwidLimitCount = 1)
++
++                    UralSubscriptionPrivacy.HwidStubReason.HWID_REQUIRED ->
++                        SubscriptionUpdateResult(failureCount = 1, hwidRequiredCount = 1)
++                }
+             }
+ 
+             com.v2ray.ang.handler.UralProfileAutoImport.apply(
+@@ -589,8 +604,19 @@ object AngConfigManager {
+             val count = parseConfigViaSub(configText, it.guid, false)
+             if (count > 0) {
+                 it.subscription.lastUpdated = System.currentTimeMillis()
++                val cdnUsage = UralCdnUsage.fetch(url)
+                 // Replaced on every successful update so the box disappears if the panel stops sending the headers.
+-                it.subscription.usageInfo = usageInfo
++                it.subscription.usageInfo = usageInfo?.let { info ->
++                    info.copy(
++                        cdnUsedBytes = cdnUsage?.usedBytes ?: info.cdnUsedBytes,
++                        cdnLimitBytes = cdnUsage?.limitBytes ?: info.cdnLimitBytes,
++                    )
++                } ?: cdnUsage?.let { usage ->
++                    SubscriptionUsageInfo(
++                        cdnUsedBytes = usage.usedBytes,
++                        cdnLimitBytes = usage.limitBytes,
++                    )
++                }
+                 applySubscriptionTitle(it, usageInfo)
+                 val previousInterval = it.subscription.updateInterval
+                 SubscriptionInfoParser.parseUpdateIntervalMinutes(updateIntervalHeader)?.let { minutes ->
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UpdateCheckerManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UpdateCheckerManager.kt
+index 8f76d13..f376e75 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UpdateCheckerManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UpdateCheckerManager.kt
+@@ -110,6 +110,21 @@ object UpdateCheckerManager {
+         return 0
+     }
+ 
++    /** True when [latestVersion] is a higher major/minor release, not just a patch. */
++    internal fun isCriticalUpdate(currentVersion: String, latestVersion: String): Boolean {
++        val current = versionParts(currentVersion)
++        val latest = versionParts(latestVersion)
++        val currentMajor = current.getOrElse(0) { 0 }
++        val currentMinor = current.getOrElse(1) { 0 }
++        val latestMajor = latest.getOrElse(0) { 0 }
++        val latestMinor = latest.getOrElse(1) { 0 }
++        return latestMajor > currentMajor || (latestMajor == currentMajor && latestMinor > currentMinor)
++    }
++
++    private fun versionParts(version: String): List<Int> =
++        version.trim().removePrefix("v").removePrefix("V").substringBefore('-').split('.')
++            .map { part -> part.toIntOrNull() ?: 0 }
++
+     /**
+      * Downloads the update APK into the app cache and returns the file.
+      *
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralCdnUsage.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralCdnUsage.kt
+new file mode 100644
+index 0000000..7e49f10
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralCdnUsage.kt
+@@ -0,0 +1,46 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.dto.UrlContentRequest
++import com.v2ray.ang.util.HttpUtil
++import com.v2ray.ang.util.JsonUtil
++
++/** CDN-Squad traffic used in the current 30-day window, in bytes. */
++data class UralCdnUsageInfo(
++    val usedBytes: Long,
++    val limitBytes: Long,
++)
++
++/**
++ * UralVPN: reads the optional per-subscription CDN-Squad counter
++ * (`<subscription base>/sub/cdn-<short id>.json`) written by the panel limiter.
++ */
++object UralCdnUsage {
++    internal fun urlFor(subscriptionUrl: String?): String? {
++        val trimmed = subscriptionUrl?.trim().orEmpty().trimEnd('/')
++        val schemeEnd = trimmed.indexOf("://")
++        if (schemeEnd <= 0) return null
++        val slash = trimmed.lastIndexOf('/')
++        if (slash <= schemeEnd + 2) return null
++        val shortId = trimmed.substring(slash + 1)
++        if (shortId.isEmpty()) return null
++        if (!shortId.all { it.isLetterOrDigit() || it == '_' || it == '-' }) return null
++        return trimmed.substring(0, slash) + "/sub/cdn-" + shortId + ".json"
++    }
++
++    internal fun parse(body: String?): UralCdnUsageInfo? {
++        if (body.isNullOrBlank()) return null
++        val root = runCatching { JsonUtil.parseString(body) }.getOrNull() ?: return null
++        val used = runCatching { root.get("used")?.takeIf { it.isJsonPrimitive }?.asLong }.getOrNull()
++        val limit = runCatching { root.get("limit")?.takeIf { it.isJsonPrimitive }?.asLong }.getOrNull()
++        if (used == null || limit == null || used < 0 || limit <= 0) return null
++        return UralCdnUsageInfo(usedBytes = used, limitBytes = limit)
++    }
++
++    fun fetch(subscriptionUrl: String?): UralCdnUsageInfo? {
++        val cdnUrl = urlFor(subscriptionUrl) ?: return null
++        val body = runCatching {
++            HttpUtil.getUrlContent(UrlContentRequest(url = cdnUrl, timeout = 3000))
++        }.getOrNull() ?: return null
++        return parse(body)
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralCrashLog.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralCrashLog.kt
+new file mode 100644
+index 0000000..fa2173d
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralCrashLog.kt
+@@ -0,0 +1,87 @@
++package com.v2ray.ang.handler
++
++import android.content.Context
++import android.os.Build
++import com.v2ray.ang.BuildConfig
++import java.io.File
++import java.io.PrintWriter
++import java.io.StringWriter
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++/**
++ * UralVPN: keeps the last uncaught crash locally so the user can send it to support.
++ */
++object UralCrashLog {
++    private const val DIR_NAME = "support"
++    private const val FILE_NAME = "last_crash.txt"
++    private const val MAX_CHARS = 20000
++
++    @Volatile
++    private var installed = false
++
++    fun install(context: Context) {
++        if (installed) return
++        installed = true
++        val appContext = context.applicationContext
++        val previous = Thread.getDefaultUncaughtExceptionHandler()
++        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
++            runCatching { write(appContext, thread, throwable) }
++            previous?.uncaughtException(thread, throwable)
++        }
++    }
++
++    fun write(context: Context, thread: Thread, throwable: Throwable) {
++        val dir = File(context.filesDir, DIR_NAME).apply { mkdirs() }
++        File(dir, FILE_NAME).writeText(
++            format(
++                timestamp = System.currentTimeMillis(),
++                versionName = BuildConfig.VERSION_NAME,
++                versionCode = BuildConfig.VERSION_CODE,
++                device = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
++                android = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})",
++                threadName = thread.name,
++                trace = stackTrace(throwable),
++            ),
++            Charsets.UTF_8,
++        )
++    }
++
++    fun read(context: Context): String? = runCatching {
++        File(File(context.filesDir, DIR_NAME), FILE_NAME)
++            .takeIf { it.isFile }
++            ?.readText(Charsets.UTF_8)
++            ?.takeIf { it.isNotBlank() }
++    }.getOrNull()
++
++    fun clear(context: Context) {
++        runCatching { File(File(context.filesDir, DIR_NAME), FILE_NAME).delete() }
++    }
++
++    internal fun format(
++        timestamp: Long,
++        versionName: String,
++        versionCode: Int,
++        device: String,
++        android: String,
++        threadName: String,
++        trace: String,
++    ): String {
++        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(timestamp))
++        return buildString {
++            appendLine("UralVPN $versionName ($versionCode)")
++            appendLine("Время: $time")
++            appendLine("Устройство: $device, $android")
++            appendLine("Поток: $threadName")
++            appendLine()
++            append(trace.take(MAX_CHARS))
++        }
++    }
++
++    private fun stackTrace(throwable: Throwable): String {
++        val writer = StringWriter()
++        throwable.printStackTrace(PrintWriter(writer))
++        return writer.toString()
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSubscriptionPrivacy.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSubscriptionPrivacy.kt
+index 02faeef..6458065 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSubscriptionPrivacy.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSubscriptionPrivacy.kt
+@@ -33,4 +33,25 @@ object UralSubscriptionPrivacy {
+         }.getOrNull().orEmpty()
+         return matches(decoded)
+     }
++
++    enum class HwidStubReason { EXPIRED, HWID_REQUIRED, HWID_LIMIT }
++
++    /** Explains why the panel returned the "App not supported" stub. */
++    fun classifyHwidStub(statusHeader: String?, hwidSent: Boolean): HwidStubReason = when {
++        statusHeader?.contains("expired", ignoreCase = true) == true -> HwidStubReason.EXPIRED
++        !hwidSent -> HwidStubReason.HWID_REQUIRED
++        else -> HwidStubReason.HWID_LIMIT
++    }
++
++    /** The stub profile points at 0.0.0.0 and must never be shown as a working location. */
++    fun isStubProfile(profile: com.v2ray.ang.dto.entities.ProfileItem?): Boolean {
++        if (profile == null) return false
++        val server = profile.server?.trim().orEmpty()
++        val uuid = profile.username?.trim().orEmpty()
++        val remarks = profile.remarks.orEmpty()
++        return server == "0.0.0.0" ||
++            server == "1.0.0.1" ||
++            uuid == "00000000-0000-0000-0000-000000000000" ||
++            remarks.contains("app not supported", ignoreCase = true)
++    }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSupportReport.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSupportReport.kt
+new file mode 100644
+index 0000000..87c51f6
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSupportReport.kt
+@@ -0,0 +1,54 @@
++package com.v2ray.ang.handler
++
++import android.content.Context
++import android.content.Intent
++import android.os.Build
++import com.v2ray.ang.BuildConfig
++
++/** UralVPN: ready-to-send support report with app, device, crash and optional log. */
++object UralSupportReport {
++    fun build(
++        context: Context,
++        extra: String? = null,
++        logcat: String? = null,
++    ): String = buildString {
++        appendLine("UralVPN ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
++        appendLine(
++            "Устройство: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
++        )
++        val selectedGuid = runCatching { MmkvManager.getSelectServer() }.getOrNull()
++        val profile = selectedGuid?.let {
++            runCatching { MmkvManager.decodeServerConfig(it) }.getOrNull()
++        }
++        if (profile != null) {
++            appendLine("Локация: ${profile.remarks} (${profile.server.orEmpty()})")
++        }
++        if (!extra.isNullOrBlank()) {
++            appendLine()
++            appendLine(extra.trim())
++        }
++        val crash = UralCrashLog.read(context)
++        if (!crash.isNullOrBlank()) {
++            appendLine()
++            appendLine("=== Последняя ошибка ===")
++            appendLine(crash.trim())
++        }
++        if (!logcat.isNullOrBlank()) {
++            appendLine()
++            appendLine("=== Журнал ===")
++            appendLine(logcat.trim())
++        }
++    }.trimEnd()
++
++    fun share(context: Context, text: String) {
++        val intent = Intent(Intent.ACTION_SEND).apply {
++            type = "text/plain"
++            putExtra(Intent.EXTRA_SUBJECT, "UralVPN: отчёт для поддержки")
++            putExtra(Intent.EXTRA_TEXT, text)
++        }
++        val chooser = Intent.createChooser(intent, "Отправить в поддержку").apply {
++            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++        }
++        context.startActivity(chooser)
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralUserRouting.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralUserRouting.kt
+index 2e2141c..73ef4b1 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralUserRouting.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralUserRouting.kt
+@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
+ import com.google.gson.JsonElement
+ import com.google.gson.JsonObject
+ import com.v2ray.ang.AppConfig
++import com.v2ray.ang.core.AppRulesUnavailableException
+ import com.v2ray.ang.dto.V2rayConfig
+ import com.v2ray.ang.dto.entities.RulesetItem
+ import com.v2ray.ang.util.HttpUtil
+@@ -199,7 +200,7 @@ object UralUserRouting {
+             add("ip", JsonArray().apply { addresses.forEach { add(it) } })
+         }
+         item.process?.takeIf { it.isNotEmpty() }?.let { packages ->
+-            require(SettingsManager.canUseProcessRouting()) { "Правила приложений требуют встроенный Xray TUN или root" }
++            if (!SettingsManager.canUseProcessRouting()) throw AppRulesUnavailableException()
+             add("process", JsonArray().apply { packages.forEach { add(it) } })
+         }
+         item.port?.takeIf { it.isNotBlank() }?.let { addProperty("port", it) }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/AboutActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/AboutActivity.kt
+index 3cc4e94..83f0719 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/AboutActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/AboutActivity.kt
+@@ -30,6 +30,7 @@ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.BuildConfig
+ import com.v2ray.ang.R
+ import com.v2ray.ang.core.CoreNativeManager
++import com.v2ray.ang.handler.UralSupportReport
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.NavigationBarsSpacer
+@@ -87,6 +88,11 @@ fun AboutScreen(
+                 title = stringResource(R.string.title_pref_feedback),
+                 onClick = { Utils.openUri(context, AppConfig.FEEDBACK_URL) }
+             )
++            SettingsMenuItem(
++                icon = painterResource(R.drawable.ic_share_24dp),
++                title = stringResource(R.string.support_send_report),
++                onClick = { UralSupportReport.share(context, UralSupportReport.build(context)) }
++            )
+             SettingsMenuItem(
+                 icon = painterResource(R.drawable.ic_telegram_24dp),
+                 title = stringResource(R.string.title_tg_channel),
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/logcat/LogcatActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/logcat/LogcatActivity.kt
+index 8301e08..c3007c6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/logcat/LogcatActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/logcat/LogcatActivity.kt
+@@ -41,6 +41,7 @@ import androidx.lifecycle.lifecycleScope
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+ import com.v2ray.ang.extension.toastError
++import com.v2ray.ang.handler.UralSupportReport
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.ItemDivider
+@@ -68,10 +69,16 @@ class LogcatActivity : BaseComponentActivity() {
+         LogcatScreen(
+             viewModel = viewModel,
+             onBackClick = { finish() },
+-            onShareLogcat = { shareLogcat() }
++            onShareLogcat = { shareLogcat() },
++            onShareSupport = { shareSupportReport() }
+         )
+     }
+ 
++    private fun shareSupportReport() {
++        val logText = viewModel.filteredLogs.value.joinToString("\n")
++        UralSupportReport.share(this, UralSupportReport.build(this, logcat = logText))
++    }
++
+     private fun shareLogcat() {
+         lifecycleScope.launch(Dispatchers.IO) {
+             val logText = viewModel.filteredLogs.value.joinToString("\n")
+@@ -85,7 +92,7 @@ class LogcatActivity : BaseComponentActivity() {
+ 
+                 val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
+                 val logFile = File(shareDir, "UralVPN_logcat_$timestamp.txt")
+-                logFile.writeText(logText, Charsets.UTF_8)
++                logFile.writeText(UralSupportReport.build(applicationContext, logcat = logText), Charsets.UTF_8)
+ 
+                 val uri = FileProvider.getUriForFile(
+                     this@LogcatActivity,
+@@ -128,7 +135,8 @@ class LogcatActivity : BaseComponentActivity() {
+ fun LogcatScreen(
+     viewModel: LogcatViewModel,
+     onBackClick: () -> Unit,
+-    onShareLogcat: () -> Unit
++    onShareLogcat: () -> Unit,
++    onShareSupport: () -> Unit
+ ) {
+     val context = LocalContext.current
+     val scope = rememberCoroutineScope()
+@@ -180,6 +188,12 @@ fun LogcatScreen(
+                             contentDescription = stringResource(R.string.acc_share_log)
+                         )
+                     }
++                    IconButton(onClick = { onShareSupport() }) {
++                        Icon(
++                            painterResource(R.drawable.ic_feedback_24dp),
++                            contentDescription = stringResource(R.string.support_send_report)
++                        )
++                    }
+                     IconButton(onClick = {
+                         scope.launch(Dispatchers.IO) { viewModel.clearLogcat() }
+                     }) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+index 7f6c188..f1b3459 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+@@ -13,6 +13,11 @@ sealed interface MainStatus {
+     data class ConnectionTest(val result: ConnectionTestResult) : MainStatus
+ }
+ 
++/** Reason for a subscription notice dialog. */
++enum class SubscriptionNoticeKind { EXPIRED, HWID_LIMIT, STUB_PROFILE }
++
++data class SubscriptionNotice(val kind: SubscriptionNoticeKind, val url: String? = null)
++
+ /**
+  * Main UI state
+  */
+@@ -37,7 +42,10 @@ data class MainUiState(
+     val startOnBoot: Boolean = false,
+     val updatedLocationsCount: Int = 0,
+     val updatedLocationsEvent: Long = 0L,
+-    val shareQRCodeBitmap: android.graphics.Bitmap? = null
++    val shareQRCodeBitmap: android.graphics.Bitmap? = null,
++    val updateAvailable: String? = null,
++    val updateCritical: Boolean = false,
++    val subscriptionNotice: SubscriptionNotice? = null
+ )
+ 
+ /**
+@@ -79,6 +87,8 @@ sealed interface MainAction {
+     data class ShareClipboard(val guid: String) : MainAction
+     data class ShareFullContent(val guid: String) : MainAction
+     data object DismissQRCodeDialog : MainAction
++    data object DismissUpdateBanner : MainAction
++    data object DismissSubscriptionNotice : MainAction
+     data class OpenSubscriptionLink(val url: String) : MainAction
+ 
+     data class ImportBatchConfig(val configText: String) : MainAction
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index e49cf2b..b0fda59 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -70,6 +70,7 @@ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.ui.compose.ConfirmDialog
+ import com.v2ray.ang.ui.compose.QRCodeDialog
++import com.v2ray.ang.util.Utils
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.StateFlow
+@@ -351,6 +352,16 @@ fun MainScreen(
+     if (shareQRCodeBitmap != null) {
+         QRCodeDialog(bitmap = shareQRCodeBitmap, onDismiss = { onAction(MainAction.DismissQRCodeDialog) })
+     }
++    uiState.subscriptionNotice?.let { notice ->
++        SubscriptionNoticeDialog(
++            notice = notice,
++            onOpenCabinet = { url ->
++                Utils.openUri(context, url)
++                onAction(MainAction.DismissSubscriptionNotice)
++            },
++            onDismiss = { onAction(MainAction.DismissSubscriptionNotice) },
++        )
++    }
+     if (showAddSubscriptionMenu) {
+         AddSubscriptionDialog(
+             onDismiss = { showAddSubscriptionMenu = false },
+@@ -420,6 +431,14 @@ fun MainScreen(
+                 val containerHeight = maxHeight
+                 val wideLayout = containerWidth >= 600.dp && containerWidth > containerHeight
+                 Column(modifier = Modifier.fillMaxSize()) {
++                    uiState.updateAvailable?.let { version ->
++                        UpdateBanner(
++                            version = version,
++                            critical = uiState.updateCritical,
++                            onUpdate = { onNavigate(MainDestination.CheckUpdate) },
++                            onDismiss = { onAction(MainAction.DismissUpdateBanner) },
++                        )
++                    }
+                     if (searchActive && selectedGroup != null) {
+                         LocationFilterBar(
+                             filter = locationFilter,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+index e056db3..7f9d579 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+@@ -87,6 +87,10 @@ internal data class SubscriptionInfoUiModel(
+     val supportEmail: String?,
+     val bannerButtonText: String?,
+     val bannerButtonUrl: String?,
++    /** CDN-Squad traffic used in bytes, when reported by the panel. */
++    val cdnUsedBytes: Long? = null,
++    /** CDN-Squad traffic limit in bytes, when reported by the panel. */
++    val cdnLimitBytes: Long? = null,
+ ) {
+     val trafficLow: Boolean get() = trafficFraction != null && trafficFraction >= TRAFFIC_WARNING_FRACTION
+ 
+@@ -122,6 +126,8 @@ internal fun buildSubscriptionInfoUiModel(
+         supportEmail = info.supportEmail,
+         bannerButtonText = info.bannerButtonText,
+         bannerButtonUrl = info.bannerButtonUrl,
++        cdnUsedBytes = info.cdnUsedBytes,
++        cdnLimitBytes = info.cdnLimitBytes,
+     )
+ }
+ 
+@@ -495,6 +501,19 @@ private fun StatsRow(
+                 }
+             }
+         }
++        model.cdnLimitBytes?.takeIf { it > 0L }?.let { limit ->
++            val used = (model.cdnUsedBytes ?: 0L).coerceAtLeast(0L)
++            Text(
++                text = stringResource(
++                    R.string.sub_info_cdn_compact,
++                    subscriptionTrafficText(used),
++                    subscriptionTrafficText(limit),
++                ),
++                modifier = Modifier.fillMaxWidth(),
++                style = valueStyle,
++                color = if (used >= limit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
++            )
++        }
+         if (model.webPageUrl != null || model.supportUrl != null || model.supportEmail != null || model.updatedMillis != null) {
+             Row(
+                 modifier = Modifier.fillMaxWidth(),
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 3b2e2e3..23640a1 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -28,6 +28,8 @@ import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.handler.SubscriptionInfoParser
+ import com.v2ray.ang.handler.UralRusApps
+ import com.v2ray.ang.handler.UralSfaMigration
++import com.v2ray.ang.handler.UpdateCheckerManager
++import com.v2ray.ang.handler.UralSubscriptionPrivacy
+ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.handler.UralSimulation
+ import com.v2ray.ang.ui.base.BaseViewModel
+@@ -238,7 +240,14 @@ class MainViewModel(
+                     busyPort != null -> toastError(
+                         getApplication<Application>().getString(R.string.toast_local_proxy_port_busy, busyPort)
+                     )
+-                    isUnencryptedVlessError(event.message) -> toastError(R.string.toast_vless_encryption_required)
++                    isUnencryptedVlessError(event.message) -> {
++                        val selectedProfile = dataSource.getSelectServer()?.let { dataSource.decodeServerConfig(it) }
++                        if (UralSubscriptionPrivacy.isStubProfile(selectedProfile)) {
++                            showSubscriptionNotice(SubscriptionNoticeKind.STUB_PROFILE)
++                        } else {
++                            toastError(R.string.toast_vless_encryption_required)
++                        }
++                    }
+                     !event.message.isNullOrBlank() -> toastError(event.message)
+                     else -> toastError(R.string.toast_services_failure)
+                 }
+@@ -439,6 +448,10 @@ class MainViewModel(
+                 _uiState.update { it.copy(shareQRCodeBitmap = null) }
+             }
+ 
++            MainAction.DismissUpdateBanner -> dismissUpdateBanner()
++
++            MainAction.DismissSubscriptionNotice -> _uiState.update { it.copy(subscriptionNotice = null) }
++
+             MainAction.ToggleService,
+             MainAction.TestCurrentServer,
+             MainAction.OpenAddSubscription,
+@@ -469,6 +482,9 @@ class MainViewModel(
+                 LogUtil.e(AppConfig.TAG, "UralVPN Russian apps setup failed", error)
+             }
+         }
++        viewModelScope.launch(ioDispatcher) {
++            checkForUpdateNotice()
++        }
+         viewModelScope.launch(preloadDispatcher) {
+             try {
+                 initialPageReady.await()
+@@ -483,6 +499,39 @@ class MainViewModel(
+         }
+     }
+ 
++    private suspend fun checkForUpdateNotice() {
++        try {
++            val now = System.currentTimeMillis()
++            val lastCheck = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_UPDATE_CHECK_AT)?.toLongOrNull() ?: 0L
++            if (now - lastCheck < UPDATE_NOTICE_INTERVAL_MS) return
++            val result = UpdateCheckerManager.checkForUpdate(false)
++            MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_UPDATE_CHECK_AT, now.toString())
++            val latest = result.latestVersion?.takeIf { result.hasUpdate && it.isNotBlank() } ?: return
++            if (MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_UPDATE_DISMISSED) == latest) return
++            val critical = UpdateCheckerManager.isCriticalUpdate(BuildConfig.VERSION_NAME, latest)
++            _uiState.update { it.copy(updateAvailable = latest, updateCritical = critical) }
++        } catch (cancelled: CancellationException) {
++            throw cancelled
++        } catch (error: Exception) {
++            LogUtil.w(AppConfig.TAG, "Update notice check failed", error)
++        }
++    }
++
++    private fun dismissUpdateBanner() {
++        val version = uiState.value.updateAvailable ?: return
++        MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_UPDATE_DISMISSED, version)
++        _uiState.update { it.copy(updateAvailable = null, updateCritical = false) }
++    }
++
++    private fun subscriptionNoticeUrl(): String =
++        dataSource.getSubscriptions()
++            .firstNotNullOfOrNull { it.subscription.usageInfo?.webPageUrl?.takeIf { url -> url.isNotBlank() } }
++            ?: AppConfig.URALVPN_CABINET_URL
++
++    private fun showSubscriptionNotice(kind: SubscriptionNoticeKind) {
++        _uiState.update { it.copy(subscriptionNotice = SubscriptionNotice(kind, subscriptionNoticeUrl())) }
++    }
++
+     fun refreshUiSettings() {
+         _uiState.update {
+             it.copy(
+@@ -744,6 +793,10 @@ class MainViewModel(
+ 
+     private fun showSubscriptionUpdateResult(result: SubscriptionUpdateResult) {
+         when {
++            result.expiredCount > 0 -> showSubscriptionNotice(SubscriptionNoticeKind.EXPIRED)
++
++            result.hwidLimitCount > 0 -> showSubscriptionNotice(SubscriptionNoticeKind.HWID_LIMIT)
++
+             result.hwidRequiredCount > 0 -> toastError(R.string.subscription_hwid_required)
+ 
+             result.successCount + result.failureCount + result.skipCount == 0 ->
+@@ -1387,5 +1440,6 @@ class MainViewModel(
+ 
+     private companion object {
+         const val TEST_RESULT_FLUSH_INTERVAL_MS = 100L
++        const val UPDATE_NOTICE_INTERVAL_MS = 12L * 60L * 60L * 1000L
+     }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionNoticeDialog.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionNoticeDialog.kt
+new file mode 100644
+index 0000000..87b2184
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/SubscriptionNoticeDialog.kt
+@@ -0,0 +1,42 @@
++package com.v2ray.ang.ui.main
++
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.res.stringResource
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.R
++
++/** UralVPN: explains an unavailable subscription and offers the account cabinet. */
++@Composable
++internal fun SubscriptionNoticeDialog(
++    notice: SubscriptionNotice,
++    onOpenCabinet: (String) -> Unit,
++    onDismiss: () -> Unit,
++) {
++    val titleRes = when (notice.kind) {
++        SubscriptionNoticeKind.EXPIRED -> R.string.subscription_expired_title
++        SubscriptionNoticeKind.HWID_LIMIT -> R.string.subscription_hwid_limit_title
++        SubscriptionNoticeKind.STUB_PROFILE -> R.string.subscription_stub_title
++    }
++    val textRes = when (notice.kind) {
++        SubscriptionNoticeKind.EXPIRED -> R.string.subscription_expired_text
++        SubscriptionNoticeKind.HWID_LIMIT -> R.string.subscription_hwid_limit_text
++        SubscriptionNoticeKind.STUB_PROFILE -> R.string.subscription_stub_text
++    }
++    val url = notice.url ?: AppConfig.URALVPN_CABINET_URL
++    AlertDialog(
++        onDismissRequest = onDismiss,
++        title = { Text(stringResource(titleRes)) },
++        text = { Text(stringResource(textRes)) },
++        confirmButton = {
++            TextButton(onClick = { onOpenCabinet(url) }) {
++                Text(stringResource(R.string.subscription_open_cabinet))
++            }
++        },
++        dismissButton = {
++            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
++        },
++    )
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UpdateBanner.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UpdateBanner.kt
+new file mode 100644
+index 0000000..3452aca
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UpdateBanner.kt
+@@ -0,0 +1,52 @@
++package com.v2ray.ang.ui.main
++
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import com.v2ray.ang.R
++
++/** UralVPN: prominent banner for outdated versions; critical ones cannot be dismissed. */
++@Composable
++internal fun UpdateBanner(
++    version: String,
++    critical: Boolean,
++    onUpdate: () -> Unit,
++    onDismiss: () -> Unit,
++) {
++    Surface(
++        color = if (critical) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
++        contentColor = if (critical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
++        modifier = Modifier.fillMaxWidth(),
++    ) {
++        Row(
++            modifier = Modifier
++                .fillMaxWidth()
++                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Text(
++                text = stringResource(
++                    if (critical) R.string.update_banner_critical else R.string.update_banner_available,
++                    version,
++                ),
++                modifier = Modifier.weight(1f),
++                style = MaterialTheme.typography.bodyMedium,
++                fontWeight = FontWeight.Medium,
++            )
++            TextButton(onClick = onUpdate) { Text(stringResource(R.string.update_banner_action)) }
++            if (!critical) {
++                TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_banner_later)) }
++            }
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckActivity.kt
+index 25dd7c4..2dd554e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckActivity.kt
+@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
+ import com.v2ray.ang.handler.UralServiceCheckResult
+ import com.v2ray.ang.handler.UralServiceCheckStatus
++import com.v2ray.ang.handler.UralSupportReport
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.NavigationBarsBottomPadding
+@@ -50,8 +51,43 @@ class UralServiceCheckActivity : BaseComponentActivity() {
+             onBackClick = { finish() },
+             onRetry = viewModel::check,
+             onDiagnostic = { diagnosticContext.startActivity(android.content.Intent(diagnosticContext, UralColdCheckActivity::class.java)) },
++            onShareReport = { shareReport() },
+         )
+     }
++
++    private fun shareReport() {
++        val state = viewModel.state.value
++        val lines = mutableListOf<String>()
++        state.serverName?.takeIf { it.isNotBlank() }?.let { lines += "Сервер: $it" }
++        when (state.vpnRunning) {
++            true -> {
++                lines += "VPN: подключён"
++                val ip = state.exitIp
++                lines += if (ip.isNullOrBlank()) {
++                    "Выходной IP: не удалось определить"
++                } else {
++                    "Выходной IP: $ip" + (state.exitCountry?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
++                }
++                lines += when (state.dnsOk) {
++                    true -> "DNS: работает (${state.dnsMs ?: 0L} мс)"
++                    false -> "DNS: не отвечает"
++                    null -> "DNS: не проверялся"
++                }
++            }
++            false -> lines += "VPN: выключен"
++            null -> Unit
++        }
++        state.results.forEach { result ->
++            val status = when (result.status) {
++                UralServiceCheckStatus.AVAILABLE -> "доступен"
++                UralServiceCheckStatus.UNAVAILABLE -> "недоступен"
++                UralServiceCheckStatus.ERROR -> "ошибка"
++            }
++            val latency = result.latencyMs?.let { " (${it.toInt()} мс)" } ?: ""
++            lines += "${result.target.title}: $status$latency"
++        }
++        UralSupportReport.share(this, UralSupportReport.build(this, extra = lines.joinToString("\n")))
++    }
+ }
+ 
+ @Composable
+@@ -60,6 +96,7 @@ fun UralServiceCheckScreen(
+     onBackClick: () -> Unit,
+     onRetry: () -> Unit,
+     onDiagnostic: () -> Unit,
++    onShareReport: () -> Unit,
+ ) {
+     Scaffold(
+         contentWindowInsets = WindowInsets(0),
+@@ -113,6 +150,9 @@ fun UralServiceCheckScreen(
+                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                     )
+                 }
++                if (state.vpnRunning != null) {
++                    item(key = "connection") { ConnectionCard(state) }
++                }
+                 if (state.configError) {
+                     item(key = "error") {
+                         Text(
+@@ -147,6 +187,64 @@ fun UralServiceCheckScreen(
+                         Text(stringResource(R.string.service_check_retry))
+                     }
+                 }
++                item(key = "share_report") {
++                    TextButton(
++                        onClick = onShareReport,
++                        modifier = Modifier.padding(horizontal = 8.dp),
++                    ) {
++                        Text(stringResource(R.string.support_send_report))
++                    }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun ConnectionCard(state: UralServiceCheckUiState) {
++    Card(
++        modifier = Modifier
++            .fillMaxWidth()
++            .padding(horizontal = 16.dp, vertical = 6.dp),
++        shape = RoundedCornerShape(16.dp),
++        colors = CardDefaults.cardColors(
++            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
++        ),
++    ) {
++        Column(
++            modifier = Modifier
++                .fillMaxWidth()
++                .padding(horizontal = 16.dp, vertical = 12.dp),
++            verticalArrangement = Arrangement.spacedBy(4.dp),
++        ) {
++            Text(
++                text = stringResource(R.string.connection_title),
++                style = MaterialTheme.typography.titleMedium,
++            )
++            when (state.vpnRunning) {
++                true -> {
++                    Text(stringResource(R.string.connection_vpn_on), style = MaterialTheme.typography.bodyMedium)
++                    val ip = state.exitIp
++                    Text(
++                        text = if (ip.isNullOrBlank()) {
++                            stringResource(R.string.connection_ip_unknown)
++                        } else {
++                            val suffix = state.exitCountry?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
++                            stringResource(R.string.connection_ip_value, ip + suffix)
++                        },
++                        style = MaterialTheme.typography.bodyMedium,
++                    )
++                    Text(
++                        text = when (state.dnsOk) {
++                            true -> stringResource(R.string.connection_dns_ok, (state.dnsMs ?: 0L).toInt())
++                            false -> stringResource(R.string.connection_dns_fail)
++                            null -> stringResource(R.string.connection_dns_unknown)
++                        },
++                        style = MaterialTheme.typography.bodyMedium,
++                    )
++                }
++                false -> Text(stringResource(R.string.connection_vpn_off), style = MaterialTheme.typography.bodyMedium)
++                null -> Unit
+             }
+         }
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckViewModel.kt
+index 45411c9..4d25d17 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckViewModel.kt
+@@ -1,10 +1,12 @@
+ package com.v2ray.ang.ui.main
+ 
+ import android.app.Application
++import android.os.SystemClock
+ import androidx.lifecycle.viewModelScope
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.core.CoreNativeManager
+ import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.SpeedtestManager
+ import com.v2ray.ang.handler.UralServiceCheck
+ import com.v2ray.ang.handler.UralServiceCheckResult
+ import com.v2ray.ang.ui.base.BaseViewModel
+@@ -17,15 +19,29 @@ import kotlinx.coroutines.flow.asStateFlow
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
++import java.net.InetAddress
+ 
+ data class UralServiceCheckUiState(
+     val serverGuid: String? = null,
+     val serverName: String? = null,
+     val checking: Boolean = false,
++    val vpnRunning: Boolean? = null,
++    val exitIp: String? = null,
++    val exitCountry: String? = null,
++    val dnsOk: Boolean? = null,
++    val dnsMs: Long? = null,
+     val results: List<UralServiceCheckResult> = emptyList(),
+     val configError: Boolean = false,
+ )
+ 
++private data class UralConnectionProbe(
++    val vpnRunning: Boolean,
++    val exitIp: String? = null,
++    val exitCountry: String? = null,
++    val dnsOk: Boolean? = null,
++    val dnsMs: Long? = null,
++)
++
+ class UralServiceCheckViewModel(application: Application) : BaseViewModel(application) {
+     private val _state = MutableStateFlow(UralServiceCheckUiState())
+     val state: StateFlow<UralServiceCheckUiState> = _state.asStateFlow()
+@@ -59,6 +75,20 @@ class UralServiceCheckViewModel(application: Application) : BaseViewModel(applic
+             checking = true,
+         )
+         checkJob = viewModelScope.launch {
++            launch {
++                val probe = withContext(Dispatchers.IO) { probeConnection() }
++                if (sequence == checkSequence) {
++                    _state.update {
++                        it.copy(
++                            vpnRunning = probe.vpnRunning,
++                            exitIp = probe.exitIp,
++                            exitCountry = probe.exitCountry,
++                            dnsOk = probe.dnsOk,
++                            dnsMs = probe.dnsMs,
++                        )
++                    }
++                }
++            }
+             val ok = withContext(Dispatchers.IO) {
+                 try {
+                     CoreNativeManager.initCoreEnv(app)
+@@ -77,4 +107,26 @@ class UralServiceCheckViewModel(application: Application) : BaseViewModel(applic
+             }
+         }
+     }
++
++    /** VPN state, exit IP/country and DNS resolution, so one screen answers "is VPN working?". */
++    private fun probeConnection(): UralConnectionProbe {
++        val running = runCatching {
++            MmkvManager.decodeSettingsBool(AppConfig.PREF_CORE_RUNNING, false)
++        }.getOrDefault(false)
++        if (!running) return UralConnectionProbe(vpnRunning = false)
++        val ipInfo = runCatching { SpeedtestManager.getRemoteIPInfo() }.getOrNull()
++        val dns = runCatching {
++            val started = SystemClock.elapsedRealtime()
++            val addresses = InetAddress.getAllByName("www.google.com")
++            val elapsed = SystemClock.elapsedRealtime() - started
++            addresses.isNotEmpty() to elapsed
++        }.getOrNull()
++        return UralConnectionProbe(
++            vpnRunning = true,
++            exitIp = ipInfo?.ipAddress?.takeIf { it.isNotBlank() },
++            exitCountry = ipInfo?.country?.takeIf { it.isNotBlank() },
++            dnsOk = dns?.first,
++            dnsMs = dns?.second,
++        )
++    }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+index 1384ccb..2ab3b53 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+@@ -17,7 +17,7 @@ data class UralRoutingUiState(
+     val directDomains: String = "",
+     val proxyDomains: String = "",
+     val fakeDnsEnabled: Boolean = true,
+-    val directProfileDns: Boolean = false,
++    val directProfileDns: Boolean = true,
+ )
+ 
+ class UralRoutingViewModel(application: Application) : BaseViewModel(application) {
+@@ -56,9 +56,10 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+     }
+ 
+     private fun applySwitch(key: String, value: Boolean): Boolean {
++        // Both routing switches are enabled by default; keep that default when rolling back.
+         val previous = MmkvManager.decodeSettingsBool(
+             key,
+-            key == AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED,
++            key == AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED || key == UralDirectDns.KEY,
+         )
+         val saved = runCatching { MmkvManager.encodeSettings(key, value) }
+             .onFailure {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
+index 98d8110..751f219 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/subscription/SubscriptionsViewModel.kt
+@@ -123,6 +123,12 @@ class SubscriptionsViewModel(application: Application) : BaseViewModel(applicati
+                 }
+ 
+                 when {
++                    result.expiredCount > 0 ->
++                        toastError(R.string.subscription_expired_title)
++
++                    result.hwidLimitCount > 0 ->
++                        toastError(R.string.subscription_hwid_limit_title)
++
+                     result.hwidRequiredCount > 0 ->
+                         toastError(R.string.subscription_hwid_required)
+ 
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 2fd1a40..6fadb34 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -740,9 +740,9 @@
+     <string name="routing_dns_title">DNS</string>
+     <string name="title_ural_fakedns">Виртуальный DNS (FakeDNS)</string>
+     <string name="summary_ural_fakedns">Мгновенные ответы DNS. Если какое-то приложение работает некорректно, выключите.</string>
+-    <string name="menu_service_check">Проверка сервисов</string>
+-    <string name="service_check_title">Проверка сервисов</string>
+-    <string name="service_check_intro">Проверяет ChatGPT, Claude и Gemini через выбранный сервер.</string>
++    <string name="menu_service_check">Проверка соединения</string>
++    <string name="service_check_title">Проверка соединения</string>
++    <string name="service_check_intro">Проверяет VPN, выходной IP, DNS и доступность ChatGPT, Claude и Gemini через выбранный сервер.</string>
+     <string name="service_check_server">Сервер: %1$s</string>
+     <string name="service_check_unknown_server">Выбранный сервер</string>
+     <string name="service_check_no_server">Сначала выберите сервер</string>
+@@ -877,4 +877,26 @@
+     <string name="routing_direct_dns_mode">DNS для прямых подключений к сайтам</string>
+     <string name="routing_direct_dns_system">Системный DNS</string>
+     <string name="routing_direct_dns_profile">DNS профиля · системный DNS как резерв</string>
++    <string name="support_send_report">Отправить в поддержку</string>
++    <string name="update_banner_available">Доступна версия %1$s</string>
++    <string name="update_banner_critical">Ваша версия устарела — обновитесь до %1$s</string>
++    <string name="update_banner_action">Обновить</string>
++    <string name="update_banner_later">Позже</string>
++    <string name="subscription_expired_title">Подписка истекла</string>
++    <string name="subscription_expired_text">Срок подписки истёк. Продлите её в личном кабинете, чтобы снова пользоваться VPN.</string>
++    <string name="subscription_hwid_limit_title">Превышен лимит устройств</string>
++    <string name="subscription_hwid_limit_text">Подписка активна, но достигнут лимит устройств. Удалите лишнее устройство в личном кабинете.</string>
++    <string name="subscription_stub_title">Подписка недоступна</string>
++    <string name="subscription_stub_text">Подписка истекла или превышен лимит устройств. Обновите подписку или откройте личный кабинет.</string>
++    <string name="subscription_open_cabinet">Открыть кабинет</string>
++    <string name="connection_title">Соединение</string>
++    <string name="connection_vpn_on">VPN: подключён</string>
++    <string name="connection_vpn_off">VPN: выключен</string>
++    <string name="connection_ip_value">Выходной IP: %1$s</string>
++    <string name="connection_ip_unknown">Выходной IP: не удалось определить</string>
++    <string name="connection_dns_ok">DNS: работает (%1$d мс)</string>
++    <string name="connection_dns_fail">DNS: не отвечает</string>
++    <string name="connection_dns_unknown">DNS: не проверялся</string>
++    <string name="sub_info_cdn_compact">CDN: %1$s / %2$s</string>
++    <string name="toast_app_rules_unavailable">Правила приложений работают только со встроенным Xray TUN (Android 10+) или root-доступом</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index e01ac82..3c82b46 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -734,9 +734,9 @@
+     <string name="routing_dns_title">DNS</string>
+     <string name="title_ural_fakedns">Virtual DNS (FakeDNS)</string>
+     <string name="summary_ural_fakedns">Instant DNS answers. Turn it off if some app misbehaves.</string>
+-    <string name="menu_service_check">Service check</string>
+-    <string name="service_check_title">Service check</string>
+-    <string name="service_check_intro">Checks ChatGPT, Claude and Gemini through the selected server.</string>
++    <string name="menu_service_check">Connection check</string>
++    <string name="service_check_title">Connection check</string>
++    <string name="service_check_intro">Checks VPN, exit IP, DNS and ChatGPT, Claude and Gemini availability through the selected server.</string>
+     <string name="service_check_server">Server: %1$s</string>
+     <string name="service_check_unknown_server">Selected server</string>
+     <string name="service_check_no_server">Select a server first</string>
+@@ -871,4 +871,26 @@
+     <string name="routing_direct_dns_mode">DNS for direct web connections</string>
+     <string name="routing_direct_dns_system">System DNS</string>
+     <string name="routing_direct_dns_profile">Profile DNS · system DNS as fallback</string>
++    <string name="support_send_report">Send to support</string>
++    <string name="update_banner_available">Version %1$s is available</string>
++    <string name="update_banner_critical">Your version is outdated — update to %1$s</string>
++    <string name="update_banner_action">Update</string>
++    <string name="update_banner_later">Later</string>
++    <string name="subscription_expired_title">Subscription expired</string>
++    <string name="subscription_expired_text">The subscription has expired. Renew it in your account to continue using VPN.</string>
++    <string name="subscription_hwid_limit_title">Device limit exceeded</string>
++    <string name="subscription_hwid_limit_text">The subscription is active, but the device limit has been reached. Remove an extra device in your account.</string>
++    <string name="subscription_stub_title">Subscription unavailable</string>
++    <string name="subscription_stub_text">Subscription expired or device limit exceeded. Update the subscription or open your account.</string>
++    <string name="subscription_open_cabinet">Open account</string>
++    <string name="connection_title">Connection</string>
++    <string name="connection_vpn_on">VPN: connected</string>
++    <string name="connection_vpn_off">VPN: disabled</string>
++    <string name="connection_ip_value">Exit IP: %1$s</string>
++    <string name="connection_ip_unknown">Exit IP: unknown</string>
++    <string name="connection_dns_ok">DNS: OK (%1$d ms)</string>
++    <string name="connection_dns_fail">DNS: no response</string>
++    <string name="connection_dns_unknown">DNS: not checked</string>
++    <string name="sub_info_cdn_compact">CDN: %1$s / %2$s</string>
++    <string name="toast_app_rules_unavailable">App rules require the built-in Xray TUN (Android 10+) or root access</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt
+index 5651049..260e3c5 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/ProfileValidationResultTest.kt
+@@ -22,5 +22,6 @@ class ProfileValidationResultTest {
+         assertEquals(R.string.toast_vless_encryption_required, profileValidationMessage("vless"))
+         assertEquals(R.string.toast_config_file_invalid, profileValidationMessage("invalid"))
+         assertEquals(R.string.toast_proxy_chain_incomplete, profileValidationMessage("incomplete_chain"))
++        assertEquals(R.string.toast_app_rules_unavailable, profileValidationMessage("app_rules"))
+     }
+ }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UpdateCheckerCriticalTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UpdateCheckerCriticalTest.kt
+new file mode 100644
+index 0000000..7265a46
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UpdateCheckerCriticalTest.kt
+@@ -0,0 +1,20 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UpdateCheckerCriticalTest {
++    @Test
++    fun patchUpdatesAreNotCritical() {
++        assertFalse(UpdateCheckerManager.isCriticalUpdate("1.2.36", "1.2.37"))
++        assertFalse(UpdateCheckerManager.isCriticalUpdate("1.2.36", "1.2.36"))
++    }
++
++    @Test
++    fun minorAndMajorUpdatesAreCritical() {
++        assertTrue(UpdateCheckerManager.isCriticalUpdate("1.2.36", "1.3.0"))
++        assertTrue(UpdateCheckerManager.isCriticalUpdate("1.2.36", "2.0.0"))
++        assertTrue(UpdateCheckerManager.isCriticalUpdate("1.2.36", "v1.3.0"))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralCdnUsageTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralCdnUsageTest.kt
+new file mode 100644
+index 0000000..18c1a0e
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralCdnUsageTest.kt
+@@ -0,0 +1,29 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++
++class UralCdnUsageTest {
++    @Test
++    fun buildsUsageUrlFromSubscriptionLink() {
++        assertEquals(
++            "https://skiff.starik.website/sub/cdn-c4xoGVEuKT_uv_xn.json",
++            UralCdnUsage.urlFor("https://skiff.starik.website/c4xoGVEuKT_uv_xn"),
++        )
++        assertNull(UralCdnUsage.urlFor("not a url"))
++        assertNull(UralCdnUsage.urlFor("https://skiff.starik.website/"))
++        assertNull(UralCdnUsage.urlFor(null))
++    }
++
++    @Test
++    fun parsesUsageJson() {
++        val info = UralCdnUsage.parse("""{"used":123,"limit":70000}""")
++        assertEquals(123L, info?.usedBytes)
++        assertEquals(70000L, info?.limitBytes)
++        assertNull(UralCdnUsage.parse("""{"used":-1,"limit":70000}"""))
++        assertNull(UralCdnUsage.parse("""{"used":1,"limit":0}"""))
++        assertNull(UralCdnUsage.parse("nope"))
++        assertNull(UralCdnUsage.parse(null))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralCrashLogTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralCrashLogTest.kt
+new file mode 100644
+index 0000000..617a2cc
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralCrashLogTest.kt
+@@ -0,0 +1,23 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralCrashLogTest {
++    @Test
++    fun formatsCrashHeaderAndStack() {
++        val text = UralCrashLog.format(
++            timestamp = 0L,
++            versionName = "1.2.36",
++            versionCode = 4001321,
++            device = "Pixel 8",
++            android = "Android 16 (SDK 36)",
++            threadName = "main",
++            trace = "java.lang.IllegalStateException: boom\n\tat a.b(C.kt:1)",
++        )
++        assertTrue(text.contains("UralVPN 1.2.36 (4001321)"))
++        assertTrue(text.contains("Pixel 8"))
++        assertTrue(text.contains("Поток: main"))
++        assertTrue(text.contains("IllegalStateException: boom"))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSubscriptionPrivacyTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSubscriptionPrivacyTest.kt
+index 68de766..7a6f395 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSubscriptionPrivacyTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSubscriptionPrivacyTest.kt
+@@ -1,5 +1,8 @@
+ package com.v2ray.ang.handler
+ 
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.enums.EConfigType
++import org.junit.jupiter.api.Assertions.assertEquals
+ import org.junit.jupiter.api.Assertions.assertFalse
+ import org.junit.jupiter.api.Assertions.assertTrue
+ import org.junit.jupiter.api.Test
+@@ -31,4 +34,43 @@ class UralSubscriptionPrivacyTest {
+         assertTrue(UralSubscriptionPrivacy.isHwidRequiredStub("vless://x#App%20not%20supported"))
+         assertFalse(UralSubscriptionPrivacy.isHwidRequiredStub("vless://real@example.com:443#Latvia"))
+     }
++
++    @Test
++    fun classifiesStubReasons() {
++        assertEquals(
++            UralSubscriptionPrivacy.HwidStubReason.EXPIRED,
++            UralSubscriptionPrivacy.classifyHwidStub("status|Expired", true),
++        )
++        assertEquals(
++            UralSubscriptionPrivacy.HwidStubReason.EXPIRED,
++            UralSubscriptionPrivacy.classifyHwidStub("status|Expired", false),
++        )
++        assertEquals(
++            UralSubscriptionPrivacy.HwidStubReason.HWID_REQUIRED,
++            UralSubscriptionPrivacy.classifyHwidStub("status|Active", false),
++        )
++        assertEquals(
++            UralSubscriptionPrivacy.HwidStubReason.HWID_LIMIT,
++            UralSubscriptionPrivacy.classifyHwidStub("status|Active", true),
++        )
++        assertEquals(
++            UralSubscriptionPrivacy.HwidStubReason.HWID_LIMIT,
++            UralSubscriptionPrivacy.classifyHwidStub(null, true),
++        )
++    }
++
++    @Test
++    fun recognizesStubProfile() {
++        val stub = ProfileItem(configType = EConfigType.VLESS, remarks = "App not supported").apply {
++            server = "0.0.0.0"
++            username = "00000000-0000-0000-0000-000000000000"
++        }
++        assertTrue(UralSubscriptionPrivacy.isStubProfile(stub))
++        val real = ProfileItem(configType = EConfigType.VLESS, remarks = "Латвия").apply {
++            server = "46.21.80.182"
++            username = "11111111-2222-3333-4444-555555555555"
++        }
++        assertFalse(UralSubscriptionPrivacy.isStubProfile(real))
++        assertFalse(UralSubscriptionPrivacy.isStubProfile(null))
++    }
+ }
