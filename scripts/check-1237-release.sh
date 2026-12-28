@@ -79,9 +79,19 @@ sleep 2
 assert_healthy "$main_component" portrait
 
 # Internal Activities are not exported; use only a root-capable CI emulator.
-adb root
+# Restarting adbd may close the root command's transport before it replies.
+# Only the subsequent UID check determines whether root is really available.
+adb root || true
 adb wait-for-device
-[[ $(adb shell id -u | tr -d '\r') == 0 ]]
+root_ready=false
+for ((attempt=0; attempt<10; ++attempt)); do
+  if [[ $(adb shell id -u 2>/dev/null | tr -d '\r') == 0 ]]; then
+    root_ready=true
+    break
+  fi
+  sleep 0.5
+done
+[[ $root_ready == true ]] || { echo 'CI emulator did not become root' >&2; exit 1; }
 open_screen ui.settings.SettingsActivity settings
 open_screen ui.routing.UralRoutingActivity routing
 open_screen ui.main.UralServiceCheckActivity service-check

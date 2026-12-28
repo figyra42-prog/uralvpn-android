@@ -38,7 +38,9 @@ adb('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
 adb('shell', 'input', 'text', '_edited323')
 assert '_edited323' in editor().get('text', '')
 # Keep the IME open while scrolling to the last action.
-adb('shell', 'input', 'swipe', '300', '700', '300', '250', '400')
+size = re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1]
+width, height = map(int, size)
+adb('shell', 'input', 'swipe', '8', str(int(height * 0.55)), '8', str(int(height * 0.2)), '400')
 visible = nodes()
 assert any(n.get('text') in ('Send to support', 'Отправить в поддержку') and n.get('bounds') != '[0,0][0,0]' for n in visible)
 adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
