@@ -40,9 +40,24 @@ assert '_edited323' in editor().get('text', '')
 # Keep the IME open while scrolling to the last action.
 size = re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1]
 width, height = map(int, size)
-adb('shell', 'input', 'swipe', '8', str(int(height * 0.55)), '8', str(int(height * 0.2)), '400')
+def action_visible(visible):
+    return any(n.get('text') in ('Send to support', 'Отправить в поддержку') and n.get('bounds') != '[0,0][0,0]' for n in visible)
+
 visible = nodes()
-assert any(n.get('text') in ('Send to support', 'Отправить в поддержку') and n.get('bounds') != '[0,0][0,0]' for n in visible)
+for _ in range(5):
+    if action_visible(visible):
+        break
+    # Start above the keyboard, whose top can be above the screen midpoint.
+    keyboard_tops = [int(re.findall(r'\d+', n.get('bounds', ''))[1]) for n in visible
+                     if 'inputmethod' in n.get('package', '') and len(re.findall(r'\d+', n.get('bounds', ''))) == 4]
+    keyboard_top = min(keyboard_tops, default=int(height * 0.48))
+    start = max(120, keyboard_top - 30)
+    adb('shell', 'input', 'swipe', str(width//2), str(start), str(width//2), '85', '400')
+    visible = nodes()
+if not action_visible(visible):
+    print('Preview hierarchy:', [n.attrib for n in visible], flush=True)
+    print(adb('shell', 'dumpsys', 'input_method'), flush=True)
+assert action_visible(visible), 'Primary action inaccessible with IME visible'
 adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
 adb('shell', 'settings', 'put', 'system', 'user_rotation', '1')
 time.sleep(2)
