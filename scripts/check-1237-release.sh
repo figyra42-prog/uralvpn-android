@@ -18,53 +18,72 @@ echo 'Android accepted 1.2.37 (4001322) as an in-place update of 1.2.36.'
 
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
 adb logcat -c
-adb shell am start -W -n "$package/com.v2ray.ang.ui.main.MainActivity"
-sleep 4
+main_component="$package/com.v2ray.ang.ui.main.MainActivity"
 assert_running() {
+  local pid
   pid=$(adb shell pidof "$package" | tr -d '\r')
-  if [ -z "$pid" ]; then
-    echo "App process is not running: $1"
-    adb logcat -d -s AndroidRuntime:E
+  [[ -n "$pid" ]] || { printf 'Process missing after %s\n' "$1" >&2; exit 1; }
+}
+assert_resumed() {
+  local component="$1" label="$2" dump line top resumed i
+  for ((i=0; i<10; ++i)); do
+    dump=$(adb shell dumpsys activity activities | tr -d '\r')
+    top='' resumed=''
+    while IFS= read -r line; do
+      case "$line" in
+        *topResumedActivity:*|*mTopResumedActivity=*) top="$line"; break ;;
+        *mResumedActivity:*|*mResumedActivity=*|*ResumedActivity:*) resumed=${resumed:-$line} ;;
+      esac
+    done <<<"$dump"
+    resumed=${top:-$resumed}
+    if [[ " $resumed " == *" $component "* ]]; then
+      printf 'Resumed %s: %s\n' "$label" "$component"
+      return 0
+    fi
+    sleep 0.5
+  done
+  printf 'Expected %s (%s), got %s\n' "$label" "$component" "${resumed:-none}" >&2
+  exit 1
+}
+assert_healthy() {
+  local log
+  assert_running "$2"
+  assert_resumed "$1" "$2"
+  log=$(adb logcat -d -s AndroidRuntime:E)
+  if [[ "$log" == *'FATAL EXCEPTION'* ]]; then
+    printf 'Fatal exception at %s\n' "$2" >&2
     exit 1
   fi
-  echo "App process remains alive: $1 (pid $pid)"
 }
-assert_running launch
+open_screen() {
+  local component="$package/com.v2ray.ang.$1" label="$2" output
+  if ! output=$(adb shell am start -W -n "$component" 2>&1) ||
+     ! grep -Eq '^Status:[[:space:]]+ok[[:space:]]*$' <<<"$output" ||
+     grep -Eq 'Error:|Error type|SecurityException|Permission Denial|Exception occurred' <<<"$output"; then
+    printf 'Launch failed: %s\n%s\n' "$component" "$output" >&2
+    exit 1
+  fi
+  sleep 2
+  assert_healthy "$component" "$label"
+}
+open_screen ui.main.MainActivity launch
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1
 sleep 3
-assert_running landscape
+assert_healthy "$main_component" landscape
 adb shell settings put system user_rotation 0
 sleep 2
-assert_running portrait
-if adb logcat -d -s AndroidRuntime:E | grep -q 'FATAL EXCEPTION'; then
-  adb logcat -d -s AndroidRuntime:E
-  exit 1
-fi
-echo 'Main screen survived launch and portrait/landscape rotation.'
+assert_healthy "$main_component" portrait
 
-# Open the main screens so a crash on any of them fails the build.
-adb root >/dev/null 2>&1 || true
+# Internal Activities are not exported; use only a root-capable CI emulator.
+adb root
 adb wait-for-device
-sleep 2
-open_screen() {
-  local cls="$1"
-  local label="$2"
-  adb shell am start -W -n "$package/com.v2ray.ang.$cls" >/dev/null 2>&1 || true
-  sleep 2
-  assert_running "$label"
-  local resumed
-  resumed=$(adb shell dumpsys activity activities | tr -d '\r' | grep -m1 -E 'ResumedActivity|topResumedActivity' || true)
-  echo "Resumed after $label: $resumed"
-}
+[[ $(adb shell id -u | tr -d '\r') == 0 ]]
 open_screen ui.settings.SettingsActivity settings
 open_screen ui.routing.UralRoutingActivity routing
 open_screen ui.main.UralServiceCheckActivity service-check
 open_screen ui.logcat.LogcatActivity logs
 open_screen ui.AboutActivity about
 open_screen ui.checkupdate.CheckUpdateActivity check-update
-if adb logcat -d -s AndroidRuntime:E | grep -q 'FATAL EXCEPTION'; then
-  adb logcat -d -s AndroidRuntime:E
-  exit 1
-fi
-echo 'Main screens opened without crashes.'
+
+echo 'All tested screens resumed without crashes.'
