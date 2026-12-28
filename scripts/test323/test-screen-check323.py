@@ -44,6 +44,7 @@ elif a[:2]==['logcat','-d'] and mode=='crash': print('FATAL EXCEPTION: main')
         state.mkdir()
         env = dict(os.environ, PATH=str(commands)+os.pathsep+os.environ['PATH'],
                    GITHUB_WORKSPACE=str(state), GITHUB_REPOSITORY='fixture/repo',
+                   BASELINE_TAG='v1.2.36', BASELINE_VERSION_CODE='4001320', TARGET_VERSION_CODE='4001322',
                    MOCK_STATE=str(state), MOCK_MODE=mode)
         result = subprocess.run(['bash', str(script)], env=env, text=True, capture_output=True)
         assert (result.returncode == 0) == (mode in ['success', 'root-transport-closed']), (mode, result.stdout, result.stderr)
