@@ -1,0 +1,233 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
+index a237cc6..5dd4d8a 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
+@@ -56,6 +56,11 @@ object LauncherManager {
+         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_STOP, "")
+     }
+ 
++    /** Pauses the tunnel for [minutes] and lets the service resume it later. */
++    fun pauseService(context: Context, minutes: Int) {
++        MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_PAUSE, minutes.toString())
++    }
++
+     fun validateProfileBeforeSwitch(context: Context, guid: String, onResult: (String?) -> Unit) {
+         MessageHelper.requestProfileValidation(context, guid, onResult)
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
+index b97e48c..985c2f9 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
+@@ -93,13 +93,13 @@ object NotificationManager {
+             Intent(service, MainActivity::class.java), flags
+         )
+ 
+-        fun pauseBroadcast(requestCode: Int, minutes: Int): PendingIntent {
+-            val intent = Intent(service, UralPauseReceiver::class.java).apply {
+-                action = UralPause.ACTION_PAUSE
+-                putExtra(UralPause.EXTRA_MINUTES, minutes)
+-            }
+-            return PendingIntent.getBroadcast(service, requestCode, intent, flags)
++        val pauseIntent = Intent(service, MainActivity::class.java).apply {
++            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
++            putExtra(UralPause.EXTRA_SHOW_PAUSE_DIALOG, true)
+         }
++        val pausePendingIntent = PendingIntent.getActivity(
++            service, NOTIFICATION_PENDING_INTENT_PAUSE_15, pauseIntent, flags
++        )
+ 
+         val stopV2RayIntent = Intent(AppConfig.BROADCAST_ACTION_SERVICE)
+         stopV2RayIntent.`package` = AppConfig.ANG_PACKAGE
+@@ -130,13 +130,8 @@ object NotificationManager {
+             .setContentIntent(contentPendingIntent)
+             .addAction(
+                 R.drawable.ic_pause_24dp,
+-                service.getString(R.string.notification_pause_15),
+-                pauseBroadcast(NOTIFICATION_PENDING_INTENT_PAUSE_15, 15)
+-            )
+-            .addAction(
+-                R.drawable.ic_pause_24dp,
+-                service.getString(R.string.notification_pause_60),
+-                pauseBroadcast(NOTIFICATION_PENDING_INTENT_PAUSE_60, 60)
++                service.getString(R.string.notification_action_pause),
++                pausePendingIntent
+             )
+             .addAction(
+                 R.drawable.ic_delete_24dp,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralPause.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralPause.kt
+index 592011a..3a85572 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralPause.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralPause.kt
+@@ -7,6 +7,7 @@ object UralPause {
+     const val ACTION_PAUSE = "com.v2ray.ang.action.URAL_PAUSE"
+     const val ACTION_RESUME = "com.v2ray.ang.action.URAL_RESUME"
+     const val EXTRA_MINUTES = "minutes"
++    const val EXTRA_SHOW_PAUSE_DIALOG = "uralvpn.pause.dialog"
+ 
+     fun pauseUntilMillis(): Long =
+         MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PAUSE_UNTIL)?.toLongOrNull() ?: 0L
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 94fc18a..1315a5e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -28,6 +28,7 @@ import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.handler.SubscriptionInfoParser
+ import com.v2ray.ang.handler.UralDeepLink
++import com.v2ray.ang.handler.UralPause
+ import com.v2ray.ang.handler.UralTvTransfer
+ import com.v2ray.ang.ui.AboutActivity
+ import com.v2ray.ang.ui.backup.BackupActivity
+@@ -109,6 +110,7 @@ class MainActivity : HelperBaseComponentActivity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         mainViewModel.onAction(MainAction.Initialize)
++        showPauseDialogIfRequested(intent)
+         handleDeepLinkIntent(intent)
+ 
+         checkAndRequestPermission(PermissionType.POST_NOTIFICATIONS) {}
+@@ -117,10 +119,17 @@ class MainActivity : HelperBaseComponentActivity() {
+     override fun onNewIntent(intent: Intent) {
+         super.onNewIntent(intent)
+         setIntent(intent)
++        showPauseDialogIfRequested(intent)
+         mainViewModel.onAction(MainAction.RefreshGroups)
+         handleDeepLinkIntent(intent)
+     }
+ 
++    private fun showPauseDialogIfRequested(intent: Intent?) {
++        if (intent?.getBooleanExtra(UralPause.EXTRA_SHOW_PAUSE_DIALOG, false) != true) return
++        intent.removeExtra(UralPause.EXTRA_SHOW_PAUSE_DIALOG)
++        mainViewModel.onAction(MainAction.ShowPauseDialog)
++    }
++
+     private fun handleDeepLinkIntent(intent: Intent?) {
+         val autoConnect = intent?.getBooleanExtra(EXTRA_AUTO_CONNECT, false) == true
+         val subscriptionId = intent?.getStringExtra(EXTRA_SUBSCRIPTION_ID).orEmpty()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+index 2ef1513..ec178f1 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+@@ -47,7 +47,8 @@ data class MainUiState(
+     val updateCritical: Boolean = false,
+     val subscriptionNotice: SubscriptionNotice? = null,
+     val chainEntryGuid: String? = null,
+-    val chainEntryName: String? = null
++    val chainEntryName: String? = null,
++    val showPauseDialog: Boolean = false
+ )
+ 
+ /**
+@@ -93,6 +94,8 @@ sealed interface MainAction {
+     data object DismissSubscriptionNotice : MainAction
+     data class SetChainEntry(val guid: String) : MainAction
+     data class ClearChainEntry(val subscriptionId: String) : MainAction
++    data object ShowPauseDialog : MainAction
++    data object DismissPauseDialog : MainAction
+     data class OpenSubscriptionLink(val url: String) : MainAction
+ 
+     data class ImportBatchConfig(val configText: String) : MainAction
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index cd251d4..d10edce 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListState
+ import androidx.compose.foundation.lazy.grid.LazyGridState
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.AlertDialog
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.DrawerValue
+ import androidx.compose.material3.MaterialTheme
+@@ -67,6 +68,7 @@ import androidx.lifecycle.LifecycleEventObserver
+ import androidx.lifecycle.ProcessLifecycleOwner
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
++import com.v2ray.ang.core.LauncherManager
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.dto.entities.ServersCache
+ import com.v2ray.ang.handler.MmkvManager
+@@ -304,7 +306,7 @@ fun MainScreen(
+                 maxLines = 2,
+                 overflow = TextOverflow.Ellipsis
+             )
+-            if (chainEntryName != null) {
++            if (chainEntryName != null && selectedServer != null) {
+                 Spacer(modifier = Modifier.height(2.dp))
+                 TextButton(
+                     onClick = {
+@@ -350,6 +352,33 @@ fun MainScreen(
+         )
+     }
+ 
++    if (uiState.showPauseDialog) {
++        val pauseNow: (Int) -> Unit = { minutes ->
++            onAction(MainAction.DismissPauseDialog)
++            LauncherManager.pauseService(context.applicationContext, minutes)
++        }
++        AlertDialog(
++            onDismissRequest = { onAction(MainAction.DismissPauseDialog) },
++            title = { Text(stringResource(R.string.pause_dialog_title)) },
++            text = { Text(stringResource(R.string.pause_dialog_text)) },
++            confirmButton = {
++                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
++                    TextButton(onClick = { pauseNow(15) }) {
++                        Text(stringResource(R.string.pause_dialog_15))
++                    }
++                    TextButton(onClick = { pauseNow(60) }) {
++                        Text(stringResource(R.string.pause_dialog_60))
++                    }
++                }
++            },
++            dismissButton = {
++                TextButton(onClick = { onAction(MainAction.DismissPauseDialog) }) {
++                    Text(stringResource(R.string.action_cancel))
++                }
++            },
++        )
++    }
++
+     detailsTarget?.let { (guid, profile) ->
+         val chainAction = UralChain.entryActionFor(guid, profile, uiState.selectedGuid)
+         ServerDetailsDialog(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index da58f3d..03e3f90 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -460,6 +460,8 @@ class MainViewModel(
+             MainAction.DismissUpdateBanner -> dismissUpdateBanner()
+ 
+             MainAction.DismissSubscriptionNotice -> _uiState.update { it.copy(subscriptionNotice = null) }
++            MainAction.ShowPauseDialog -> _uiState.update { it.copy(showPauseDialog = true) }
++            MainAction.DismissPauseDialog -> _uiState.update { it.copy(showPauseDialog = false) }
+ 
+             MainAction.ToggleService,
+             MainAction.TestCurrentServer,
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 351a732..011f658 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -942,4 +942,9 @@
+     <string name="chain_entry_saved">Вход сохранён</string>
+     <string name="chain_entry_cleared">Вход убран</string>
+     <string name="notification_chain_line">Вход: %1$s → %2$s</string>
++    <string name="notification_action_pause">Пауза</string>
++    <string name="pause_dialog_title">Пауза VPN</string>
++    <string name="pause_dialog_text">Выключить туннель на время? Когда таймер закончится, подключение вернётся само.</string>
++    <string name="pause_dialog_15">15 минут</string>
++    <string name="pause_dialog_60">1 час</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index e30653b..e1f0804 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -936,4 +936,9 @@
+     <string name="chain_entry_saved">Entry saved</string>
+     <string name="chain_entry_cleared">Entry removed</string>
+     <string name="notification_chain_line">Entry: %1$s → %2$s</string>
++    <string name="notification_action_pause">Pause</string>
++    <string name="pause_dialog_title">Pause VPN</string>
++    <string name="pause_dialog_text">Turn off the tunnel for a while? It reconnects automatically when the timer ends.</string>
++    <string name="pause_dialog_15">15 minutes</string>
++    <string name="pause_dialog_60">1 hour</string>
+ </resources>
