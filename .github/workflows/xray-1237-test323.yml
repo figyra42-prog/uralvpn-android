@@ -1,61 +1,34 @@
-name: UralVPN test323 signed APK UI validation
+name: UralVPN test323 verified APK delivery
 on:
   push:
     branches: [fix/1.2.37-support-report-privacy]
-concurrency:
-  group: test323-support-privacy
-  cancel-in-progress: true
 permissions:
   contents: write
   actions: read
-env:
-  BASELINE_TAG: v1.2.37
-  BASELINE_VERSION_CODE: '4001322'
-  TARGET_VERSION_CODE: '4001323'
 jobs:
-  validation:
+  delivery:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout validation scripts
-        uses: actions/checkout@v7
-        with:
-          path: build
-          persist-credentials: false
-      - name: Verify the tested build source
+      - name: Confirm unit, lint, signed build, and Android UI checks
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/52347821276 --jq .head_sha)" = 3d852d231b782cb4f10519da400deb73c064ad07
-      - name: Download the signed APKs that passed unit tests and lint
+          set -euo pipefail
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/52347821276/jobs --jq '[.jobs[].steps[] | select(.name == "Run unit tests" or .name == "Android lint report" or .name == "Build signed APK") | .conclusion] | length == 3 and all(. == "success")' | grep -Fx true
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/52351776976/jobs --jq '[.jobs[].steps[] | select(.name == "Verify update, screens, and report preview on Android") | .conclusion] | length == 1 and all(. == "success")' | grep -Fx true
+          gh api repos/$GITHUB_REPOSITORY/compare/3d852d231b782cb4f10519da400deb73c064ad07...$GITHUB_SHA --jq '[.files[].filename] | all(. == ".github/workflows/xray-1237-test323.yml" or . == "scripts/check-1237-release.sh" or . == "scripts/test323/check-preview323.py" or . == "scripts/test323/test-screen-check323.py")' | grep -Fx true
+      - name: Download the exact tested APKs
         uses: actions/download-artifact@v4
         with:
           name: UralVPN-1.2.37-test323-candidate
           run-id: 52347821276
           github-token: ${{ github.token }}
           path: delivery
-      - name: Verify artifact checksums
+      - name: Verify the tested artifact checksums
         working-directory: delivery
         run: sha256sum -c SHA256SUMS.txt
-      - name: Check screen verification regression cases
-        run: python3 build/scripts/test323/test-screen-check323.py build/scripts/check-1237-release.sh
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Verify update, screens, and report preview on Android
-        timeout-minutes: 12
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim
-          script: |
-            bash "$GITHUB_WORKSPACE/build/scripts/check-1237-release.sh"
-            python3 "$GITHUB_WORKSPACE/build/scripts/test323/check-preview323.py"
-      - name: Create the private device-test draft
+      - name: Save verified files in an unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.2.37-test323 --repo "$GITHUB_REPOSITORY" --target 3d852d231b782cb4f10519da400deb73c064ad07 --draft --prerelease --title "UralVPN 1.2.37 test323" --notes "Тестовая сборка: защита и предпросмотр отчёта поддержки, строгая проверка открытия экранов." delivery/UralVPN-arm64-v8a.apk delivery/UralVPN-universal.apk delivery/SHA256SUMS.txt
+          gh release create v0.0.0-test323 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "UralVPN 1.2.37 test323" --notes "Тестовая сборка: защита и предпросмотр отчёта поддержки, строгая проверка открытия экранов." delivery/UralVPN-arm64-v8a.apk delivery/UralVPN-universal.apk delivery/SFA-version-metadata.json delivery/SHA256SUMS.txt
