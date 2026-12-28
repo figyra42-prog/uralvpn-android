@@ -1,0 +1,1953 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index 17776bc..3f8443c 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -410,7 +410,10 @@
+                 android:resource="@xml/cache_paths" />
+         </provider>
+ 
+-    <activity android:name=".ui.main.UralColdCheckActivity" android:exported="false" /><activity android:name=".ui.support.UralSupportReportActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
++    <activity android:name=".ui.main.UralColdCheckActivity" android:exported="false" />
++    <activity android:name=".ui.support.UralSupportReportActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
++    <activity android:name=".ui.main.UralServiceCheckSettingsActivity" android:exported="false" />
++    <receiver android:name=".receiver.UralPauseReceiver" android:exported="false" />
+     </application>
+ 
+ </manifest>
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index c32a13b..71fd044 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -74,6 +74,8 @@ object AppConfig {
+     const val PREF_UI_MODE_NIGHT = "pref_ui_mode_night"
+     const val PREF_UI_THEME = "pref_ui_theme"
+     const val PREF_CORE_RUNNING = "pref_uralvpn_core_running"
++    const val PREF_URALVPN_PAUSE_UNTIL = "pref_uralvpn_pause_until"
++    const val PREF_URALVPN_RENEW_ON_FAIL = "pref_uralvpn_renew_on_fail"
+     const val PREF_URALVPN_UPDATE_CHECK_AT = "pref_uralvpn_update_check_at"
+     const val PREF_URALVPN_UPDATE_DISMISSED = "pref_uralvpn_update_dismissed"
+     const val URALVPN_CABINET_URL = "https://servisbot.staryi.org/cabinet.html"
+@@ -208,6 +210,8 @@ object AppConfig {
+     const val MSG_STATE_STOP = 4
+     const val MSG_STATE_STOP_SUCCESS = 41
+     const val MSG_STATE_RESTART = 5
++    const val MSG_STATE_PAUSE = 100
++    const val MSG_STATE_PAUSE_RESUME = 101
+     const val MSG_VALIDATE_PROFILE = 51
+     const val MSG_MEASURE_DELAY = 6
+     const val MSG_MEASURE_DELAY_RESULT = 61
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 1c85ad6..80c9b2e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -33,6 +33,7 @@ import com.v2ray.ang.handler.SpeedtestManager
+ import com.v2ray.ang.handler.UralSimulation
+ import com.v2ray.ang.handler.UralActiveOutboundTracker
+ import com.v2ray.ang.handler.UralSmartSelect
++import com.v2ray.ang.handler.UralPause
+ import com.v2ray.ang.helper.MessageHelper
+ import com.v2ray.ang.service.DialerNativeService
+ import com.v2ray.ang.service.DialerWebviewService
+@@ -45,6 +46,7 @@ import com.v2ray.ang.util.Utils
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
+ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.cancelChildren
+ import kotlinx.coroutines.ensureActive
+@@ -70,6 +72,7 @@ object CoreServiceManager {
+     private var processFinder: XrayProcessFinder? = null
+     private var browserDialer: IDialerService? = null
+     private var networkMonitor: NetworkMonitor? = null
++    private var pauseJob: Job? = null
+     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+ 
+     @Volatile
+@@ -107,6 +110,9 @@ object CoreServiceManager {
+      */
+     fun isRunning() = coreController.isRunning
+ 
++    /** Wall-clock start of the active session, kept across in-place reloads. */
++    fun startedAtMillis(): Long = coreStartedAtMs
++
+     /**
+      * Gets the name of the currently running server.
+      * @return The name of the running server.
+@@ -130,6 +136,31 @@ object CoreServiceManager {
+             return false
+         }
+ 
++        // A manual connect while paused resumes the core inside the already running service.
++        if (pauseJob != null) {
++            pauseJob?.cancel()
++            pauseJob = null
++            UralPause.clear()
++            currentVpnInterface = vpnInterface
++            return try {
++                isReloading = true
++                try {
++                    launchCore(service, vpnInterface, isReload = true)
++                } finally {
++                    isReloading = false
++                }
++                true
++            } catch (e: Exception) {
++                val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
++                LogUtil.e(AppConfig.TAG, "StartCore-Manager: $message", e)
++                MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
++                MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
++                NotificationManager.cancelNotification()
++                false
++            }
++        }
++        UralPause.clear()
++
+         try {
+             doStartCoreLoop(service, vpnInterface)
+             return true
+@@ -209,7 +240,7 @@ object CoreServiceManager {
+             tunFd = 0
+         }
+ 
+-        NotificationManager.showNotification(currentConfig)
++        NotificationManager.showNotification(currentConfig, resetSession = !isReload)
+         if (dialerAddr.isNotNullEmpty()) {
+             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
+         }
+@@ -291,6 +322,9 @@ object CoreServiceManager {
+      */
+     fun stopCoreLoop(): Boolean {
+         isStopping = true
++        pauseJob?.cancel()
++        pauseJob = null
++        UralPause.clear()
+         sessionGeneration.incrementAndGet()
+         MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
+         UralWatchdog.stop()
+@@ -340,6 +374,64 @@ object CoreServiceManager {
+         return true
+     }
+ 
++    /**
++     * Pauses the tunnel without stopping the foreground service: the VPN interface stays up and
++     * the core stops forwarding, so traffic cannot leak. The core is relaunched in place when the
++     * timer fires or the user resumes earlier.
++     */
++    fun pauseCore(minutes: Int): Boolean {
++        val service = getService() ?: return false
++        if (!isRunning() || isStopping) return false
++        val until = System.currentTimeMillis() + minutes.coerceAtLeast(1) * 60_000L
++        UralPause.setUntil(until)
++        pauseJob?.cancel()
++        pauseJob = connectionTestScope.launch {
++            val wait = (until - System.currentTimeMillis()).coerceAtLeast(0L)
++            delay(wait)
++            if (!isStopping && UralPause.pauseUntilMillis() == until) {
++                resumePausedCore()
++            }
++        }
++        UralWatchdog.stop()
++        runCatching { UralSmartSelectService.stop(service) }
++        try {
++            coreController.stopLoop()
++        } catch (e: Exception) {
++            LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop core for pause", e)
++        }
++        coreStartedAtMs = 0L
++        MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
++        MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
++        NotificationManager.showPausedNotification(until)
++        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core paused for $minutes min")
++        return true
++    }
++
++    /** Relaunches the core that was stopped by [pauseCore] using the existing VPN interface. */
++    fun resumePausedCore(): Boolean {
++        pauseJob?.cancel()
++        pauseJob = null
++        UralPause.clear()
++        if (isRunning() || isStopping) return false
++        val service = getService() ?: return false
++        val tun = currentVpnInterface
++        return try {
++            isReloading = true
++            launchCore(service, tun, isReload = true)
++            UralSmartSelectService.startIfEnabled(service)
++            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core resumed after pause")
++            true
++        } catch (e: Exception) {
++            val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
++            LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to resume after pause: $message", e)
++            MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
++            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
++            false
++        } finally {
++            isReloading = false
++        }
++    }
++
+     /**
+      * Subscribes to upstream network changes for whichever run mode is active.
+      * All three services share this manager, so the tunnel recovers from a handover in proxy only
+@@ -704,6 +796,15 @@ object CoreServiceManager {
+                     // nothing to do
+                 }
+ 
++                AppConfig.MSG_STATE_PAUSE -> {
++                    val minutes = intent.getStringExtra("content")?.toIntOrNull() ?: 15
++                    pauseCore(minutes)
++                }
++
++                AppConfig.MSG_STATE_PAUSE_RESUME -> {
++                    resumePausedCore()
++                }
++
+                 AppConfig.MSG_STATE_STOP -> {
+                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Stop service")
+                     serviceControl.stopService()
+@@ -805,7 +906,6 @@ object CoreServiceManager {
+             when (intent?.action) {
+                 Intent.ACTION_SCREEN_OFF -> {
+                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen off")
+-                    NotificationManager.stopSpeedNotification()
+                 }
+ 
+                 Intent.ACTION_SCREEN_ON -> {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/MmkvManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/MmkvManager.kt
+index e8e11b1..ed1a225 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/MmkvManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/MmkvManager.kt
+@@ -837,6 +837,12 @@ object MmkvManager {
+      * @param value The settings value.
+      * @return Whether the encoding was successful.
+      */
++    internal fun settingsKeys(): List<String> = settingsStorage.allKeys()?.toList().orEmpty()
++
++    internal fun removeSetting(key: String) {
++        settingsStorage.remove(key)
++    }
++
+     fun encodeSettings(key: String, value: String?): Boolean {
+         return settingsStorage.encode(key, value)
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
+index 7f07b7b..0ea20f7 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
+@@ -8,6 +8,7 @@ import android.content.Context
+ import android.content.Intent
+ import android.graphics.Color
+ import android.os.Build
++import android.os.PowerManager
+ import androidx.annotation.RequiresApi
+ import androidx.core.app.NotificationCompat
+ import com.v2ray.ang.AppConfig
+@@ -16,105 +17,176 @@ import com.v2ray.ang.core.CoreServiceManager
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.extension.delay
+ import com.v2ray.ang.extension.toSpeedString
++import com.v2ray.ang.extension.toTrafficString
+ import com.v2ray.ang.helper.NotificationHelper
++import com.v2ray.ang.receiver.UralPauseReceiver
+ import com.v2ray.ang.ui.main.MainActivity
+-import com.v2ray.ang.util.LogUtil
++import com.v2ray.ang.ui.main.ServerPingDisplay
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+-import kotlin.math.min
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
+ 
+ object NotificationManager {
+     private const val NOTIFICATION_ID = 1
+     private const val NOTIFICATION_PENDING_INTENT_CONTENT = 0
+     private const val NOTIFICATION_PENDING_INTENT_STOP_V2RAY = 1
+-    private const val NOTIFICATION_PENDING_INTENT_RESTART_V2RAY = 2
++    private const val NOTIFICATION_PENDING_INTENT_PAUSE_15 = 3
++    private const val NOTIFICATION_PENDING_INTENT_PAUSE_60 = 4
++    private const val NOTIFICATION_PENDING_INTENT_RESUME = 5
+     private const val NOTIFICATION_ICON_THRESHOLD = 3000
+     private const val QUERY_INTERVAL_MS = 3000L
++    private const val QUERY_INTERVAL_IDLE_MS = 15000L
+ 
+     private var lastQueryTime = 0L
+     private var mBuilder: NotificationCompat.Builder? = null
+     private var speedNotificationJob: Job? = null
+     private var mNotificationManager: NotificationManager? = null
++    private var sessionRxBytes = 0L
++    private var sessionTxBytes = 0L
++    private var lastCumulativeRx = 0L
++    private var lastCumulativeTx = 0L
++    private var lastContentText: String? = null
+ 
+     /**
+-     * Starts the speed notification.
+-     * @param currentConfig The current profile configuration.
++     * Starts periodic updates of the foreground notification: speed, ping, session traffic.
++     * Runs slower while the screen is off so the timer (chronometer) stays live without drain.
+      */
+     fun startSpeedNotification() {
+-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) != true) return
+         if (speedNotificationJob != null || CoreServiceManager.isRunning() == false) return
+ 
+-        var lastZeroSpeed = false
+-
+         speedNotificationJob = CoroutineScope(Dispatchers.IO).launch {
+             while (isActive) {
+-                lastZeroSpeed = updateSpeedNotificationOnce(lastZeroSpeed)
+-                delay(QUERY_INTERVAL_MS)
++                updateSpeedNotificationOnce()
++                val interactive = runCatching {
++                    getService()?.getSystemService(PowerManager::class.java)?.isInteractive ?: true
++                }.getOrDefault(true)
++                delay(if (interactive) QUERY_INTERVAL_MS else QUERY_INTERVAL_IDLE_MS)
+             }
+         }
+     }
+ 
+     /**
+-     * Shows the notification.
+-     * @param currentConfig The current profile configuration.
++     * Shows the foreground notification for a connected tunnel.
++     * @param resetSession True when a new connection starts; false for an in-place reload.
+      */
+-    fun showNotification(currentConfig: ProfileItem?) {
++    fun showNotification(currentConfig: ProfileItem?, resetSession: Boolean = true) {
+         val service = getService() ?: return
+ 
+-        // Reset last query time to avoid querying stats too soon after showing the notification
+         lastQueryTime = System.currentTimeMillis()
++        if (resetSession) {
++            sessionRxBytes = 0L
++            sessionTxBytes = 0L
++            lastCumulativeRx = 0L
++            lastCumulativeTx = 0L
++        }
++        lastContentText = null
+ 
+         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+ 
+-        val startMainIntent = Intent(service, MainActivity::class.java)
+-        val contentPendingIntent = PendingIntent.getActivity(service, NOTIFICATION_PENDING_INTENT_CONTENT, startMainIntent, flags)
++        val contentPendingIntent = PendingIntent.getActivity(
++            service, NOTIFICATION_PENDING_INTENT_CONTENT,
++            Intent(service, MainActivity::class.java), flags
++        )
++
++        fun pauseBroadcast(requestCode: Int, minutes: Int): PendingIntent {
++            val intent = Intent(service, UralPauseReceiver::class.java).apply {
++                action = UralPause.ACTION_PAUSE
++                putExtra(UralPause.EXTRA_MINUTES, minutes)
++            }
++            return PendingIntent.getBroadcast(service, requestCode, intent, flags)
++        }
+ 
+         val stopV2RayIntent = Intent(AppConfig.BROADCAST_ACTION_SERVICE)
+         stopV2RayIntent.`package` = AppConfig.ANG_PACKAGE
+         stopV2RayIntent.putExtra("key", AppConfig.MSG_STATE_STOP)
+         val stopV2RayPendingIntent = PendingIntent.getBroadcast(service, NOTIFICATION_PENDING_INTENT_STOP_V2RAY, stopV2RayIntent, flags)
+ 
+-        val restartV2RayIntent = Intent(AppConfig.BROADCAST_ACTION_SERVICE)
+-        restartV2RayIntent.`package` = AppConfig.ANG_PACKAGE
+-        restartV2RayIntent.putExtra("key", AppConfig.MSG_STATE_RESTART)
+-        val restartV2RayPendingIntent = PendingIntent.getBroadcast(service, NOTIFICATION_PENDING_INTENT_RESTART_V2RAY, restartV2RayIntent, flags)
+-
+         val channelId =
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                 createNotificationChannel()
+             } else {
+-                // If earlier version channel ID is not used
+-                // https://developer.android.com/reference/android/support/v4/app/NotificationCompat.Builder.html#NotificationCompat.Builder(android.content.Context)
+                 ""
+             }
+ 
++        val startedAt = CoreServiceManager.startedAtMillis().takeIf { it > 0L } ?: System.currentTimeMillis()
++        val initialText = buildStatusText(null, null)
++
+         mBuilder = NotificationCompat.Builder(service, channelId)
+             .setSmallIcon(R.drawable.ic_stat_name)
+             .setContentTitle(currentConfig?.remarks ?: service.getString(R.string.app_name))
++            .setContentText(initialText)
++            .setStyle(NotificationCompat.BigTextStyle().bigText(initialText))
+             .setPriority(NotificationCompat.PRIORITY_LOW)
+             .setOngoing(true)
+-            .setShowWhen(false)
++            .setShowWhen(true)
++            .setWhen(startedAt)
++            .setUsesChronometer(true)
+             .setOnlyAlertOnce(true)
+             .setContentIntent(contentPendingIntent)
++            .addAction(
++                R.drawable.ic_pause_24dp,
++                service.getString(R.string.notification_pause_15),
++                pauseBroadcast(NOTIFICATION_PENDING_INTENT_PAUSE_15, 15)
++            )
++            .addAction(
++                R.drawable.ic_pause_24dp,
++                service.getString(R.string.notification_pause_60),
++                pauseBroadcast(NOTIFICATION_PENDING_INTENT_PAUSE_60, 60)
++            )
+             .addAction(
+                 R.drawable.ic_delete_24dp,
+                 service.getString(R.string.notification_action_stop_v2ray),
+                 stopV2RayPendingIntent
+             )
+-            .addAction(
+-                R.drawable.ic_restore_24dp,
+-                service.getString(R.string.title_service_restart),
+-                restartV2RayPendingIntent
+-            )
+-
+-        //mBuilder?.setDefaults(NotificationCompat.FLAG_ONLY_ALERT_ONCE)
+ 
+         service.startForeground(NOTIFICATION_ID, mBuilder?.build())
+     }
+ 
++    /**
++     * Replaces the foreground notification with the paused state. The service stays alive and
++     * keeps the VPN interface, so traffic cannot leak while paused; the core is relaunched later.
++     */
++    fun showPausedNotification(untilMillis: Long) {
++        val service = getService() ?: return
++        speedNotificationJob?.cancel()
++        speedNotificationJob = null
++        mBuilder = null
++        lastContentText = null
++
++        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
++        val contentPendingIntent = PendingIntent.getActivity(
++            service, NOTIFICATION_PENDING_INTENT_CONTENT,
++            Intent(service, MainActivity::class.java), flags
++        )
++        val resumeIntent = Intent(service, UralPauseReceiver::class.java).apply {
++            action = UralPause.ACTION_RESUME
++        }
++        val resumePendingIntent = PendingIntent.getBroadcast(service, NOTIFICATION_PENDING_INTENT_RESUME, resumeIntent, flags)
++        val channelId =
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) createNotificationChannel() else ""
++        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(untilMillis))
++        val builder = NotificationCompat.Builder(service, channelId)
++            .setSmallIcon(R.drawable.ic_stat_name)
++            .setContentTitle(service.getString(R.string.notification_paused_title))
++            .setContentText(service.getString(R.string.notification_paused_until, time))
++            .setPriority(NotificationCompat.PRIORITY_LOW)
++            .setOngoing(true)
++            .setShowWhen(false)
++            .setOnlyAlertOnce(true)
++            .setContentIntent(contentPendingIntent)
++            .addAction(
++                R.drawable.ic_play_24dp,
++                service.getString(R.string.notification_action_resume_now),
++                resumePendingIntent
++            )
++        service.startForeground(NOTIFICATION_ID, builder.build())
++    }
++
+     /**
+      * Fulfills or refreshes the foreground-service contract before a start command can
+      * return early. A duplicate startForegroundService call still requires the service
+@@ -122,13 +194,15 @@ object NotificationManager {
+      */
+     fun ensureForeground() {
+         val service = getService() ?: return
++        if (mBuilder == null && UralPause.isPaused()) {
++            showPausedNotification(UralPause.pauseUntilMillis())
++            return
++        }
+         val notification = mBuilder?.build()
+         if (notification == null) showNotification(null) else service.startForeground(NOTIFICATION_ID, notification)
+     }
+ 
+-    /**
+-     * Cancels the notification.
+-     */
++    /** Cancels the notification. */
+     fun cancelNotification() {
+         val service = getService() ?: return
+         service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
+@@ -137,23 +211,17 @@ object NotificationManager {
+         speedNotificationJob?.cancel()
+         speedNotificationJob = null
+         mNotificationManager = null
++        lastContentText = null
+     }
+ 
+-    /**
+-     * Stops the speed notification.
+-     */
++    /** Stops periodic notification updates. */
+     fun stopSpeedNotification() {
+         speedNotificationJob?.let {
+             it.cancel()
+             speedNotificationJob = null
+-            updateNotification("", 0, 0)
+         }
+     }
+ 
+-    /**
+-     * Creates a notification channel for Android O and above.
+-     * @return The channel ID.
+-     */
+     @RequiresApi(Build.VERSION_CODES.O)
+     private fun createNotificationChannel(): String {
+         val channelId = AppConfig.RAY_NG_CHANNEL_ID
+@@ -171,12 +239,6 @@ object NotificationManager {
+         return channelId
+     }
+ 
+-    /**
+-     * Updates the notification with the given content text and traffic data.
+-     * @param contentText The content text.
+-     * @param proxyTraffic The proxy traffic.
+-     * @param directTraffic The direct traffic.
+-     */
+     private fun updateNotification(contentText: String?, proxyTraffic: Long, directTraffic: Long) {
+         if (mBuilder != null) {
+             if (proxyTraffic < NOTIFICATION_ICON_THRESHOLD && directTraffic < NOTIFICATION_ICON_THRESHOLD) {
+@@ -192,51 +254,40 @@ object NotificationManager {
+         }
+     }
+ 
+-    /**
+-     * Gets the notification manager.
+-     * @return The notification manager.
+-     */
+-    private fun getNotificationManager(): NotificationManager? {
+-        if (mNotificationManager == null) {
+-            val service = getService() ?: return null
+-            mNotificationManager = service.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
++    /** Builds the two notification lines: state, ping, speed and session traffic totals. */
++    private fun buildStatusText(downSpeed: Long?, upSpeed: Long?): String {
++        val service = getService() ?: return ""
++        val parts = ArrayList<String>()
++        parts += service.getString(R.string.notification_connected)
++        currentPingMillis()?.let { ping ->
++            parts += service.getString(R.string.notification_ping, ping.toInt())
+         }
+-        return mNotificationManager
+-    }
+-
+-    /**
+-     * Appends the speed string to the given text.
+-     * @param text The text to append to.
+-     * @param name The name of the tag.
+-     * @param up The uplink speed.
+-     * @param down The downlink speed.
+-     */
+-    private fun appendSpeedString(text: StringBuilder, name: String?, up: Double, down: Double) {
+-        var n = name ?: "no tag"
+-        n = n.take(min(n.length, 6))
+-        text.append(n)
+-        for (i in n.length..6 step 2) {
+-            text.append("\t")
++        if (downSpeed != null && upSpeed != null) {
++            parts += service.getString(
++                R.string.main_speed_format,
++                downSpeed.toSpeedString(),
++                upSpeed.toSpeedString()
++            )
+         }
+-        text.append("•  ${up.toLong().toSpeedString()}↑  ${down.toLong().toSpeedString()}↓\n")
++        val firstLine = parts.joinToString(" · ")
++        val secondLine = service.getString(
++            R.string.notification_traffic_totals,
++            sessionRxBytes.toTrafficString(),
++            sessionTxBytes.toTrafficString()
++        )
++        return firstLine + "\n" + secondLine
+     }
+ 
+-    /**
+-     * Updates the speed notification once.
+-     * Queries traffic stats, separates proxy and direct, and updates the notification.
+-     * @param lastZeroSpeed The previous zero speed state.
+-     * @return The current zero speed state.
+-     */
+-    private fun updateSpeedNotificationOnce(lastZeroSpeed: Boolean): Boolean {
+-        val queryTime = System.currentTimeMillis()
+-        val sinceLastQueryIn = (queryTime - lastQueryTime)
++    private fun currentPingMillis(): Long? =
++        runCatching {
++            MmkvManager.getSelectServer()?.let { MmkvManager.decodeServerAffiliationInfo(it)?.testDelayMillis }
++        }.getOrNull()?.takeIf { it > 0L }?.let { ServerPingDisplay.displayedMillis(it) }
+ 
+-        // If the query interval is too short, skip this round to avoid excessive CPU usage
+-        if (sinceLastQueryIn < QUERY_INTERVAL_MS) {
+-            LogUtil.w(AppConfig.TAG, "Query interval too short: ${sinceLastQueryIn}ms, skipping")
+-            lastQueryTime = queryTime
+-            return lastZeroSpeed
+-        }
++    private fun updateSpeedNotificationOnce() {
++        val service = getService() ?: return
++        val queryTime = System.currentTimeMillis()
++        val sinceLastQueryIn = queryTime - lastQueryTime
++        if (sinceLastQueryIn < 1000L) return
+         val sinceLastQueryInSeconds = sinceLastQueryIn / 1000.0
+ 
+         var proxyUplink = 0L
+@@ -263,32 +314,32 @@ object NotificationManager {
+             }
+         }
+ 
+-        val proxyTotal = proxyUplink + proxyDownlink
+-        val directTotal = directUplink + directDownlink
+-        val zeroSpeed = proxyTotal + directTotal == 0L
+-        if (!zeroSpeed || !lastZeroSpeed) {
+-            val text = StringBuilder()
+-            appendSpeedString(
+-                text, AppConfig.TAG_PROXY,
+-                proxyUplink / sinceLastQueryInSeconds,
+-                proxyDownlink / sinceLastQueryInSeconds
+-            )
++        val totalRx = proxyDownlink + directDownlink
++        val totalTx = proxyUplink + directUplink
++        val deltaRx = if (totalRx >= lastCumulativeRx) totalRx - lastCumulativeRx else totalRx
++        val deltaTx = if (totalTx >= lastCumulativeTx) totalTx - lastCumulativeTx else totalTx
++        lastCumulativeRx = totalRx
++        lastCumulativeTx = totalTx
++        sessionRxBytes += deltaRx
++        sessionTxBytes += deltaTx
++        lastQueryTime = queryTime
+ 
+-            appendSpeedString(
+-                text, AppConfig.TAG_DIRECT,
+-                directUplink / sinceLastQueryInSeconds,
+-                directDownlink / sinceLastQueryInSeconds
+-            )
+-            updateNotification(text.toString(), proxyTotal, directTotal)
++        val downSpeed = (deltaRx / sinceLastQueryInSeconds).toLong()
++        val upSpeed = (deltaTx / sinceLastQueryInSeconds).toLong()
++        val text = buildStatusText(downSpeed, upSpeed)
++        if (text == lastContentText) return
++        lastContentText = text
++        updateNotification(text, proxyUplink + proxyDownlink, directUplink + directDownlink)
++    }
++
++    private fun getNotificationManager(): NotificationManager? {
++        if (mNotificationManager == null) {
++            val service = getService() ?: return null
++            mNotificationManager = service.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+         }
+-        lastQueryTime = queryTime
+-        return zeroSpeed
++        return mNotificationManager
+     }
+ 
+-    /**
+-     * Gets the service instance.
+-     * @return The service instance.
+-     */
+     private fun getService(): Service? {
+         return CoreServiceManager.serviceControl?.get()?.getService()
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralPause.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralPause.kt
+new file mode 100644
+index 0000000..592011a
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralPause.kt
+@@ -0,0 +1,23 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.AppConfig
++
++/** UralVPN: stores the time until which the tunnel is paused with automatic resume. */
++object UralPause {
++    const val ACTION_PAUSE = "com.v2ray.ang.action.URAL_PAUSE"
++    const val ACTION_RESUME = "com.v2ray.ang.action.URAL_RESUME"
++    const val EXTRA_MINUTES = "minutes"
++
++    fun pauseUntilMillis(): Long =
++        MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PAUSE_UNTIL)?.toLongOrNull() ?: 0L
++
++    fun isPaused(now: Long = System.currentTimeMillis()): Boolean = pauseUntilMillis() > now
++
++    fun setUntil(untilMillis: Long) {
++        MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_PAUSE_UNTIL, untilMillis.toString())
++    }
++
++    fun clear() {
++        MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_PAUSE_UNTIL, "")
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
+index b4482ed..4101fc7 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheck.kt
+@@ -27,16 +27,10 @@ data class UralServiceCheckResult(
+  * UralVPN: probes popular services through the selected profile using the native core.
+  */
+ object UralServiceCheck {
+-    val targets = listOf(
+-        UralServiceTarget("chatgpt", "ChatGPT", "https://chatgpt.com/"),
+-        // claude.ai/ отвечает Cloudflare challenge (403) на обычный запрос; статический файл — 200.
+-        UralServiceTarget("claude", "Claude", "https://claude.ai/favicon.ico"),
+-        UralServiceTarget("gemini", "Gemini", "https://gemini.google.com/"),
+-    )
+-
+     fun check(
+         context: Context,
+         guid: String,
++        targets: List<UralServiceTarget>,
+         onResult: (UralServiceCheckResult) -> Unit,
+     ): Boolean {
+         val config = CoreConfigManager.getV2rayConfig4Speedtest(context, guid)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheckConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheckConfig.kt
+new file mode 100644
+index 0000000..ed2d4ec
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServiceCheckConfig.kt
+@@ -0,0 +1,110 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonArray
++import com.google.gson.JsonObject
++import com.v2ray.ang.util.JsonUtil
++
++/** UralVPN: built-in and custom services shown on the connection check screen. */
++object UralServiceCheckConfig {
++    const val PREF_KEY = "pref_uralvpn_service_targets"
++    const val MAX_TARGETS = 24
++
++    val BUILT_INS: List<UralServiceTarget> = listOf(
++        UralServiceTarget("chatgpt", "ChatGPT", "https://chatgpt.com/"),
++        // claude.ai/ отвечает Cloudflare challenge (403) на обычный запрос; статический файл — 200.
++        UralServiceTarget("claude", "Claude", "https://claude.ai/favicon.ico"),
++        UralServiceTarget("gemini", "Gemini", "https://gemini.google.com/"),
++        UralServiceTarget("youtube", "YouTube", "https://www.youtube.com/"),
++        UralServiceTarget("telegram", "Telegram", "https://telegram.org/"),
++        UralServiceTarget("whatsapp", "WhatsApp", "https://web.whatsapp.com/"),
++        UralServiceTarget("instagram", "Instagram", "https://www.instagram.com/"),
++        UralServiceTarget("tiktok", "TikTok", "https://www.tiktok.com/"),
++        UralServiceTarget("x", "X", "https://x.com/"),
++        UralServiceTarget("discord", "Discord", "https://discord.com/"),
++        UralServiceTarget("github", "GitHub", "https://github.com/"),
++        UralServiceTarget("netflix", "Netflix", "https://www.netflix.com/"),
++        UralServiceTarget("spotify", "Spotify", "https://open.spotify.com/"),
++        UralServiceTarget("steam", "Steam", "https://store.steampowered.com/"),
++        UralServiceTarget("twitch", "Twitch", "https://www.twitch.tv/"),
++        UralServiceTarget("kinopoisk", "Kinopoisk", "https://www.kinopoisk.ru/"),
++        UralServiceTarget("notion", "Notion", "https://www.notion.so/"),
++        UralServiceTarget("perplexity", "Perplexity", "https://www.perplexity.ai/"),
++    )
++
++    private val DEFAULT_ENABLED_IDS = listOf("chatgpt", "claude", "gemini", "youtube", "telegram", "whatsapp", "instagram")
++
++    private val BUILT_IN_BY_ID = BUILT_INS.associateBy { it.id }
++
++    fun builtIn(id: String): UralServiceTarget? = BUILT_IN_BY_ID[id]
++
++    fun isCustom(target: UralServiceTarget): Boolean = builtIn(target.id) == null
++
++    fun defaultTargets(): List<UralServiceTarget> =
++        DEFAULT_ENABLED_IDS.mapNotNull { BUILT_IN_BY_ID[it] }
++
++    fun loadTargets(): List<UralServiceTarget> {
++        val raw = MmkvManager.decodeSettingsString(PREF_KEY)
++        if (raw.isNullOrBlank()) return defaultTargets()
++        return parseTargets(raw)
++    }
++
++    fun saveTargets(targets: List<UralServiceTarget>) {
++        MmkvManager.encodeSettings(PREF_KEY, serializeTargets(targets))
++    }
++
++    internal fun parseTargets(raw: String?): List<UralServiceTarget> {
++        if (raw.isNullOrBlank()) return emptyList()
++        val root = runCatching { JsonUtil.parseString(raw) }.getOrNull() ?: return emptyList()
++        val array = runCatching { root.getAsJsonArray("targets") }.getOrNull() ?: return emptyList()
++        val result = ArrayList<UralServiceTarget>()
++        for (element in array) {
++            if (result.size >= MAX_TARGETS) break
++            if (!element.isJsonObject) continue
++            val obj = element.asJsonObject
++            val id = obj.get("id")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
++            if (id.isEmpty()) continue
++            val builtIn = BUILT_IN_BY_ID[id]
++            if (builtIn != null) {
++                if (result.none { it.id == id }) result += builtIn
++                continue
++            }
++            val title = obj.get("title")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
++            val url = obj.get("url")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
++            if (title.isEmpty() || url.isEmpty() || !isValidUrl(url)) continue
++            if (result.any { it.id == id }) continue
++            result += UralServiceTarget(id, title.take(40), url)
++        }
++        return result
++    }
++
++    internal fun serializeTargets(targets: List<UralServiceTarget>): String {
++        val array = JsonArray()
++        for (target in targets.distinctBy { it.id }.take(MAX_TARGETS)) {
++            val obj = JsonObject()
++            obj.addProperty("id", target.id)
++            if (builtIn(target.id) == null) {
++                obj.addProperty("title", target.title)
++                obj.addProperty("url", target.url)
++            }
++            array.add(obj)
++        }
++        val root = JsonObject()
++        root.add("targets", array)
++        return root.toString()
++    }
++
++    fun isValidUrl(value: String): Boolean {
++        val trimmed = value.trim()
++        if (trimmed.isEmpty() || trimmed.length > 500) return false
++        val lower = trimmed.lowercase()
++        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
++        return trimmed.substringAfter("://").isNotBlank()
++    }
++
++    fun normalizeUrl(value: String): String {
++        val trimmed = value.trim()
++        return if (trimmed.contains("://")) trimmed else "https://$trimmed"
++    }
++
++    fun newCustomId(): String = "custom-" + System.currentTimeMillis().toString(36)
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSettingsReset.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSettingsReset.kt
+new file mode 100644
+index 0000000..92f9285
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSettingsReset.kt
+@@ -0,0 +1,46 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.AppConfig
++
++/**
++ * UralVPN: resetting settings keeps subscriptions, servers, routes, per-app lists, WARP and HWID.
++ * Everything else in the settings storage returns to its default value.
++ */
++object UralSettingsReset {
++    private val KEEP_KEYS = setOf(
++        AppConfig.PREF_HWID,
++        AppConfig.PREF_URALVPN_DIRECT_DOMAINS,
++        AppConfig.PREF_URALVPN_PROXY_DOMAINS,
++        AppConfig.PREF_ROUTING_RULESET,
++        AppConfig.PREF_PER_APP_PROXY,
++        AppConfig.PREF_PER_APP_PROXY_SET,
++        "pref_uralvpn_happ_profiles",
++        "pref_uralvpn_happ_profile_active",
++        "pref_uralvpn_remote_rule_lists",
++        "pref_uralvpn_subscription_rules",
++        "pref_uralvpn_subscription_rules_enabled",
++        "pref_uralvpn_warp_enabled",
++        "pref_uralvpn_warp_device_v1",
++        // runtime state, not user settings
++        AppConfig.PREF_CORE_RUNNING,
++        AppConfig.PREF_URALVPN_PAUSE_UNTIL,
++        AppConfig.PREF_URALVPN_LAST_RUN_VERSION,
++    )
++    private val KEEP_PREFIXES = listOf(
++        AppConfig.PREF_URALVPN_SUBSCRIPTION_DNS_PREFIX,
++        "pref_uralvpn_subscription_rule_action_",
++    )
++
++    internal fun shouldKeep(key: String): Boolean =
++        key in KEEP_KEYS || KEEP_PREFIXES.any { key.startsWith(it) }
++
++    fun reset(): Int {
++        var removed = 0
++        for (key in MmkvManager.settingsKeys()) {
++            if (shouldKeep(key)) continue
++            MmkvManager.removeSetting(key)
++            removed++
++        }
++        return removed
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/receiver/UralPauseReceiver.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/receiver/UralPauseReceiver.kt
+new file mode 100644
+index 0000000..81a9b10
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/receiver/UralPauseReceiver.kt
+@@ -0,0 +1,25 @@
++package com.v2ray.ang.receiver
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.handler.UralPause
++import com.v2ray.ang.helper.MessageHelper
++
++/** Forwards notification actions (pause / resume) to the VPN service. */
++class UralPauseReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context?, intent: Intent?) {
++        val ctx = context?.applicationContext ?: return
++        when (intent?.action) {
++            UralPause.ACTION_PAUSE -> {
++                val minutes = intent.getIntExtra(UralPause.EXTRA_MINUTES, 15)
++                MessageHelper.sendMsg2Service(ctx, AppConfig.MSG_STATE_PAUSE, minutes.toString())
++            }
++
++            UralPause.ACTION_RESUME -> {
++                MessageHelper.sendMsg2Service(ctx, AppConfig.MSG_STATE_PAUSE_RESUME, "")
++            }
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
+index 84127da..d2e561c 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt
+@@ -21,6 +21,7 @@ import com.v2ray.ang.handler.AppLocaleManager
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.NotificationManager
+ import com.v2ray.ang.handler.SettingsManager
++import com.v2ray.ang.handler.UralPause
+ import com.v2ray.ang.root.RootLanSharing
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+@@ -74,6 +75,7 @@ class CoreVpnService : VpnService(), ServiceControl {
+         MmkvManager.encodeSettings(AppConfig.PREF_CORE_RUNNING, false)
+         UralSmartSelectService.stop(this)
+         unlockStart()
++        UralPause.clear()
+         NotificationManager.cancelNotification()
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+index 7f9d579..20a8429 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainSubscriptionInfo.kt
+@@ -61,6 +61,8 @@ private const val NO_EXPIRY_SYMBOL = "∞"
+ private val STATS_ICON_SLOT = 32.dp
+ 
+ /** Locale-neutral values the subscription information box renders. */
++internal enum class SubscriptionExpiryWarning { LESS_THAN_HOUR, TOMORROW }
++
+ internal data class SubscriptionInfoUiModel(
+     val title: String?,
+     val usedBytes: Long,
+@@ -77,6 +79,8 @@ internal data class SubscriptionInfoUiModel(
+     val expired: Boolean,
+     /** Whole days until expiry; null when the subscription never expires. */
+     val remainingDays: Long? = null,
++    /** Warning shown shortly before the subscription expires. */
++    val expiryWarning: SubscriptionExpiryWarning? = null,
+     /** Last successful subscription refresh; null when unknown. */
+     val updatedMillis: Long? = null,
+     val supportUrl: String?,
+@@ -118,6 +122,7 @@ internal fun buildSubscriptionInfoUiModel(
+         remainingDays = expireMillis?.let {
+             ((it - nowMillis).coerceAtLeast(0L) + MILLIS_PER_DAY - 1) / MILLIS_PER_DAY
+         },
++        expiryWarning = expireMillis?.let { expiryWarningFor(it, nowMillis) },
+         updatedMillis = updatedMillis?.takeIf { it > 0L },
+         supportUrl = info.supportUrl,
+         webPageUrl = info.webPageUrl,
+@@ -132,6 +137,28 @@ internal fun buildSubscriptionInfoUiModel(
+ }
+ 
+ 
++private const val MILLIS_PER_HOUR = 3_600_000L
++
++/** Returns a warning when the subscription expires within an hour or during tomorrow. */
++internal fun expiryWarningFor(expireMillis: Long, nowMillis: Long): SubscriptionExpiryWarning? {
++    val remaining = expireMillis - nowMillis
++    if (remaining <= 0L) return null
++    if (remaining <= MILLIS_PER_HOUR) return SubscriptionExpiryWarning.LESS_THAN_HOUR
++    val zone = java.util.TimeZone.getDefault()
++    val nowCal = java.util.Calendar.getInstance(zone).apply { timeInMillis = nowMillis }
++    val expCal = java.util.Calendar.getInstance(zone).apply { timeInMillis = expireMillis }
++    val tomorrow = java.util.Calendar.getInstance(zone).apply {
++        timeInMillis = nowMillis
++        add(java.util.Calendar.DAY_OF_YEAR, 1)
++    }
++    val sameDay = nowCal.get(java.util.Calendar.YEAR) == expCal.get(java.util.Calendar.YEAR) &&
++        nowCal.get(java.util.Calendar.DAY_OF_YEAR) == expCal.get(java.util.Calendar.DAY_OF_YEAR)
++    if (sameDay) return null
++    val isTomorrow = tomorrow.get(java.util.Calendar.YEAR) == expCal.get(java.util.Calendar.YEAR) &&
++        tomorrow.get(java.util.Calendar.DAY_OF_YEAR) == expCal.get(java.util.Calendar.DAY_OF_YEAR)
++    return if (isTomorrow) SubscriptionExpiryWarning.TOMORROW else null
++}
++
+ // Recognize only the complete legacy active message. Keep warnings and custom panel text verbatim.
+ private val LEGACY_ACTIVE_ANNOUNCE = Regex(
+     """^\s*СТАТУС\s+ПОДПИСКИ\s*\|\s*✅\uFE0F?\s*АКТИВНА\s+Осталось:\s*[⏳⌛]\uFE0F?\s*([0-9]{1,6})\s*дн\.?\s*$""",
+@@ -329,6 +356,20 @@ internal fun SubscriptionInfoCard(
+                         trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                     )
+                 }
++                model.expiryWarning?.let { warning ->
++                    Text(
++                        text = stringResource(
++                            when (warning) {
++                                SubscriptionExpiryWarning.LESS_THAN_HOUR -> R.string.sub_expiry_less_hour
++                                SubscriptionExpiryWarning.TOMORROW -> R.string.sub_expiry_tomorrow
++                            }
++                        ),
++                        style = MaterialTheme.typography.labelMedium,
++                        color = MaterialTheme.colorScheme.error,
++                        textAlign = TextAlign.Center,
++                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
++                    )
++                }
+                 model.announce?.let { announce ->
+                     SubscriptionGroove()
+                     val activeDays = compactActiveSubscriptionDays(model)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 23640a1..0767153 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -9,6 +9,7 @@ import com.v2ray.ang.AngApplication
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.BuildConfig
+ import com.v2ray.ang.R
++import com.v2ray.ang.core.LauncherManager
+ import com.v2ray.ang.core.isUnencryptedVlessError
+ import com.v2ray.ang.dto.ConnectionTestResult
+ import com.v2ray.ang.dto.GroupMapItem
+@@ -129,6 +130,7 @@ class MainViewModel(
+     private var reloadJob: Job? = null
+     private var testResultFlushJob: Job? = null
+     private val pendingTestResults = linkedMapOf<String, Long>()
++    private val renewAttempts = ConcurrentHashMap<String, Long>()
+ 
+     private val testRequests = MainTestRequests()
+     private var bulkTestJob: Job? = null
+@@ -252,6 +254,7 @@ class MainViewModel(
+                     else -> toastError(R.string.toast_services_failure)
+                 }
+                 updateRunningState(false)
++                maybeRenewSubscriptionOnFailure()
+             }
+ 
+             MainServiceEvent.StateStopSuccess -> {
+@@ -931,6 +934,38 @@ class MainViewModel(
+         }
+     }
+ 
++    /** Refreshes the selected server's subscription once when a connection attempt fails. */
++    private fun maybeRenewSubscriptionOnFailure() {
++        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_URALVPN_RENEW_ON_FAIL, true)) return
++        val guid = dataSource.getSelectServer() ?: return
++        val profile = dataSource.decodeServerConfig(guid) ?: return
++        val subId = profile.subscriptionId
++        if (subId.isBlank() || subId == AppConfig.DEFAULT_SUBSCRIPTION_ID) return
++        val now = System.currentTimeMillis()
++        val last = renewAttempts[guid] ?: 0L
++        if (now - last < RENEW_ON_FAIL_COOLDOWN_MS) return
++        renewAttempts[guid] = now
++        viewModelScope.launch(ioDispatcher) {
++            try {
++                val item = dataSource.getSubscriptionItem(subId) ?: return@launch
++                val result = dataSource.updateConfigViaSub(SubscriptionCache(subId, item))
++                if (result.configCount <= 0 || result.successCount <= 0) return@launch
++                _uiState.update { it.withUpdatedLocations(result.configCount) }
++                refreshGroups(pingAfter = false)
++                toast(R.string.toast_subscription_renewed)
++                if (dataSource.getSelectServer() == guid) {
++                    withContext(Dispatchers.Main) {
++                        LauncherManager.restartServiceOrStart(app) { LauncherManager.startService(app) }
++                    }
++                }
++            } catch (cancelled: CancellationException) {
++                throw cancelled
++            } catch (e: Exception) {
++                LogUtil.w(AppConfig.TAG, "Failed to renew subscription after start failure", e)
++            }
++        }
++    }
++
+     private fun removeInvalidServerAsync() {
+         launchLoading {
+             withContext(ioDispatcher) {
+@@ -1441,5 +1476,6 @@ class MainViewModel(
+     private companion object {
+         const val TEST_RESULT_FLUSH_INTERVAL_MS = 100L
+         const val UPDATE_NOTICE_INTERVAL_MS = 12L * 60L * 60L * 1000L
++        const val RENEW_ON_FAIL_COOLDOWN_MS = 10L * 60L * 1000L
+     }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckActivity.kt
+index d178ef3..5aec84d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckActivity.kt
+@@ -1,7 +1,9 @@
+ package com.v2ray.ang.ui.main
+ 
+ import androidx.activity.viewModels
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.Card
+ import androidx.compose.material3.CardDefaults
+@@ -29,7 +32,9 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
+ import com.v2ray.ang.handler.UralServiceCheckResult
+@@ -52,6 +57,7 @@ class UralServiceCheckActivity : BaseComponentActivity() {
+             onRetry = viewModel::check,
+             onDiagnostic = { diagnosticContext.startActivity(android.content.Intent(diagnosticContext, UralColdCheckActivity::class.java)) },
+             onShareReport = { shareReport() },
++            onSettings = { diagnosticContext.startActivity(android.content.Intent(diagnosticContext, UralServiceCheckSettingsActivity::class.java)) },
+         )
+     }
+ 
+@@ -96,6 +102,7 @@ fun UralServiceCheckScreen(
+     onRetry: () -> Unit,
+     onDiagnostic: () -> Unit,
+     onShareReport: () -> Unit,
++    onSettings: () -> Unit,
+ ) {
+     Scaffold(
+         contentWindowInsets = WindowInsets(0),
+@@ -104,6 +111,12 @@ fun UralServiceCheckScreen(
+                 title = stringResource(R.string.service_check_title),
+                 onBackClick = onBackClick,
+                 actions = {
++                    IconButton(onClick = onSettings) {
++                        Icon(
++                            painter = painterResource(R.drawable.ic_settings_24dp),
++                            contentDescription = stringResource(R.string.service_check_settings),
++                        )
++                    }
+                     IconButton(onClick = onRetry, enabled = !state.checking) {
+                         Icon(
+                             painter = painterResource(R.drawable.ic_refresh_24dp),
+@@ -152,6 +165,16 @@ fun UralServiceCheckScreen(
+                 if (state.vpnRunning != null) {
+                     item(key = "connection") { ConnectionCard(state) }
+                 }
++                if (state.totalCount == 0 && !state.checking && !state.configError) {
++                    item(key = "no_services") {
++                        Text(
++                            text = stringResource(R.string.service_check_none),
++                            style = MaterialTheme.typography.bodyMedium,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                        )
++                    }
++                }
+                 if (state.configError) {
+                     item(key = "error") {
+                         Text(
+@@ -173,7 +196,13 @@ fun UralServiceCheckScreen(
+                             horizontalArrangement = Arrangement.spacedBy(12.dp),
+                         ) {
+                             CircularProgressIndicator(modifier = Modifier.size(20.dp))
+-                            Text(stringResource(R.string.service_check_checking))
++                            Text(
++                                if (state.totalCount > 0) {
++                                    stringResource(R.string.service_check_progress, state.checkedCount, state.totalCount)
++                                } else {
++                                    stringResource(R.string.service_check_checking)
++                                }
++                            )
+                         }
+                     }
+                 }
+@@ -266,6 +295,21 @@ private fun ServiceResultCard(result: UralServiceCheckResult) {
+                 .padding(horizontal = 16.dp, vertical = 12.dp),
+             verticalAlignment = Alignment.CenterVertically,
+         ) {
++            Box(
++                modifier = Modifier
++                    .size(36.dp)
++                    .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
++                contentAlignment = Alignment.Center,
++            ) {
++                Text(
++                    text = result.target.title.take(1).uppercase(),
++                    style = MaterialTheme.typography.titleMedium,
++                    fontWeight = FontWeight.Bold,
++                    fontSize = 16.sp,
++                    color = MaterialTheme.colorScheme.onSecondaryContainer,
++                )
++            }
++            Spacer(modifier = Modifier.width(12.dp))
+             Column(modifier = Modifier.weight(1f)) {
+                 Text(
+                     text = result.target.title,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckSettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckSettingsActivity.kt
+new file mode 100644
+index 0000000..dd8ca56
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckSettingsActivity.kt
+@@ -0,0 +1,290 @@
++package com.v2ray.ang.ui.main
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.itemsIndexed
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Card
++import androidx.compose.material3.CardDefaults
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import com.v2ray.ang.R
++import com.v2ray.ang.handler.UralServiceCheckConfig
++import com.v2ray.ang.handler.UralServiceTarget
++import com.v2ray.ang.ui.base.BaseComponentActivity
++import com.v2ray.ang.ui.compose.AppTopBar
++import com.v2ray.ang.ui.compose.NavigationBarsBottomPadding
++
++class UralServiceCheckSettingsActivity : BaseComponentActivity() {
++    @Composable
++    override fun ScreenContent() {
++        UralServiceCheckSettingsScreen(onBackClick = { finish() })
++    }
++}
++
++@Composable
++private fun UralServiceCheckSettingsScreen(onBackClick: () -> Unit) {
++    var targets by remember { mutableStateOf(UralServiceCheckConfig.loadTargets()) }
++    var showAddDialog by remember { mutableStateOf(false) }
++
++    fun update(newTargets: List<UralServiceTarget>) {
++        targets = newTargets
++        UralServiceCheckConfig.saveTargets(newTargets)
++    }
++
++    val available = UralServiceCheckConfig.BUILT_INS.filter { builtIn ->
++        targets.none { it.id == builtIn.id }
++    }
++
++    Scaffold(
++        contentWindowInsets = WindowInsets(0),
++        topBar = {
++            AppTopBar(
++                title = stringResource(R.string.service_check_settings),
++                onBackClick = onBackClick,
++            )
++        }
++    ) { innerPadding ->
++        LazyColumn(
++            modifier = Modifier
++                .fillMaxSize()
++                .padding(innerPadding),
++            contentPadding = NavigationBarsBottomPadding(),
++        ) {
++            item(key = "hint") {
++                Text(
++                    text = stringResource(R.string.service_check_services_hint),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                )
++            }
++            item(key = "selected_header") {
++                Text(
++                    text = stringResource(R.string.service_check_selected),
++                    style = MaterialTheme.typography.titleSmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                )
++            }
++            itemsIndexed(targets, key = { _, target -> target.id }) { index, target ->
++                ServiceSettingsRow(
++                    target = target,
++                    canMoveUp = index > 0,
++                    canMoveDown = index < targets.lastIndex,
++                    onMoveUp = {
++                        val mutable = targets.toMutableList()
++                        val item = mutable.removeAt(index)
++                        mutable.add(index - 1, item)
++                        update(mutable)
++                    },
++                    onMoveDown = {
++                        val mutable = targets.toMutableList()
++                        val item = mutable.removeAt(index)
++                        mutable.add(index + 1, item)
++                        update(mutable)
++                    },
++                    onRemove = { update(targets.filterNot { it.id == target.id }) },
++                )
++            }
++            if (available.isNotEmpty()) {
++                item(key = "available_header") {
++                    Text(
++                        text = stringResource(R.string.service_check_available_title),
++                        style = MaterialTheme.typography.titleSmall,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                    )
++                }
++                itemsIndexed(available, key = { _, target -> "add-" + target.id }) { _, target ->
++                    Card(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .padding(horizontal = 16.dp, vertical = 4.dp),
++                        colors = CardDefaults.cardColors(
++                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
++                        ),
++                    ) {
++                        Row(
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
++                            verticalAlignment = Alignment.CenterVertically,
++                        ) {
++                            Text(
++                                text = target.title,
++                                style = MaterialTheme.typography.bodyLarge,
++                                modifier = Modifier.weight(1f),
++                            )
++                            if (targets.size < UralServiceCheckConfig.MAX_TARGETS) {
++                                IconButton(onClick = { update(targets + target) }) {
++                                    Icon(
++                                        painter = painterResource(R.drawable.ic_add_24dp),
++                                        contentDescription = stringResource(R.string.service_check_add_own),
++                                    )
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++            item(key = "add_custom") {
++                TextButton(
++                    onClick = { showAddDialog = true },
++                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
++                ) {
++                    Text(stringResource(R.string.service_check_add_own))
++                }
++            }
++            item(key = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
++        }
++    }
++
++    if (showAddDialog) {
++        AddCustomServiceDialog(
++            onDismiss = { showAddDialog = false },
++            onConfirm = { title, url ->
++                if (targets.size < UralServiceCheckConfig.MAX_TARGETS) {
++                    update(
++                        targets + UralServiceTarget(
++                            id = UralServiceCheckConfig.newCustomId(),
++                            title = title.trim().take(40),
++                            url = UralServiceCheckConfig.normalizeUrl(url),
++                        )
++                    )
++                }
++                showAddDialog = false
++            },
++        )
++    }
++}
++
++@Composable
++private fun ServiceSettingsRow(
++    target: UralServiceTarget,
++    canMoveUp: Boolean,
++    canMoveDown: Boolean,
++    onMoveUp: () -> Unit,
++    onMoveDown: () -> Unit,
++    onRemove: () -> Unit,
++) {
++    Card(
++        modifier = Modifier
++            .fillMaxWidth()
++            .padding(horizontal = 16.dp, vertical = 4.dp),
++        colors = CardDefaults.cardColors(
++            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
++        ),
++    ) {
++        Row(
++            modifier = Modifier
++                .fillMaxWidth()
++                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Column(modifier = Modifier.weight(1f)) {
++                Text(
++                    text = target.title,
++                    style = MaterialTheme.typography.bodyLarge,
++                    maxLines = 1,
++                    overflow = TextOverflow.Ellipsis,
++                )
++                Text(
++                    text = target.url,
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    maxLines = 1,
++                    overflow = TextOverflow.Ellipsis,
++                )
++            }
++            IconButton(onClick = onMoveUp, enabled = canMoveUp) {
++                Text("↑", style = MaterialTheme.typography.titleMedium)
++            }
++            IconButton(onClick = onMoveDown, enabled = canMoveDown) {
++                Text("↓", style = MaterialTheme.typography.titleMedium)
++            }
++            IconButton(onClick = onRemove) {
++                Icon(
++                    painter = painterResource(R.drawable.ic_delete_24dp),
++                    contentDescription = stringResource(R.string.service_check_remove),
++                )
++            }
++        }
++    }
++}
++
++@Composable
++private fun AddCustomServiceDialog(
++    onDismiss: () -> Unit,
++    onConfirm: (String, String) -> Unit,
++) {
++    var title by remember { mutableStateOf("") }
++    var url by remember { mutableStateOf("") }
++    var error by remember { mutableStateOf(false) }
++    AlertDialog(
++        onDismissRequest = onDismiss,
++        title = { Text(stringResource(R.string.service_check_custom_title)) },
++        text = {
++            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                OutlinedTextField(
++                    value = title,
++                    onValueChange = { title = it; error = false },
++                    label = { Text(stringResource(R.string.service_check_custom_name)) },
++                    singleLine = true,
++                )
++                OutlinedTextField(
++                    value = url,
++                    onValueChange = { url = it; error = false },
++                    label = { Text(stringResource(R.string.service_check_custom_url)) },
++                    singleLine = true,
++                )
++                if (error) {
++                    Text(
++                        text = stringResource(R.string.service_check_custom_bad),
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.error,
++                    )
++                }
++            }
++        },
++        confirmButton = {
++            TextButton(onClick = {
++                val normalized = UralServiceCheckConfig.normalizeUrl(url)
++                if (title.isBlank() || !UralServiceCheckConfig.isValidUrl(normalized)) {
++                    error = true
++                } else {
++                    onConfirm(title, normalized)
++                }
++            }) {
++                Text(stringResource(R.string.acc_save))
++            }
++        },
++        dismissButton = {
++            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
++        },
++    )
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckViewModel.kt
+index 4d25d17..c2ccd43 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServiceCheckViewModel.kt
+@@ -8,6 +8,7 @@ import com.v2ray.ang.core.CoreNativeManager
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SpeedtestManager
+ import com.v2ray.ang.handler.UralServiceCheck
++import com.v2ray.ang.handler.UralServiceCheckConfig
+ import com.v2ray.ang.handler.UralServiceCheckResult
+ import com.v2ray.ang.ui.base.BaseViewModel
+ import com.v2ray.ang.util.LogUtil
+@@ -31,6 +32,8 @@ data class UralServiceCheckUiState(
+     val dnsOk: Boolean? = null,
+     val dnsMs: Long? = null,
+     val results: List<UralServiceCheckResult> = emptyList(),
++    val checkedCount: Int = 0,
++    val totalCount: Int = 0,
+     val configError: Boolean = false,
+ )
+ 
+@@ -69,10 +72,12 @@ class UralServiceCheckViewModel(application: Application) : BaseViewModel(applic
+         }
+         val sequence = ++checkSequence
+         checkJob?.cancel()
++        val targets = UralServiceCheckConfig.loadTargets()
+         _state.value = UralServiceCheckUiState(
+             serverGuid = guid,
+             serverName = name,
+             checking = true,
++            totalCount = targets.size,
+         )
+         checkJob = viewModelScope.launch {
+             launch {
+@@ -89,12 +94,17 @@ class UralServiceCheckViewModel(application: Application) : BaseViewModel(applic
+                     }
+                 }
+             }
+-            val ok = withContext(Dispatchers.IO) {
++            val ok = if (targets.isEmpty()) {
++                true
++            } else withContext(Dispatchers.IO) {
+                 try {
+                     CoreNativeManager.initCoreEnv(app)
+-                    UralServiceCheck.check(app, guid) { result ->
++                    UralServiceCheck.check(app, guid, targets) { result ->
+                         if (sequence == checkSequence) {
+-                            _state.update { it.copy(results = it.results + result) }
++                            _state.update {
++                                val updated = it.results + result
++                                it.copy(results = updated, checkedCount = updated.size)
++                            }
+                         }
+                     }
+                 } catch (e: Exception) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index 9597c98..e1e52ba 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.AlertDialog
+ import androidx.compose.material3.ExperimentalMaterial3Api
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+@@ -152,6 +154,11 @@ class SettingsActivity : BaseComponentActivity() {
+             onSystemVpnSettingsClicked = ::openSystemVpnSettings,
+             onBatteryOptimizationClicked = ::openBatteryOptimizationSettings,
+             onNotificationsClicked = ::openNotificationSettings,
++            onResetSettings = {
++                viewModel.resetSettings()
++                android.widget.Toast.makeText(this, R.string.settings_reset_done, android.widget.Toast.LENGTH_SHORT).show()
++                recreate()
++            },
+         )
+     }
+ }
+@@ -168,11 +175,13 @@ fun SettingsScreen(
+     onSystemVpnSettingsClicked: () -> Unit,
+     onBatteryOptimizationClicked: () -> Unit,
+     onNotificationsClicked: () -> Unit = {},
++    onResetSettings: () -> Unit = {},
+ ) {
+     val scrollState = rememberScrollState()
+     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+     val systemVpnSettingsAvailable by viewModel.systemVpnSettingsAvailable.collectAsStateWithLifecycle()
+     var uiSettingsExpanded by rememberSaveable { mutableStateOf(true) }
++    var showResetDialog by remember { mutableStateOf(false) }
+     var vpnSettingsExpanded by rememberSaveable { mutableStateOf(true) }
+     var notificationsSettingsExpanded by rememberSaveable { mutableStateOf(true) }
+     var privacySettingsExpanded by rememberSaveable { mutableStateOf(true) }
+@@ -228,7 +237,6 @@ fun SettingsScreen(
+     var socksEnableUdp by rememberMmkvBool(AppConfig.PREF_SOCKS_ENABLE_UDP, AppConfig.DEFAULT_SOCKS_ENABLE_UDP)
+     var proxySharing by rememberMmkvBool(AppConfig.PREF_PROXY_SHARING, false)
+ 
+-    var speedEnabled by rememberMmkvBool(AppConfig.PREF_SPEED_ENABLED, false)
+     var confirmRemove by rememberMmkvBool(AppConfig.PREF_CONFIRM_REMOVE, false)
+     var doubleColumnDisplay by rememberMmkvBool(AppConfig.PREF_DOUBLE_COLUMN_DISPLAY, false)
+     var language by remember {
+@@ -256,6 +264,7 @@ fun SettingsScreen(
+     var outboundResolveMethod by rememberMmkvString(AppConfig.PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD, AppConfig.DEFAULT_OUTBOUND_DOMAIN_RESOLVE_METHOD)
+ 
+     var isBooted by rememberMmkvBool(AppConfig.PREF_IS_BOOTED, false)
++    var renewOnFail by rememberMmkvBool(AppConfig.PREF_URALVPN_RENEW_ON_FAIL, true)
+     var delayTestUrl by rememberMmkvString(AppConfig.PREF_DELAY_TEST_URL, "")
+     var realPingConcurrency by rememberMmkvString(AppConfig.PREF_REAL_PING_CONCURRENCY, "16")
+     var ipApiUrl by rememberMmkvString(AppConfig.PREF_IP_API_URL, "")
+@@ -390,6 +399,12 @@ fun SettingsScreen(
+                     checked = isBooted,
+                     onCheckedChange = { isBooted = it }
+                 )
++                SettingsSwitchItem(
++                    title = stringResource(R.string.title_pref_renew_on_fail),
++                    summary = stringResource(R.string.summary_pref_renew_on_fail),
++                    checked = renewOnFail,
++                    onCheckedChange = { renewOnFail = it }
++                )
+                 SettingsSwitchItem(
+                     title = stringResource(R.string.title_pref_warp),
+                     summary = stringResource(
+@@ -464,12 +479,6 @@ fun SettingsScreen(
+                 onExpandedChange = { notificationsSettingsExpanded = it }
+             )
+             if (notificationsSettingsExpanded) {
+-                SettingsSwitchItem(
+-                    title = stringResource(R.string.title_pref_speed_enabled),
+-                    summary = stringResource(R.string.summary_pref_speed_enabled),
+-                    checked = speedEnabled,
+-                    onCheckedChange = { speedEnabled = it }
+-                )
+                 SettingsMenuItem(
+                     title = stringResource(R.string.title_system_notifications),
+                     onClick = onNotificationsClicked
+@@ -590,6 +599,11 @@ fun SettingsScreen(
+                 }
+             }
+ 
++            SettingsMenuItem(
++                title = stringResource(R.string.settings_reset),
++                subtitle = stringResource(R.string.settings_reset_summary),
++                onClick = { showResetDialog = true }
++            )
+             SettingsMenuItem(
+                 title = stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
+                 onClick = {
+@@ -604,4 +618,25 @@ fun SettingsScreen(
+             NavigationBarsSpacer()
+         }
+     }
++
++    if (showResetDialog) {
++        AlertDialog(
++            onDismissRequest = { showResetDialog = false },
++            title = { Text(stringResource(R.string.settings_reset_title)) },
++            text = { Text(stringResource(R.string.settings_reset_text)) },
++            confirmButton = {
++                TextButton(onClick = {
++                    showResetDialog = false
++                    onResetSettings()
++                }) {
++                    Text(stringResource(R.string.settings_reset))
++                }
++            },
++            dismissButton = {
++                TextButton(onClick = { showResetDialog = false }) {
++                    Text(stringResource(R.string.action_cancel))
++                }
++            },
++        )
++    }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+index 6e853ba..048ec71 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+@@ -13,6 +13,8 @@ import com.v2ray.ang.handler.AlwaysOnVpn
+ import com.v2ray.ang.handler.AlwaysOnVpnState
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsChangeManager
++import com.v2ray.ang.handler.SettingsManager
++import com.v2ray.ang.handler.UralSettingsReset
+ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.root.RootManager
+ import com.v2ray.ang.ui.base.BaseViewModel
+@@ -107,6 +109,15 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
+             ?: getString(R.string.warp_error_unknown)
+     }
+ 
++    /** Resets user settings to defaults, keeping subscriptions, servers, routes and HWID. */
++    fun resetSettings(): Int {
++        val removed = UralSettingsReset.reset()
++        SettingsManager.initApp(getApplication())
++        SettingsChangeManager.makeRestartService()
++        SettingsChangeManager.makeSetupGroupTab()
++        return removed
++    }
++
+     /** Persists the developer simulation switch; the core applies it when the config is rebuilt. */
+     fun setSimulateBlock(enabled: Boolean) {
+         MmkvManager.encodeSettings(AppConfig.PREF_SIMULATE_BLOCK, enabled)
+diff --git a/V2rayNG/app/src/main/res/drawable/ic_pause_24dp.xml b/V2rayNG/app/src/main/res/drawable/ic_pause_24dp.xml
+new file mode 100644
+index 0000000..08e55f7
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/drawable/ic_pause_24dp.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M6,19h4V5H6v14zM14,5v14h4V5h-4z" />
++</vector>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index cde13dd..2bc773e 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -17,7 +17,7 @@
+     <string name="notification_channel_service">Служба UralVPN</string>
+     <string name="notification_channel_subscription_updates">Обновления подписок</string>
+     <string name="notification_channel_connection_checks">Проверки соединения</string>
+-    <string name="notification_action_stop_v2ray">Остановить</string>
++    <string name="notification_action_stop_v2ray">Отключить</string>
+     <string name="toast_permission_denied">Разрешение не получено</string>
+     <string name="toast_permission_denied_notification">Разрешение на отображение уведомлений не получено</string>
+     <string name="notification_action_more">Ещё…</string>
+@@ -742,7 +742,7 @@
+     <string name="summary_ural_fakedns">Мгновенные ответы DNS. Если какое-то приложение работает некорректно, выключите.</string>
+     <string name="menu_service_check">Проверка соединения</string>
+     <string name="service_check_title">Проверка соединения</string>
+-    <string name="service_check_intro">Проверяет VPN, выходной IP, DNS и доступность ChatGPT, Claude и Gemini через выбранный сервер.</string>
++    <string name="service_check_intro">Проверяет VPN, выходной IP, DNS и выбранные сервисы через выбранный сервер.</string>
+     <string name="service_check_server">Сервер: %1$s</string>
+     <string name="service_check_unknown_server">Выбранный сервер</string>
+     <string name="service_check_no_server">Сначала выберите сервер</string>
+@@ -899,4 +899,34 @@
+     <string name="connection_dns_unknown">DNS: не проверялся</string>
+     <string name="sub_info_cdn_compact">Мобильный: %1$s / %2$s</string>
+     <string name="toast_app_rules_unavailable">Правила приложений работают только со встроенным Xray TUN (Android 10+) или root-доступом</string>
++    <string name="notification_pause_15">Пауза 15 мин</string>
++    <string name="notification_pause_60">Пауза 1 час</string>
++    <string name="notification_connected">Подключено</string>
++    <string name="notification_ping">пинг %1$d мс</string>
++    <string name="notification_traffic_totals">Принято %1$s · отдано %2$s</string>
++    <string name="notification_paused_title">VPN на паузе</string>
++    <string name="notification_paused_until">Включится в %1$s</string>
++    <string name="notification_action_resume_now">Включить сейчас</string>
++    <string name="service_check_progress">Проверено %1$d из %2$d</string>
++    <string name="service_check_settings">Сервисы для проверки</string>
++    <string name="service_check_selected">Выбрано</string>
++    <string name="service_check_available_title">Можно добавить</string>
++    <string name="service_check_services_hint">Отметьте сервисы, которые проверять через выбранный сервер. Свой сервис проверяется по адресу.</string>
++    <string name="service_check_add_own">Добавить свой сервис</string>
++    <string name="service_check_remove">Удалить</string>
++    <string name="service_check_custom_title">Свой сервис</string>
++    <string name="service_check_custom_name">Название</string>
++    <string name="service_check_custom_url">Адрес сайта, например example.com</string>
++    <string name="service_check_custom_bad">Укажите название и адрес http:// или https://</string>
++    <string name="service_check_none">Сервисы не выбраны — добавьте их в настройках проверки.</string>
++    <string name="sub_expiry_less_hour">Подписка закончится меньше чем через час</string>
++    <string name="sub_expiry_tomorrow">Подписка закончится завтра</string>
++    <string name="title_pref_renew_on_fail">Обновлять при сбое</string>
++    <string name="summary_pref_renew_on_fail">Если сервер не отвечает, взять его новые настройки из подписки</string>
++    <string name="toast_subscription_renewed">Серверы подписки обновлены</string>
++    <string name="settings_reset">Сбросить настройки</string>
++    <string name="settings_reset_summary">Вернуть значения по умолчанию. Подписки, серверы, правила и HWID останутся.</string>
++    <string name="settings_reset_title">Сбросить настройки?</string>
++    <string name="settings_reset_text">Настройки станут такими, как после установки. Подписки, серверы, правила и HWID останутся.</string>
++    <string name="settings_reset_done">Настройки сброшены</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 1284701..468e2d5 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -17,7 +17,7 @@
+     <string name="notification_channel_service">UralVPN service</string>
+     <string name="notification_channel_subscription_updates">Subscription updates</string>
+     <string name="notification_channel_connection_checks">Connection checks</string>
+-    <string name="notification_action_stop_v2ray">Stop</string>
++    <string name="notification_action_stop_v2ray">Disconnect</string>
+     <string name="toast_permission_denied">Permission denied</string>
+     <string name="toast_permission_denied_notification">Notification permission denied</string>
+     <string name="notification_action_more">Tap for more</string>
+@@ -736,7 +736,7 @@
+     <string name="summary_ural_fakedns">Instant DNS answers. Turn it off if some app misbehaves.</string>
+     <string name="menu_service_check">Connection check</string>
+     <string name="service_check_title">Connection check</string>
+-    <string name="service_check_intro">Checks VPN, exit IP, DNS and ChatGPT, Claude and Gemini availability through the selected server.</string>
++    <string name="service_check_intro">Checks VPN, exit IP, DNS and the selected services through the selected server.</string>
+     <string name="service_check_server">Server: %1$s</string>
+     <string name="service_check_unknown_server">Selected server</string>
+     <string name="service_check_no_server">Select a server first</string>
+@@ -893,4 +893,34 @@
+     <string name="connection_dns_unknown">DNS: not checked</string>
+     <string name="sub_info_cdn_compact">Mobile: %1$s / %2$s</string>
+     <string name="toast_app_rules_unavailable">App rules require the built-in Xray TUN (Android 10+) or root access</string>
++    <string name="notification_pause_15">Pause 15 min</string>
++    <string name="notification_pause_60">Pause 1 hour</string>
++    <string name="notification_connected">Connected</string>
++    <string name="notification_ping">ping %1$d ms</string>
++    <string name="notification_traffic_totals">Received %1$s · sent %2$s</string>
++    <string name="notification_paused_title">VPN paused</string>
++    <string name="notification_paused_until">Resumes at %1$s</string>
++    <string name="notification_action_resume_now">Resume now</string>
++    <string name="service_check_progress">Checked %1$d of %2$d</string>
++    <string name="service_check_settings">Services to check</string>
++    <string name="service_check_selected">Selected</string>
++    <string name="service_check_available_title">Available to add</string>
++    <string name="service_check_services_hint">Choose which services to probe through the selected server. Custom services are checked by URL.</string>
++    <string name="service_check_add_own">Add custom service</string>
++    <string name="service_check_remove">Remove</string>
++    <string name="service_check_custom_title">Custom service</string>
++    <string name="service_check_custom_name">Name</string>
++    <string name="service_check_custom_url">Site address, e.g. example.com</string>
++    <string name="service_check_custom_bad">Enter a name and an http:// or https:// address</string>
++    <string name="service_check_none">No services selected — add them in check settings.</string>
++    <string name="sub_expiry_less_hour">Subscription ends in less than an hour</string>
++    <string name="sub_expiry_tomorrow">Subscription ends tomorrow</string>
++    <string name="title_pref_renew_on_fail">Refresh on failure</string>
++    <string name="summary_pref_renew_on_fail">If the server does not respond, fetch its fresh settings from the subscription</string>
++    <string name="toast_subscription_renewed">Subscription servers refreshed</string>
++    <string name="settings_reset">Reset settings</string>
++    <string name="settings_reset_summary">Restore defaults. Subscriptions, servers, rules and HWID stay.</string>
++    <string name="settings_reset_title">Reset settings?</string>
++    <string name="settings_reset_text">Settings will return to their defaults. Subscriptions, servers, rules and HWID will stay.</string>
++    <string name="settings_reset_done">Settings reset</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServiceCheckConfigTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServiceCheckConfigTest.kt
+new file mode 100644
+index 0000000..c4cf4d3
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServiceCheckConfigTest.kt
+@@ -0,0 +1,47 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralServiceCheckConfigTest {
++    @Test
++    fun defaultsIncludeCoreServices() {
++        val defaults = UralServiceCheckConfig.defaultTargets()
++        assertTrue(defaults.any { it.id == "chatgpt" })
++        assertTrue(defaults.any { it.id == "claude" })
++        assertTrue(defaults.any { it.id == "youtube" })
++        assertFalse(defaults.any { it.id == "netflix" })
++    }
++
++    @Test
++    fun roundTripsBuiltInAndCustomTargets() {
++        val targets = listOf(
++            UralServiceCheckConfig.builtIn("chatgpt")!!,
++            UralServiceTarget("custom-abc", "Мой сайт", "https://example.com/"),
++            UralServiceCheckConfig.builtIn("youtube")!!,
++        )
++        val restored = UralServiceCheckConfig.parseTargets(UralServiceCheckConfig.serializeTargets(targets))
++        assertEquals(targets, restored)
++    }
++
++    @Test
++    fun skipsUnknownAndInvalidEntries() {
++        val raw = """{"targets":[{"id":"chatgpt"},{"id":"custom-1","title":"Bad","url":"ftp://x"},{"id":"custom-2","title":"","url":"https://a.b"},{"id":"custom-3","title":"Good","url":"https://a.b"}]}"""
++        val restored = UralServiceCheckConfig.parseTargets(raw)
++        assertEquals(2, restored.size)
++        assertEquals("chatgpt", restored[0].id)
++        assertEquals("Good", restored[1].title)
++    }
++
++    @Test
++    fun validatesAndNormalizesUrls() {
++        assertTrue(UralServiceCheckConfig.isValidUrl("https://example.com"))
++        assertTrue(UralServiceCheckConfig.isValidUrl("http://example.com/path"))
++        assertFalse(UralServiceCheckConfig.isValidUrl("example.com"))
++        assertFalse(UralServiceCheckConfig.isValidUrl("https://"))
++        assertEquals("https://example.com", UralServiceCheckConfig.normalizeUrl("example.com"))
++        assertEquals("http://example.com", UralServiceCheckConfig.normalizeUrl(" http://example.com "))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSettingsResetTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSettingsResetTest.kt
+new file mode 100644
+index 0000000..4c31ec9
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSettingsResetTest.kt
+@@ -0,0 +1,31 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.AppConfig
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralSettingsResetTest {
++    @Test
++    fun keepsHwidServerRoutesAndRuntimeKeys() {
++        assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_HWID))
++        assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_URALVPN_DIRECT_DOMAINS))
++        assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_URALVPN_PROXY_DOMAINS))
++        assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_ROUTING_RULESET))
++        assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_URALVPN_SUBSCRIPTION_DNS_PREFIX + "abc"))
++        assertTrue(UralSettingsReset.shouldKeep("pref_uralvpn_subscription_rule_action_block"))
++        assertTrue(UralSettingsReset.shouldKeep("pref_uralvpn_happ_profiles"))
++        assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_CORE_RUNNING))
++        assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_URALVPN_PAUSE_UNTIL))
++    }
++
++    @Test
++    fun clearsOrdinarySettings() {
++        assertFalse(UralSettingsReset.shouldKeep(AppConfig.PREF_LANGUAGE))
++        assertFalse(UralSettingsReset.shouldKeep(AppConfig.PREF_KILL_SWITCH))
++        assertFalse(UralSettingsReset.shouldKeep(AppConfig.PREF_UI_THEME))
++        assertFalse(UralSettingsReset.shouldKeep(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED))
++        assertFalse(UralSettingsReset.shouldKeep(AppConfig.PREF_IS_BOOTED))
++        assertFalse(UralSettingsReset.shouldKeep("pref_uralvpn_smart_select_enabled"))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionExpiryWarningTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionExpiryWarningTest.kt
+new file mode 100644
+index 0000000..5eae183
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/SubscriptionExpiryWarningTest.kt
+@@ -0,0 +1,39 @@
++package com.v2ray.ang.ui.main
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++import java.util.Calendar
++
++class SubscriptionExpiryWarningTest {
++    private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int = 0): Long =
++        Calendar.getInstance().apply {
++            set(year, month - 1, day, hour, minute, 0)
++            set(Calendar.MILLISECOND, 0)
++        }.timeInMillis
++
++    @Test
++    fun warnsWithinAnHour() {
++        val now = at(2026, 12, 28, 10)
++        assertEquals(SubscriptionExpiryWarning.LESS_THAN_HOUR, expiryWarningFor(now + 30 * 60_000L, now))
++        assertEquals(SubscriptionExpiryWarning.LESS_THAN_HOUR, expiryWarningFor(now + 60 * 60_000L, now))
++        assertNull(expiryWarningFor(now, now))
++        assertNull(expiryWarningFor(now - 1000L, now))
++    }
++
++    @Test
++    fun warnsOnlyForTomorrow() {
++        val now = at(2026, 12, 28, 10)
++        assertEquals(SubscriptionExpiryWarning.TOMORROW, expiryWarningFor(at(2026, 12, 29, 12), now))
++        assertEquals(SubscriptionExpiryWarning.TOMORROW, expiryWarningFor(at(2026, 12, 29, 0, 5), now))
++        assertNull(expiryWarningFor(at(2026, 12, 28, 23), now))
++        assertNull(expiryWarningFor(at(2026, 12, 30, 0, 5), now))
++    }
++
++    @Test
++    fun noWarningForLongSubscriptions() {
++        val now = at(2026, 12, 28, 10)
++        assertNull(expiryWarningFor(at(2027, 1, 5, 10), now))
++        assertNull(expiryWarningFor(at(2027, 12, 28, 10), now))
++    }
++}
