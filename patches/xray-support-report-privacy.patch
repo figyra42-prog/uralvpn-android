@@ -1,0 +1,105 @@
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSupportReport.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSupportReport.kt
+@@ -5,8 +5,11 @@
+ import android.os.Build
+ import com.v2ray.ang.BuildConfig
+ 
+-/** UralVPN: ready-to-send support report with app, device, crash and optional log. */
++/** UralVPN: a bounded, redacted report prepared locally before the share chooser. */
+ object UralSupportReport {
++    private const val MAX_REPORT_CHARS = 12000
++    private const val MAX_SECTION_CHARS = 4000
++
+     fun build(
+         context: Context,
+         extra: String? = null,
+@@ -16,35 +19,34 @@
+         appendLine(
+             "Устройство: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
+         )
+-        val selectedGuid = runCatching { MmkvManager.getSelectServer() }.getOrNull()
+-        val profile = selectedGuid?.let {
+-            runCatching { MmkvManager.decodeServerConfig(it) }.getOrNull()
+-        }
+-        if (profile != null) {
+-            appendLine("Локация: ${profile.remarks} (${profile.server.orEmpty()})")
+-        }
+-        if (!extra.isNullOrBlank()) {
+-            appendLine()
+-            appendLine(extra.trim())
+-        }
+-        val crash = UralCrashLog.read(context)
+-        if (!crash.isNullOrBlank()) {
+-            appendLine()
+-            appendLine("=== Последняя ошибка ===")
+-            appendLine(crash.trim())
+-        }
+-        if (!logcat.isNullOrBlank()) {
+-            appendLine()
+-            appendLine("=== Журнал ===")
+-            appendLine(logcat.trim())
+-        }
+-    }.trimEnd()
++        // Do not include the selected profile or its endpoint in a support report.
++        appendSection("Диагностика", extra)
++        appendSection("Последняя ошибка", UralCrashLog.read(context))
++        appendSection("Журнал", logcat)
++    }.trimEnd().take(MAX_REPORT_CHARS)
++
++    private fun StringBuilder.appendSection(title: String, value: String?) {
++        val clean = redact(value).take(MAX_SECTION_CHARS)
++        if (clean.isBlank()) return
++        appendLine()
++        appendLine("=== $title ===")
++        appendLine(clean)
++    }
++
++    /** Removes endpoints, IPs, UUIDs and local paths before any external share. */
++    internal fun redact(value: String?): String = value.orEmpty()
++        .replace(Regex("""(?i)\bhttps?://[^\s]+"""), "<redacted-url>")
++        .replace(Regex("""\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"""), "<redacted-ip>")
++        .replace(Regex("""(?i)\b[0-9a-f]{8}-[0-9a-f-]{27,36}\b"""), "<redacted-id>")
++        .replace(Regex("""/data/(?:user/)?[^\s]+"""), "<redacted-path>")
++        .trim()
+ 
+     fun share(context: Context, text: String) {
++        val safeText = redact(text).take(MAX_REPORT_CHARS)
+         val intent = Intent(Intent.ACTION_SEND).apply {
+             type = "text/plain"
+             putExtra(Intent.EXTRA_SUBJECT, "UralVPN: отчёт для поддержки")
+-            putExtra(Intent.EXTRA_TEXT, text)
++            putExtra(Intent.EXTRA_TEXT, safeText)
+         }
+         val chooser = Intent.createChooser(intent, "Отправить в поддержку").apply {
+             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSupportReportPrivacyTest.kt
+@@ -0,0 +1,28 @@
++package com.v2ray.ang.handler
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralSupportReportPrivacyTest {
++    @Test
++    fun redactsNetworkIdentifiersAndPaths() {
++        val clean = UralSupportReport.redact(
++            "https://example.test/path 192.0.2.10:443 " +
++                "12345678-1234-1234-1234-123456789abc /data/user/0/app/files/log.txt"
++        )
++        assertFalse(clean.contains("example.test"))
++        assertFalse(clean.contains("192.0.2.10"))
++        assertFalse(clean.contains("12345678-1234-1234-1234-123456789abc"))
++        assertFalse(clean.contains("/data/user/0"))
++        assertTrue(clean.contains("<redacted-url>"))
++        assertTrue(clean.contains("<redacted-ip>"))
++    }
++
++    @Test
++    fun redactionPreservesOrdinaryDiagnostics() {
++        val clean = UralSupportReport.redact("timeout while connecting to proxy")
++        assertTrue(clean.contains("timeout"))
++        assertTrue(clean.contains("proxy"))
++    }
++}
