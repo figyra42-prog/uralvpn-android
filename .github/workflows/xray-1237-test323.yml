@@ -3,7 +3,7 @@ on:
   push:
     branches: [fix/1.2.37-support-report-privacy]
 permissions:
-  contents: write
+  contents: read
   actions: read
 jobs:
   delivery:
@@ -29,6 +29,31 @@ jobs:
         run: sha256sum -c SHA256SUMS.txt
       - name: Save verified files in an unpublished draft
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.XRAY_REPO_PAT }}
         run: |
-          gh release create v0.0.0-test323 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "UralVPN 1.2.37 test323" --notes "Тестовая сборка: защита и предпросмотр отчёта поддержки, строгая проверка открытия экранов." delivery/UralVPN-arm64-v8a.apk delivery/UralVPN-universal.apk delivery/SFA-version-metadata.json delivery/SHA256SUMS.txt
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          test "$(gh api repos/$GITHUB_REPOSITORY --jq '.permissions.push')" = true
+          if gh release view v0.0.0-test323 --repo "$GITHUB_REPOSITORY" --json isDraft > existing-draft.json 2>/dev/null; then
+            test "$(python3 -c 'import json; print(str(json.load(open("existing-draft.json"))["isDraft"]).lower())')" = true
+            echo "Existing private draft preserved."
+          else
+            gh release create v0.0.0-test323 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "UralVPN 1.2.37 test323" --notes "Тестовая сборка: защита и предпросмотр отчёта поддержки, строгая проверка открытия экранов." delivery/UralVPN-arm64-v8a.apk delivery/UralVPN-universal.apk delivery/SFA-version-metadata.json delivery/SHA256SUMS.txt
+          fi
+          gh release view v0.0.0-test323 --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url > verified-draft.json
+          python3 - <<'PY'
+          import json
+          draft = json.load(open("verified-draft.json"))
+          expected = {
+              "UralVPN-arm64-v8a.apk": 39291688,
+              "UralVPN-universal.apk": 79750892,
+              "SFA-version-metadata.json": 25,
+          }
+          assert draft["isDraft"] is True
+          assets = {asset["name"]: asset for asset in draft["assets"]}
+          assert set(assets) == set(expected) | {"SHA256SUMS.txt"}
+          for name, size in expected.items():
+              assert assets[name]["size"] == size, (name, assets[name]["size"])
+          print(draft["url"])
+          print("Verified private draft with both APKs, metadata, and checksums.")
+          PY
