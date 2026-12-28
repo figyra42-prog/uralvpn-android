@@ -3,18 +3,21 @@ set -euo pipefail
 
 cd "$GITHUB_WORKSPACE"
 package=app.uralvpn.next
+baseline_tag=${BASELINE_TAG:-v1.2.36}
+baseline_code=${BASELINE_VERSION_CODE:-4001320}
+target_code=${TARGET_VERSION_CODE:-4001322}
 mkdir -p baseline
-curl -fsSL --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.2.36/UralVPN-universal.apk" -o baseline/UralVPN-universal.apk
+curl -fsSL --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/download/$baseline_tag/UralVPN-universal.apk" -o baseline/UralVPN-universal.apk
 adb install baseline/UralVPN-universal.apk
 before=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001320 ' <<<"$before"
+grep -Fq "versionCode=$baseline_code " <<<"$before"
 install_time=$(sed -n 's/^ *firstInstallTime=//p' <<<"$before" | head -1)
 test -n "$install_time"
 adb install -r delivery/UralVPN-universal.apk
 after=$(adb shell dumpsys package "$package" | tr -d '\r')
-grep -Fq 'versionCode=4001322 ' <<<"$after"
+grep -Fq "versionCode=$target_code " <<<"$after"
 grep -Fq "firstInstallTime=$install_time" <<<"$after"
-echo 'Android accepted 1.2.37 (4001322) as an in-place update of 1.2.36.'
+echo "Android accepted $target_code as an in-place update of $baseline_code."
 
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS || true
 adb logcat -c
@@ -87,3 +90,4 @@ open_screen ui.AboutActivity about
 open_screen ui.checkupdate.CheckUpdateActivity check-update
 
 echo 'All tested screens resumed without crashes.'
+

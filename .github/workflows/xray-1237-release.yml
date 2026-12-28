@@ -641,6 +641,13 @@ jobs:
           git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-ux-test321.patch"
           git apply "$GITHUB_WORKSPACE/build/patches/xray-ux-test321.patch"
 
+      - name: Redact support reports and preview them before sending
+        working-directory: xray
+        run: |
+          git apply --check --whitespace=error "$GITHUB_WORKSPACE/build/patches/xray-support-report-privacy.patch"
+          git apply "$GITHUB_WORKSPACE/build/patches/xray-support-report-privacy.patch"
+          python3 "$GITHUB_WORKSPACE/build/scripts/test323/apply323.py" "$GITHUB_WORKSPACE/xray"
+
       - name: Setup Java
         uses: actions/setup-java@v6.1.0
         with:
@@ -658,6 +665,7 @@ jobs:
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
           chmod 755 gradlew
+          ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.handler.UralSupportReportPrivacyTest --tests com.v2ray.ang.ui.support.UralSupportReportViewModelTest --tests com.v2ray.ang.ui.main.ServerPingPresentation323Test
           ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.ui.main.MainSubscriptionInfoTest --tests com.v2ray.ang.ui.main.MainHintPositionTest --tests com.v2ray.ang.ui.main.StartFailureMessageTest --tests com.v2ray.ang.core.ProfileValidationResultTest --tests com.v2ray.ang.ui.main.AutoPingPolicyTest --tests com.v2ray.ang.ui.main.MainGroupConnectionTest --tests com.v2ray.ang.ui.main.LocationFilterTest --tests com.v2ray.ang.ui.main.MainTestRequestsTest --tests com.v2ray.ang.core.HttpInboundTest --tests com.v2ray.ang.core.UserDnsRoutingRulesTest --tests com.v2ray.ang.fmt.ClashFmtTest --tests com.v2ray.ang.fmt.SingBoxFmtTest --tests com.v2ray.ang.fmt.WireguardConfTest --tests com.v2ray.ang.handler.UralRemoteRuleParserTest --tests com.v2ray.ang.handler.UralProfileDnsTest --tests com.v2ray.ang.handler.UralBinaryRuleParserTest --tests com.v2ray.ang.handler.UralSubscriptionRulesTest --tests com.v2ray.ang.handler.UralSubscriptionPrivacyTest --tests com.v2ray.ang.handler.UralSubscriptionDnsTest --tests com.v2ray.ang.handler.SubscriptionInfoParserTest --tests com.v2ray.ang.handler.UralRuleConflictsTest --tests com.v2ray.ang.handler.UralSmartSelectTest --tests com.v2ray.ang.handler.UralDeepLinkTest --tests com.v2ray.ang.service.PingQueuePolicyTest --tests com.v2ray.ang.handler.UralRefreshSchedulerTest --tests com.v2ray.ang.handler.UpdateCheckerManagerTest --tests com.v2ray.ang.handler.UralDirectDnsTest --tests com.v2ray.ang.core.SmartSwitchTransactionTest --tests com.v2ray.ang.receiver.WidgetLabelTest --tests com.v2ray.ang.handler.UralEndpointHostsTest --tests com.v2ray.ang.handler.UralDnsWireTest --tests com.v2ray.ang.handler.UralWarpTest --tests com.v2ray.ang.ui.main.AutopilotLocationTest --tests com.v2ray.ang.handler.UralActiveOutboundTrackerTest --tests com.v2ray.ang.handler.UralServiceCheckTest --tests com.v2ray.ang.handler.UralCrashLogTest --tests com.v2ray.ang.handler.UralCdnUsageTest --tests com.v2ray.ang.handler.UpdateCheckerCriticalTest
           ./gradlew :app:testPlaystoreDebugUnitTest --tests com.v2ray.ang.core.ProbeDnsPreservationTest --tests com.v2ray.ang.handler.UralEndpointHostsTest
           ./gradlew :app:testPlaystoreDebugUnitTest :app:compilePlaystoreDebugKotlin
@@ -835,3 +843,4 @@ jobs:
           name: UralVPN-1.2.37-release-notes
           path: ${{ runner.temp }}/uralvpn-release-notes.md
           retention-days: 7
+

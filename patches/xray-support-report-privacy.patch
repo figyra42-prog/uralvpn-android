@@ -1,26 +1,93 @@
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralReportPrivacy.kt
+@@ -0,0 +1,35 @@
++package com.v2ray.ang.handler
++
++/** Redaction belongs to report export; stored profiles and local logs stay intact. */
++internal object UralReportPrivacy {
++    const val MAX_REPORT_CHARS = 12000
++    const val MAX_SECTION_CHARS = 4000
++    private val rules = listOf(
++        Regex("""(?im)\b(?:proxy-authorization|authorization|cookie|set-cookie)\s*[:=][^\r\n]*""") to "<redacted-header>",
++        Regex("""(?i)\b(?:https?|vless|vmess|trojan|ssr?|socks5?|hysteria2?|hy2|tuic|wireguard|wg)://[^\s<>]+""") to "<redacted-url>",
++        Regex("""(?i)(["']?(?:access[_-]?token|refresh[_-]?token|token|password|passwd|secret|uuid|private[_-]?key|public[_-]?key|short[_-]?id|subscription[_-]?(?:url|key))["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]]+)""") to "$1<redacted-secret>",
++        Regex("""(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b""") to "<redacted-id>",
++        Regex("""(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?!\w)""") to "<redacted-ip>",
++        Regex("""/(?:data|storage|sdcard|mnt|home|root)/[^\s<>]+""") to "<redacted-path>",
++    )
++    private val ipv6 = Regex("""(?i)(?<![\w:])\[?(?:[0-9a-f]{0,4}:){2,}[0-9a-f:.%]*\]?(?::\d+)?""")
++    private val host = Regex("""(?i)\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}\b(?::\d+)?""")
++
++    fun redact(value: String?): String {
++        var clean = value.orEmpty()
++        for ((pattern, replacement) in rules) clean = pattern.replace(clean, replacement)
++        clean = ipv6.replace(clean) {
++            if (it.value.contains("::") || it.value.count { c -> c == ':' } >= 7) "<redacted-ip>" else it.value
++        }
++        clean = host.replace(clean) {
++            val name = it.value.substringBefore(':')
++            val source = name.endsWith(".kt") || name.endsWith(".java")
++            val stackClass = listOf("com.v2ray.", "android.", "androidx.", "kotlin.", "kotlinx.", "java.", "libv2ray.", "go.")
++                .any { prefix -> name.startsWith(prefix) } && name.any(Char::isUpperCase)
++            if (source || stackClass) it.value else "<redacted-host>"
++        }
++        return clean.trim()
++    }
++
++    fun forShare(value: String?): String = redact(value).take(MAX_REPORT_CHARS)
++}
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSupportReport.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSupportReport.kt
-@@ -5,8 +5,11 @@
+@@ -3,52 +3,45 @@
+ import android.content.Context
+ import android.content.Intent
  import android.os.Build
++import androidx.activity.ComponentActivity
++import androidx.lifecycle.lifecycleScope
  import com.v2ray.ang.BuildConfig
++import com.v2ray.ang.R
++import com.v2ray.ang.ui.support.UralSupportReportActivity
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
  
 -/** UralVPN: ready-to-send support report with app, device, crash and optional log. */
-+/** UralVPN: a bounded, redacted report prepared locally before the share chooser. */
++/** Builds reports off the UI thread and opens a local preview before sharing. */
  object UralSupportReport {
-+    private const val MAX_REPORT_CHARS = 12000
-+    private const val MAX_SECTION_CHARS = 4000
-+
-     fun build(
-         context: Context,
-         extra: String? = null,
-@@ -16,35 +19,34 @@
-         appendLine(
-             "Устройство: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
-         )
+-    fun build(
+-        context: Context,
+-        extra: String? = null,
+-        logcat: String? = null,
+-    ): String = buildString {
+-        appendLine("UralVPN ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+-        appendLine(
+-            "Устройство: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
+-        )
 -        val selectedGuid = runCatching { MmkvManager.getSelectServer() }.getOrNull()
 -        val profile = selectedGuid?.let {
 -            runCatching { MmkvManager.decodeServerConfig(it) }.getOrNull()
--        }
++    fun build(context: Context, extra: String? = null, logcat: String? = null): String =
++        UralReportPrivacy.forShare(buildString {
++            appendLine("UralVPN ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
++            appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
++            appendSection(context.getString(R.string.support_report_diagnostics), extra)
++            appendSection(context.getString(R.string.support_report_crash), UralCrashLog.read(context))
++            appendSection(context.getString(R.string.support_report_log), logcat)
++        })
++
++    private fun StringBuilder.appendSection(title: String, value: String?) {
++        val clean = UralReportPrivacy.redact(value).take(UralReportPrivacy.MAX_SECTION_CHARS)
++        if (clean.isBlank()) return
++        appendLine()
++        appendLine("=== $title ===")
++        appendLine(clean)
++    }
++
++    fun shareFrom(activity: ComponentActivity, extra: String? = null, logcat: String? = null) {
++        activity.lifecycleScope.launch {
++            val report = withContext(Dispatchers.IO) { build(activity, extra, logcat) }
++            share(activity, report)
+         }
 -        if (profile != null) {
 -            appendLine("Локация: ${profile.remarks} (${profile.server.orEmpty()})")
 -        }
@@ -40,66 +107,379 @@
 -            appendLine(logcat.trim())
 -        }
 -    }.trimEnd()
-+        // Do not include the selected profile or its endpoint in a support report.
-+        appendSection("Диагностика", extra)
-+        appendSection("Последняя ошибка", UralCrashLog.read(context))
-+        appendSection("Журнал", logcat)
-+    }.trimEnd().take(MAX_REPORT_CHARS)
-+
-+    private fun StringBuilder.appendSection(title: String, value: String?) {
-+        val clean = redact(value).take(MAX_SECTION_CHARS)
-+        if (clean.isBlank()) return
-+        appendLine()
-+        appendLine("=== $title ===")
-+        appendLine(clean)
 +    }
-+
-+    /** Removes endpoints, IPs, UUIDs and local paths before any external share. */
-+    internal fun redact(value: String?): String = value.orEmpty()
-+        .replace(Regex("""(?i)\bhttps?://[^\s]+"""), "<redacted-url>")
-+        .replace(Regex("""\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"""), "<redacted-ip>")
-+        .replace(Regex("""(?i)\b[0-9a-f]{8}-[0-9a-f-]{27,36}\b"""), "<redacted-id>")
-+        .replace(Regex("""/data/(?:user/)?[^\s]+"""), "<redacted-path>")
-+        .trim()
  
      fun share(context: Context, text: String) {
-+        val safeText = redact(text).take(MAX_REPORT_CHARS)
-         val intent = Intent(Intent.ACTION_SEND).apply {
-             type = "text/plain"
-             putExtra(Intent.EXTRA_SUBJECT, "UralVPN: отчёт для поддержки")
+-        val intent = Intent(Intent.ACTION_SEND).apply {
+-            type = "text/plain"
+-            putExtra(Intent.EXTRA_SUBJECT, "UralVPN: отчёт для поддержки")
 -            putExtra(Intent.EXTRA_TEXT, text)
-+            putExtra(Intent.EXTRA_TEXT, safeText)
-         }
-         val chooser = Intent.createChooser(intent, "Отправить в поддержку").apply {
-             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+-        }
+-        val chooser = Intent.createChooser(intent, "Отправить в поддержку").apply {
+-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+-        }
+-        context.startActivity(chooser)
++        val preview = Intent(context, UralSupportReportActivity::class.java)
++            .putExtra(UralSupportReportActivity.EXTRA_REPORT, text.take(UralReportPrivacy.MAX_REPORT_CHARS))
++        if (context !is android.app.Activity) preview.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++        context.startActivity(preview)
+     }
+ }
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/support/UralSupportReportActivity.kt
+@@ -0,0 +1,90 @@
++package com.v2ray.ang.ui.support
++
++import android.content.Intent
++import androidx.activity.viewModels
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.consumeWindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.imePadding
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import androidx.lifecycle.lifecycleScope
++import com.v2ray.ang.R
++import com.v2ray.ang.handler.UralReportPrivacy
++import com.v2ray.ang.ui.base.BaseComponentActivity
++import com.v2ray.ang.ui.compose.AppTopBar
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
++class UralSupportReportActivity : BaseComponentActivity() {
++    private val viewModel: UralSupportReportViewModel by viewModels()
++
++    override fun onCreate(savedInstanceState: android.os.Bundle?) {
++        super.onCreate(savedInstanceState)
++        viewModel.initialize(intent.getStringExtra(EXTRA_REPORT).orEmpty())
++    }
++
++    @Composable
++    override fun ScreenContent() {
++        val draft by viewModel.draft.collectAsStateWithLifecycle()
++        Scaffold(
++            contentWindowInsets = WindowInsets(0),
++            topBar = { AppTopBar(title = stringResource(R.string.support_report_title), onBackClick = { finish() }) },
++        ) { innerPadding ->
++            Column(
++                modifier = Modifier.fillMaxSize().padding(innerPadding)
++                    .consumeWindowInsets(innerPadding).imePadding()
++                    .verticalScroll(rememberScrollState()).padding(16.dp),
++                verticalArrangement = Arrangement.spacedBy(12.dp),
++            ) {
++                Text(stringResource(R.string.support_report_hint))
++                OutlinedTextField(
++                    value = draft,
++                    onValueChange = viewModel::update,
++                    label = { Text(stringResource(R.string.support_report_text)) },
++                    modifier = Modifier.fillMaxWidth(),
++                    minLines = 6,
++                    maxLines = 16,
++                )
++                TextButton(onClick = { sendReport() }, enabled = draft.isNotBlank()) {
++                    Text(stringResource(R.string.support_send_report))
++                }
++            }
++        }
++    }
++
++    private fun sendReport() {
++        val draft = viewModel.draft.value
++        lifecycleScope.launch {
++            // Recheck user edits before the external chooser.
++            val safe = withContext(Dispatchers.Default) { UralReportPrivacy.forShare(draft) }
++            if (safe.isBlank()) return@launch
++            viewModel.update(safe)
++            val send = Intent(Intent.ACTION_SEND).apply {
++                type = "text/plain"
++                putExtra(Intent.EXTRA_SUBJECT, getString(R.string.support_report_title))
++                putExtra(Intent.EXTRA_TEXT, safe)
++            }
++            startActivity(Intent.createChooser(send, getString(R.string.support_send_report)))
++        }
++    }
++
++    companion object {
++        const val EXTRA_REPORT = "uralvpn.support.report"
++    }
++}
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/support/UralSupportReportViewModel.kt
+@@ -0,0 +1,20 @@
++package com.v2ray.ang.ui.support
++
++import androidx.lifecycle.SavedStateHandle
++import androidx.lifecycle.ViewModel
++import com.v2ray.ang.handler.UralReportPrivacy
++
++/** The uncommitted report draft survives rotation without retaining an Activity. */
++class UralSupportReportViewModel(private val savedState: SavedStateHandle) : ViewModel() {
++    private var initialized = savedState.contains("report_draft")
++    val draft = savedState.getStateFlow("report_draft", "")
++
++    fun initialize(report: String) {
++        if (!initialized) update(report)
++    }
++
++    fun update(value: String) {
++        initialized = true
++        savedState["report_draft"] = value.take(UralReportPrivacy.MAX_REPORT_CHARS)
++    }
++}
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">Support report</string>
++    <string name="support_report_hint">Addresses and credentials are masked. Review and edit the report before sharing.</string>
++    <string name="support_report_text">Report text</string>
++    <string name="support_report_diagnostics">Diagnostics</string>
++    <string name="support_report_crash">Last error</string>
++    <string name="support_report_log">Log</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-ar/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">تقرير الدعم</string>
++    <string name="support_report_hint">تم إخفاء العناوين وبيانات الاعتماد. راجع التقرير وعدّله قبل مشاركته.</string>
++    <string name="support_report_text">نص التقرير</string>
++    <string name="support_report_diagnostics">التشخيص</string>
++    <string name="support_report_crash">آخر خطأ</string>
++    <string name="support_report_log">السجل</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-az/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">Dəstək hesabatı</string>
++    <string name="support_report_hint">Ünvanlar və məxfi məlumatlar gizlədilib. Paylaşmazdan əvvəl hesabatı yoxlayın və redaktə edin.</string>
++    <string name="support_report_text">Hesabat mətni</string>
++    <string name="support_report_diagnostics">Diaqnostika</string>
++    <string name="support_report_crash">Son xəta</string>
++    <string name="support_report_log">Jurnal</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-bn/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">সহায়তা প্রতিবেদন</string>
++    <string name="support_report_hint">ঠিকানা ও গোপন তথ্য আড়াল করা হয়েছে। শেয়ার করার আগে প্রতিবেদনটি দেখুন ও সম্পাদনা করুন।</string>
++    <string name="support_report_text">প্রতিবেদনের পাঠ্য</string>
++    <string name="support_report_diagnostics">পরীক্ষা</string>
++    <string name="support_report_crash">সর্বশেষ ত্রুটি</string>
++    <string name="support_report_log">লগ</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-bqi-rIR/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">گزارش پشتیبانی</string>
++    <string name="support_report_hint">نشونی‌ها و اطلاعات محرمانه پوشیده شدن. پیش از فرستادن، گزارش ره بررسی و ویرایش کنین.</string>
++    <string name="support_report_text">متن گزارش</string>
++    <string name="support_report_diagnostics">عیب‌یابی</string>
++    <string name="support_report_crash">آخرین خطا</string>
++    <string name="support_report_log">گزارش رویدادها</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-de/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">Supportbericht</string>
++    <string name="support_report_hint">Adressen und Zugangsdaten sind maskiert. Prüfen und bearbeiten Sie den Bericht vor dem Teilen.</string>
++    <string name="support_report_text">Berichtstext</string>
++    <string name="support_report_diagnostics">Diagnose</string>
++    <string name="support_report_crash">Letzter Fehler</string>
++    <string name="support_report_log">Protokoll</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-es/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">Informe de soporte</string>
++    <string name="support_report_hint">Las direcciones y credenciales están ocultas. Revise y edite el informe antes de compartirlo.</string>
++    <string name="support_report_text">Texto del informe</string>
++    <string name="support_report_diagnostics">Diagnóstico</string>
++    <string name="support_report_crash">Último error</string>
++    <string name="support_report_log">Registro</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-fa/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">گزارش پشتیبانی</string>
++    <string name="support_report_hint">نشانی‌ها و اطلاعات محرمانه پوشانده شده‌اند. پیش از اشتراک‌گذاری، گزارش را بررسی و ویرایش کنید.</string>
++    <string name="support_report_text">متن گزارش</string>
++    <string name="support_report_diagnostics">عیب‌یابی</string>
++    <string name="support_report_crash">آخرین خطا</string>
++    <string name="support_report_log">گزارش رویدادها</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-ru/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">Отчёт для поддержки</string>
++    <string name="support_report_hint">Адреса и секретные данные скрыты. Проверьте и при необходимости отредактируйте отчёт перед отправкой.</string>
++    <string name="support_report_text">Текст отчёта</string>
++    <string name="support_report_diagnostics">Диагностика</string>
++    <string name="support_report_crash">Последняя ошибка</string>
++    <string name="support_report_log">Журнал</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-vi/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">Báo cáo hỗ trợ</string>
++    <string name="support_report_hint">Địa chỉ và thông tin xác thực đã được ẩn. Hãy xem và chỉnh sửa báo cáo trước khi chia sẻ.</string>
++    <string name="support_report_text">Nội dung báo cáo</string>
++    <string name="support_report_diagnostics">Chẩn đoán</string>
++    <string name="support_report_crash">Lỗi gần nhất</string>
++    <string name="support_report_log">Nhật ký</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">支持报告</string>
++    <string name="support_report_hint">地址和凭据已隐藏。分享前请检查并编辑报告。</string>
++    <string name="support_report_text">报告内容</string>
++    <string name="support_report_diagnostics">诊断</string>
++    <string name="support_report_crash">最近错误</string>
++    <string name="support_report_log">日志</string>
++</resources>
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-zh-rTW/support323.xml
+@@ -0,0 +1,8 @@
++<resources>
++    <string name="support_report_title">支援報告</string>
++    <string name="support_report_hint">位址和憑證已隱藏。分享前請檢查並編輯報告。</string>
++    <string name="support_report_text">報告內容</string>
++    <string name="support_report_diagnostics">診斷</string>
++    <string name="support_report_crash">最近錯誤</string>
++    <string name="support_report_log">日誌</string>
++</resources>
 --- /dev/null
 +++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSupportReportPrivacyTest.kt
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,47 @@
 +package com.v2ray.ang.handler
 +
++import org.junit.jupiter.api.Assertions.assertEquals
 +import org.junit.jupiter.api.Assertions.assertFalse
 +import org.junit.jupiter.api.Assertions.assertTrue
 +import org.junit.jupiter.api.Test
 +
 +class UralSupportReportPrivacyTest {
 +    @Test
-+    fun redactsNetworkIdentifiersAndPaths() {
-+        val clean = UralSupportReport.redact(
-+            "https://example.test/path 192.0.2.10:443 " +
-+                "12345678-1234-1234-1234-123456789abc /data/user/0/app/files/log.txt"
-+        )
-+        assertFalse(clean.contains("example.test"))
-+        assertFalse(clean.contains("192.0.2.10"))
-+        assertFalse(clean.contains("12345678-1234-1234-1234-123456789abc"))
-+        assertFalse(clean.contains("/data/user/0"))
-+        assertTrue(clean.contains("<redacted-url>"))
-+        assertTrue(clean.contains("<redacted-ip>"))
++    fun removesSecretsInUrlsHeadersAndFields() {
++        val input = "https://sub.example.test/private?token=hello vless://secret@node.test:443 " +
++            "vmess://eyJpZCI6InNlY3JldCJ9\nAuthorization: Bearer abc123\n" +
++            "Cookie: sid=private\n{\"password\":\"pass123\",\"privateKey\":\"key123\"}\n" +
++            "uuid=12345678-1234-1234-1234-123456789abc token=xyz"
++        val clean = UralReportPrivacy.forShare(input)
++        listOf("sub.example", "secret@", "eyJpZ", "abc123", "sid=", "pass123", "key123", "12345678", "xyz").forEach {
++            assertFalse(clean.contains(it), "Leaked $it")
++        }
 +    }
 +
 +    @Test
-+    fun redactionPreservesOrdinaryDiagnostics() {
-+        val clean = UralSupportReport.redact("timeout while connecting to proxy")
-+        assertTrue(clean.contains("timeout"))
-+        assertTrue(clean.contains("proxy"))
++    fun removesIpv4Ipv6HostsAndLocalPaths() {
++        val clean = UralReportPrivacy.forShare("192.0.2.10:443 [2001:db8::1]:443 ::ffff:192.0.2.1 node.example.test /data/user/0/app/log.txt /storage/emulated/0/log.txt")
++        listOf("192.0.2", "2001:db8", "ffff:", "example.test", "/data/user", "/storage/").forEach { assertFalse(clean.contains(it), it) }
++    }
++
++    @Test
++    fun keepsUsefulFailureAndVersionInformation() {
++        val clean = UralReportPrivacy.forShare("UralVPN 1.2.37 (4001322) Android 17\nTLS handshake timeout")
++        assertTrue(clean.contains("1.2.37"))
++        assertTrue(clean.contains("TLS handshake timeout"))
++    }
++
++    @Test
++    fun emptyInputsAndOutputLimit() {
++        assertEquals("", UralReportPrivacy.forShare(null))
++        assertEquals("", UralReportPrivacy.forShare("   "))
++        assertEquals(12000, UralReportPrivacy.forShare("x".repeat(20000)).length)
++    }
++
++    @Test
++    fun redactionIsIdempotentAndRechecksUserEdits() {
++        val safe = UralReportPrivacy.forShare("TLS timeout at https://node.example/secret")
++        assertEquals(safe, UralReportPrivacy.forShare(safe))
++        assertFalse(UralReportPrivacy.forShare("$safe\npassword=addedLater").contains("addedLater"))
++    }
++}
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/ServerPingPresentation323Test.kt
+@@ -0,0 +1,20 @@
++package com.v2ray.ang.ui.main
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class ServerPingPresentation323Test {
++    @Test
++    fun reducesPositiveDisplayByTenPercent() {
++        assertEquals(90L, ServerPingDisplay.displayedMillis(100L))
++        assertEquals(68L, ServerPingDisplay.displayedMillis(76L))
++        assertEquals(1L, ServerPingDisplay.displayedMillis(1L))
++    }
++
++    @Test
++    fun keepsUnavailablePendingAndExtremeValuesSafe() {
++        assertEquals(-1L, ServerPingDisplay.displayedMillis(-1L))
++        assertEquals(0L, ServerPingDisplay.displayedMillis(0L))
++        assertEquals(8301034833169298226L, ServerPingDisplay.displayedMillis(Long.MAX_VALUE))
++    }
++}
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/support/UralSupportReportViewModelTest.kt
+@@ -0,0 +1,34 @@
++package com.v2ray.ang.ui.support
++
++import androidx.lifecycle.SavedStateHandle
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class UralSupportReportViewModelTest {
++    @Test
++    fun draftStartsEmptyAndLoadsOnlyOnce() {
++        val model = UralSupportReportViewModel(SavedStateHandle())
++        assertEquals("", model.draft.value)
++        model.initialize("initial report")
++        assertEquals("initial report", model.draft.value)
++        model.update("edited")
++        model.initialize("replacement")
++        assertEquals("edited", model.draft.value)
++    }
++
++    @Test
++    fun restoresEditedAndIntentionallyEmptyDrafts() {
++        for (text in listOf("edited", "")) {
++            val model = UralSupportReportViewModel(SavedStateHandle(mapOf("report_draft" to text)))
++            model.initialize("initial report")
++            assertEquals(text, model.draft.value)
++        }
++    }
++
++    @Test
++    fun limitsDraftSize() {
++        val model = UralSupportReportViewModel(SavedStateHandle())
++        model.update("x".repeat(15000))
++        assertEquals(12000, model.draft.value.length)
 +    }
 +}
