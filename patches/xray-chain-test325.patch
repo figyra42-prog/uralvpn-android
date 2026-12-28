@@ -1,0 +1,1196 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index 3f8443c..41dc317 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -413,6 +413,7 @@
+     <activity android:name=".ui.main.UralColdCheckActivity" android:exported="false" />
+     <activity android:name=".ui.support.UralSupportReportActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+     <activity android:name=".ui.main.UralServiceCheckSettingsActivity" android:exported="false" />
++    <activity android:name=".ui.main.UralChainEntryActivity" android:exported="false" />
+     <receiver android:name=".receiver.UralPauseReceiver" android:exported="false" />
+     </application>
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 71fd044..e30082e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -75,6 +75,7 @@ object AppConfig {
+     const val PREF_UI_THEME = "pref_ui_theme"
+     const val PREF_CORE_RUNNING = "pref_uralvpn_core_running"
+     const val PREF_URALVPN_PAUSE_UNTIL = "pref_uralvpn_pause_until"
++    const val PREF_URALVPN_CHAIN_ENTRY_PREFIX = "pref_uralvpn_chain_entry_"
+     const val PREF_URALVPN_RENEW_ON_FAIL = "pref_uralvpn_renew_on_fail"
+     const val PREF_URALVPN_UPDATE_CHECK_AT = "pref_uralvpn_update_check_at"
+     const val PREF_URALVPN_UPDATE_DISMISSED = "pref_uralvpn_update_dismissed"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index e5bd29c..e2376c8 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -17,6 +17,7 @@ import com.v2ray.ang.enums.EConfigType
+ import com.v2ray.ang.extension.isNotNullEmpty
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsManager
++import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralEndpointHosts
+ import com.v2ray.ang.handler.UralFastDns
+ import com.v2ray.ang.handler.UralProfileDns
+@@ -169,6 +170,7 @@ object CoreConfigManager {
+         UralSubscriptionDns.applyCustom(json, profile?.subscriptionId)
+         UralEndpointHosts.observeNetwork(configContext.context)
+         if (!forSpeedtest) com.v2ray.ang.handler.UralRuleLocations.apply(json, configContext.context)
++        UralChain.applyToCustomConfig(configContext.guid, profile, json)
+         UralEndpointHosts.apply(json)
+         com.v2ray.ang.handler.UralCoreTrace.apply(json, configContext.context)
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 80c9b2e..baafbbc 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -34,6 +34,7 @@ import com.v2ray.ang.handler.UralSimulation
+ import com.v2ray.ang.handler.UralActiveOutboundTracker
+ import com.v2ray.ang.handler.UralSmartSelect
+ import com.v2ray.ang.handler.UralPause
++import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.helper.MessageHelper
+ import com.v2ray.ang.service.DialerNativeService
+ import com.v2ray.ang.service.DialerWebviewService
+@@ -888,6 +889,7 @@ object CoreServiceManager {
+                         var uplink = 0L
+                         var downlink = 0L
+                         stats.forEach { stat ->
++                            if (UralChain.isInternalTag(stat.tag)) return@forEach
+                             when (stat.direction) {
+                                 AppConfig.UPLINK -> uplink += stat.value
+                                 AppConfig.DOWNLINK -> downlink += stat.value
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
+index 0ea20f7..b97e48c 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
+@@ -257,6 +257,13 @@ object NotificationManager {
+     /** Builds the two notification lines: state, ping, speed and session traffic totals. */
+     private fun buildStatusText(downSpeed: Long?, upSpeed: Long?): String {
+         val service = getService() ?: return ""
++        val lines = ArrayList<String>()
++        val selectedGuid = MmkvManager.getSelectServer()
++        val selectedProfile = selectedGuid?.let { MmkvManager.decodeServerConfig(it) }
++        val chainEntry = selectedGuid?.let { guid -> UralChain.entryForExit(guid, selectedProfile) }
++        if (chainEntry != null && selectedProfile != null) {
++            lines += service.getString(R.string.notification_chain_line, chainEntry.profile.remarks, selectedProfile.remarks)
++        }
+         val parts = ArrayList<String>()
+         parts += service.getString(R.string.notification_connected)
+         currentPingMillis()?.let { ping ->
+@@ -269,13 +276,13 @@ object NotificationManager {
+                 upSpeed.toSpeedString()
+             )
+         }
+-        val firstLine = parts.joinToString(" · ")
+-        val secondLine = service.getString(
++        lines += parts.joinToString(" · ")
++        lines += service.getString(
+             R.string.notification_traffic_totals,
+             sessionRxBytes.toTrafficString(),
+             sessionTxBytes.toTrafficString()
+         )
+-        return firstLine + "\n" + secondLine
++        return lines.joinToString("\n")
+     }
+ 
+     private fun currentPingMillis(): Long? =
+@@ -296,6 +303,7 @@ object NotificationManager {
+         var directDownlink = 0L
+ 
+         CoreServiceManager.queryAllOutboundTrafficStats().forEach { stat ->
++            if (UralChain.isInternalTag(stat.tag)) return@forEach
+             when {
+                 stat.tag == AppConfig.TAG_DIRECT -> {
+                     when (stat.direction) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralActiveOutboundTracker.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralActiveOutboundTracker.kt
+index eacceed..83df995 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralActiveOutboundTracker.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralActiveOutboundTracker.kt
+@@ -46,7 +46,7 @@ internal class UralActiveOutboundTracker(
+             // Imported app-rule exits have independent traffic. They must not
+             // replace the primary autopilot tag used by the home-screen label.
+             if (tag.isEmpty() || tag == AppConfig.TAG_DIRECT || tag == AppConfig.TAG_BLOCKED || tag == "dns-out" ||
+-                tag.startsWith("ural_rule_") || tag.startsWith("ural_dep_")) {
++                tag.startsWith("ural_rule_") || tag.startsWith("ural_dep_") || UralChain.isInternalTag(tag)) {
+                 continue
+             }
+             scores[tag] = (scores[tag] ?: 0.0) + stat.value
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralChain.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralChain.kt
+new file mode 100644
+index 0000000..0828429
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralChain.kt
+@@ -0,0 +1,238 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonArray
++import com.google.gson.JsonObject
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.core.CoreOutboundBuilder
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.enums.EConfigType
++import com.v2ray.ang.util.JsonUtil
++import com.v2ray.ang.util.LogUtil
++
++/**
++ * UralVPN: "entry → exit" chain inside one subscription.
++ *
++ * The entry is chosen from the same subscription as the exit. For every exit location JSON
++ * (and the Autopilot JSON) the entry outbound is appended and every TCP-capable exit
++ * outbound dials through it with streamSettings.sockopt.dialerProxy. UDP-only exits
++ * (Hysteria) are renamed so balancers and the observatory no longer pick them while the
++ * chain is active.
++ */
++object UralChain {
++    const val ENTRY_TAG = "ural-chain-entry"
++    private const val UNCHAINED_PREFIX = "ural-unchained-"
++    private val NON_PROXY_PROTOCOLS = setOf("freedom", "blackhole", "dns", "loopback")
++    private val CHAIN_PROTOCOLS = setOf("vless", "vmess", "trojan", "shadowsocks")
++    private val UDP_NETWORKS = setOf("kcp", "quic", "hysteria")
++
++    data class Entry(val guid: String, val profile: ProfileItem)
++
++    enum class EntryAction { NONE, SET, CLEAR }
++
++    // ---------- storage (per subscription) ----------
++
++    fun prefKey(subscriptionId: String): String =
++        AppConfig.PREF_URALVPN_CHAIN_ENTRY_PREFIX + subscriptionId
++
++    fun storedEntryGuid(subscriptionId: String?): String? {
++        if (subscriptionId.isNullOrBlank() || subscriptionId == AppConfig.DEFAULT_SUBSCRIPTION_ID) return null
++        return MmkvManager.decodeSettingsString(prefKey(subscriptionId))?.takeIf { it.isNotBlank() }
++    }
++
++    fun setEntry(subscriptionId: String, guid: String) {
++        if (subscriptionId.isBlank() || subscriptionId == AppConfig.DEFAULT_SUBSCRIPTION_ID) return
++        MmkvManager.encodeSettings(prefKey(subscriptionId), guid)
++    }
++
++    fun clearEntry(subscriptionId: String) {
++        if (subscriptionId.isBlank()) return
++        MmkvManager.encodeSettings(prefKey(subscriptionId), "")
++    }
++
++    fun subscriptionOf(profile: ProfileItem?): String? =
++        profile?.subscriptionId?.takeIf { it.isNotBlank() && it != AppConfig.DEFAULT_SUBSCRIPTION_ID }
++
++    // ---------- capability ----------
++
++    private fun isChainProtocol(protocol: String?): Boolean = protocol?.lowercase() in CHAIN_PROTOCOLS
++
++    private fun isTcpNetwork(network: String?): Boolean {
++        val value = network?.trim()?.lowercase().orEmpty()
++        return value.isEmpty() || value !in UDP_NETWORKS
++    }
++
++    private fun isOutboundChainable(outbound: JsonObject): Boolean {
++        val protocol = outbound.get("protocol")?.takeIf { it.isJsonPrimitive }?.asString?.lowercase()
++        if (!isChainProtocol(protocol)) return false
++        val network = outbound.getAsJsonObject("streamSettings")
++            ?.get("network")?.takeIf { it.isJsonPrimitive }?.asString
++        return isTcpNetwork(network)
++    }
++
++    private fun outbounds(root: JsonObject): List<JsonObject> =
++        root.getAsJsonArray("outbounds")?.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject }.orEmpty()
++
++    private fun proxyOutbounds(root: JsonObject): List<JsonObject> =
++        outbounds(root).filter { outbound ->
++            val protocol = outbound.get("protocol")?.takeIf { it.isJsonPrimitive }?.asString?.lowercase()
++            protocol != null && protocol !in NON_PROXY_PROTOCOLS
++        }
++
++    /** True when a raw subscription location has exactly one proxy outbound and it can be an entry. */
++    internal fun rawLocationCanBeEntry(raw: String?): Boolean {
++        val root = runCatching { JsonUtil.parseString(raw) }.getOrNull() ?: return false
++        val proxies = proxyOutbounds(root)
++        return proxies.size == 1 && isOutboundChainable(proxies.first())
++    }
++
++    /** True when a raw subscription config has at least one TCP proxy outbound to chain. */
++    internal fun rawConfigCanExit(raw: String?): Boolean {
++        val root = runCatching { JsonUtil.parseString(raw) }.getOrNull() ?: return false
++        return proxyOutbounds(root).any { isOutboundChainable(it) }
++    }
++
++    fun canBeEntry(guid: String, profile: ProfileItem?): Boolean {
++        if (profile == null || subscriptionOf(profile) == null) return false
++        return when (profile.configType) {
++            EConfigType.CUSTOM -> rawLocationCanBeEntry(MmkvManager.decodeServerRaw(guid)?.let { raw ->
++                // Autopilot JSON also has a top-level remarks and several proxy outbounds,
++                // so rawLocationCanBeEntry already rejects it; multi-proxy configs are rejected too.
++                raw
++            })
++            EConfigType.VLESS, EConfigType.VMESS, EConfigType.TROJAN, EConfigType.SHADOWSOCKS ->
++                isTcpNetwork(profile.network)
++            else -> false
++        }
++    }
++
++    fun isExitChainCapable(guid: String, profile: ProfileItem?): Boolean {
++        if (profile == null || subscriptionOf(profile) == null) return false
++        return when (profile.configType) {
++            EConfigType.CUSTOM -> rawConfigCanExit(MmkvManager.decodeServerRaw(guid))
++            EConfigType.VLESS, EConfigType.VMESS, EConfigType.TROJAN, EConfigType.SHADOWSOCKS ->
++                isTcpNetwork(profile.network)
++            else -> false
++        }
++    }
++
++    // ---------- resolution ----------
++
++    fun entryForExit(exitGuid: String, exitProfile: ProfileItem?): Entry? {
++        if (exitProfile == null) return null
++        val subId = subscriptionOf(exitProfile) ?: return null
++        val entryGuid = storedEntryGuid(subId) ?: return null
++        if (entryGuid == exitGuid) return null
++        val entryProfile = MmkvManager.decodeServerConfig(entryGuid) ?: return null
++        if (subscriptionOf(entryProfile) != subId) return null
++        if (!canBeEntry(entryGuid, entryProfile)) return null
++        if (!isExitChainCapable(exitGuid, exitProfile)) return null
++        return Entry(entryGuid, entryProfile)
++    }
++
++    /** Action available for the server menu / details dialog of [guid]. */
++    fun entryActionFor(guid: String, profile: ProfileItem, selectedGuid: String?): EntryAction {
++        val subId = subscriptionOf(profile) ?: return EntryAction.NONE
++        if (!canBeEntry(guid, profile)) return EntryAction.NONE
++        if (guid == selectedGuid) return EntryAction.NONE
++        return if (storedEntryGuid(subId) == guid) EntryAction.CLEAR else EntryAction.SET
++    }
++
++    internal fun entryOutboundJson(entryGuid: String, entryProfile: ProfileItem): JsonObject? {
++        return try {
++            val root = if (entryProfile.configType == EConfigType.CUSTOM) {
++                JsonUtil.parseString(MmkvManager.decodeServerRaw(entryGuid)) ?: return null
++            } else {
++                val outbound = CoreOutboundBuilder.convert(entryProfile) ?: return null
++                val outboundJson = JsonUtil.toJson(outbound) ?: return null
++                JsonUtil.parseString(outboundJson)?.takeIf { it.isJsonObject }?.asJsonObject?.let { single ->
++                    JsonObject().apply {
++                        add("outbounds", JsonArray().apply { add(single) })
++                    }
++                } ?: return null
++            }
++            val proxy = proxyOutbounds(root).firstOrNull() ?: return null
++            if (!isOutboundChainable(proxy)) return null
++            proxy.deepCopy().apply {
++                addProperty("tag", ENTRY_TAG)
++                getAsJsonObject("streamSettings")?.getAsJsonObject("sockopt")?.remove("dialerProxy")
++                remove("proxySettings")
++            }
++        } catch (e: Exception) {
++            LogUtil.w(AppConfig.TAG, "Failed to build chain entry outbound", e)
++            null
++        }
++    }
++
++    /** Applies the chain to the exit profile JSON when an entry is selected for its subscription. */
++    fun applyToCustomConfig(exitGuid: String, exitProfile: ProfileItem?, json: JsonObject): Boolean {
++        val entry = entryForExit(exitGuid, exitProfile) ?: return false
++        val entryOutbound = entryOutboundJson(entry.guid, entry.profile) ?: return false
++        val applied = injectEntry(json, entryOutbound)
++        if (applied) {
++            LogUtil.i(AppConfig.TAG, "Chain applied: ${entry.profile.remarks} -> ${exitProfile?.remarks}")
++        }
++        return applied
++    }
++
++    internal fun injectEntry(json: JsonObject, entryOutbound: JsonObject): Boolean {
++        val array = json.getAsJsonArray("outbounds") ?: return false
++        val outbounds = outbounds(json)
++        if (outbounds.any { it.get("tag")?.asString == ENTRY_TAG }) return false
++        if (outbounds.none { isOutboundChainable(it) }) return false
++        val renamed = LinkedHashMap<String, String>()
++        for (ob in outbounds) {
++            val protocol = ob.get("protocol")?.takeIf { it.isJsonPrimitive }?.asString?.lowercase()
++            if (protocol == null || protocol in NON_PROXY_PROTOCOLS) continue
++            val tag = ob.get("tag")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
++            if (isOutboundChainable(ob)) {
++                val sockopt = ensureObject(ensureObject(ob, "streamSettings"), "sockopt")
++                sockopt.addProperty("dialerProxy", ENTRY_TAG)
++            } else {
++                // UDP-only exits cannot dial through a TCP entry; keep balancers/observatory away from them.
++                val newTag = UNCHAINED_PREFIX + tag
++                renamed[tag] = newTag
++                ob.addProperty("tag", newTag)
++            }
++        }
++        if (renamed.isNotEmpty()) renameReferences(json, renamed)
++        array.add(entryOutbound.deepCopy())
++        return true
++    }
++
++    private fun ensureObject(parent: JsonObject, key: String): JsonObject {
++        val existing = parent.get(key)?.takeIf { it.isJsonObject }?.asJsonObject
++        if (existing != null) return existing
++        val created = JsonObject()
++        parent.add(key, created)
++        return created
++    }
++
++    private fun renameReferences(json: JsonObject, renamed: Map<String, String>) {
++        val routing = json.getAsJsonObject("routing") ?: return
++        routing.getAsJsonArray("rules")?.forEach { element ->
++            val rule = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
++            val outboundTag = rule.get("outboundTag")?.takeIf { it.isJsonPrimitive }?.asString
++            if (outboundTag != null && renamed.containsKey(outboundTag)) {
++                rule.addProperty("outboundTag", renamed.getValue(outboundTag))
++            }
++        }
++        routing.getAsJsonArray("balancers")?.forEach { element ->
++            val balancer = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
++            removeExactTags(balancer.getAsJsonArray("selector"), renamed)
++        }
++        for (key in listOf("observatory", "burstObservatory")) {
++            json.getAsJsonObject(key)?.let { obs -> removeExactTags(obs.getAsJsonArray("subjectSelector"), renamed) }
++        }
++    }
++
++    private fun removeExactTags(array: JsonArray?, renamed: Map<String, String>) {
++        if (array == null) return
++        for (i in array.size() - 1 downTo 0) {
++            val value = array.get(i)?.takeIf { it.isJsonPrimitive }?.asString
++            if (value != null && renamed.containsKey(value)) array.remove(i)
++        }
++    }
++
++    /** Traffic stats of the chain entry duplicate the exit and must not be counted twice. */
++    fun isInternalTag(tag: String?): Boolean = tag == ENTRY_TAG
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSettingsReset.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSettingsReset.kt
+index 92f9285..c5a18d1 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSettingsReset.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralSettingsReset.kt
+@@ -29,6 +29,7 @@ object UralSettingsReset {
+     private val KEEP_PREFIXES = listOf(
+         AppConfig.PREF_URALVPN_SUBSCRIPTION_DNS_PREFIX,
+         "pref_uralvpn_subscription_rule_action_",
++        AppConfig.PREF_URALVPN_CHAIN_ENTRY_PREFIX,
+     )
+ 
+     internal fun shouldKeep(key: String): Boolean =
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+index f1b3459..2ef1513 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+@@ -45,7 +45,9 @@ data class MainUiState(
+     val shareQRCodeBitmap: android.graphics.Bitmap? = null,
+     val updateAvailable: String? = null,
+     val updateCritical: Boolean = false,
+-    val subscriptionNotice: SubscriptionNotice? = null
++    val subscriptionNotice: SubscriptionNotice? = null,
++    val chainEntryGuid: String? = null,
++    val chainEntryName: String? = null
+ )
+ 
+ /**
+@@ -89,6 +91,8 @@ sealed interface MainAction {
+     data object DismissQRCodeDialog : MainAction
+     data object DismissUpdateBanner : MainAction
+     data object DismissSubscriptionNotice : MainAction
++    data class SetChainEntry(val guid: String) : MainAction
++    data class ClearChainEntry(val subscriptionId: String) : MainAction
+     data class OpenSubscriptionLink(val url: String) : MainAction
+ 
+     data class ImportBatchConfig(val configText: String) : MainAction
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+index ef2a076..56b9e47 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainImportMenu.kt
+@@ -7,6 +7,8 @@ import com.v2ray.ang.R
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.enums.EConfigType
+ import com.v2ray.ang.extension.isComplexType
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.ui.compose.AppDropdownMenuItems
+ import com.v2ray.ang.ui.compose.SelectListDialog
+ 
+@@ -53,13 +55,21 @@ internal enum class ServerMenuAction(
+     ShareFullContent(R.string.share_method_full_content, isShareAction = true, supportsComplexProfiles = true),
+     Edit(R.string.action_edit, isShareAction = false, supportsComplexProfiles = true),
+     Delete(R.string.action_delete, isShareAction = false, supportsComplexProfiles = true),
++    SetEntry(R.string.chain_set_as_entry, isShareAction = false, supportsComplexProfiles = true),
++    ClearEntry(R.string.chain_clear_entry, isShareAction = false, supportsComplexProfiles = true),
+ }
+ 
+ internal fun serverMenuActions(
+     isComplexProfile: Boolean,
+     includeManagementActions: Boolean,
+-): List<ServerMenuAction> = ServerMenuAction.entries.filter { action ->
+-    (includeManagementActions || action.isShareAction) && (!isComplexProfile || action.supportsComplexProfiles)
++    chainAction: ServerMenuAction? = null,
++): List<ServerMenuAction> {
++    val base = ServerMenuAction.entries.filter { action ->
++        action != ServerMenuAction.SetEntry && action != ServerMenuAction.ClearEntry &&
++            (includeManagementActions || action.isShareAction) &&
++            (!isComplexProfile || action.supportsComplexProfiles)
++    }
++    return if (includeManagementActions && chainAction != null) base + chainAction else base
+ }
+ 
+ @Composable
+@@ -120,9 +130,15 @@ fun ShareMethodDialog(
+     onAction: (MainAction) -> Unit,
+     onRemove: (String, String) -> Unit,
+ ) {
++    val chainAction = when (UralChain.entryActionFor(guid, profile, MmkvManager.getSelectServer())) {
++        UralChain.EntryAction.SET -> ServerMenuAction.SetEntry
++        UralChain.EntryAction.CLEAR -> ServerMenuAction.ClearEntry
++        UralChain.EntryAction.NONE -> null
++    }
+     val menuActions = serverMenuActions(
+         isComplexProfile = profile.configType.isComplexType(),
+         includeManagementActions = more,
++        chainAction = chainAction,
+     )
+     SelectListDialog(
+         options = menuActions,
+@@ -135,6 +151,9 @@ fun ShareMethodDialog(
+                 ServerMenuAction.ShareFullContent -> onAction(MainAction.ShareFullContent(guid))
+                 ServerMenuAction.Edit -> onAction(MainAction.EditServer(guid, profile))
+                 ServerMenuAction.Delete -> onRemove(guid, profile.remarks)
++                ServerMenuAction.SetEntry -> onAction(MainAction.SetChainEntry(guid))
++                ServerMenuAction.ClearEntry ->
++                    UralChain.subscriptionOf(profile)?.let { onAction(MainAction.ClearChainEntry(it)) }
+             }
+         },
+         onDismiss = onDismiss
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index b0fda59..cd251d4 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -1,7 +1,10 @@
+ package com.v2ray.ang.ui.main
+ 
++import android.content.Intent
+ import android.content.pm.PackageManager
+ import androidx.activity.compose.BackHandler
++import androidx.activity.compose.rememberLauncherForActivityResult
++import androidx.activity.result.contract.ActivityResultContracts
+ import android.content.res.Configuration
+ import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.layout.Arrangement
+@@ -31,6 +34,7 @@ import androidx.compose.material3.ModalNavigationDrawer
+ import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.ScaffoldDefaults
+ import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
+ import androidx.compose.material3.rememberDrawerState
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.DisposableEffect
+@@ -66,6 +70,7 @@ import com.v2ray.ang.R
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.dto.entities.ServersCache
+ import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.handler.ProfileReplacement
+ import com.v2ray.ang.ui.compose.ConfirmDialog
+@@ -107,6 +112,7 @@ fun MainScreen(
+     val selectedGroupServers by selectedGroupServersFlow.collectAsStateWithLifecycle()
+     val selectedServer = selectedGroupServers.firstOrNull { it.guid == selectedGuid }
+     val selectedServerName = selectedServer?.profile?.remarks?.takeIf { it.isNotBlank() }
++    val chainEntryName = uiState.chainEntryName
+     val selectedServerIsAutopilot = selectedServer?.profile?.let(ProfileReplacement::isAutopilotProfile) == true
+     val selectedAutopilotRawConfig = remember(selectedServer?.guid, selectedServerIsAutopilot) {
+         if (selectedServerIsAutopilot) {
+@@ -165,6 +171,9 @@ fun MainScreen(
+     var showStopConfirm by rememberSaveable { mutableStateOf(false) }
+     var updatedBannerText by remember { mutableStateOf<String?>(null) }
+     val context = LocalContext.current
++    val chainPickerLauncher = rememberLauncherForActivityResult(
++        ActivityResultContracts.StartActivityForResult()
++    ) { onAction(MainAction.RefreshGroups) }
+     val isTv = remember(context) {
+         context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+             (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
+@@ -295,6 +304,20 @@ fun MainScreen(
+                 maxLines = 2,
+                 overflow = TextOverflow.Ellipsis
+             )
++            if (chainEntryName != null) {
++                Spacer(modifier = Modifier.height(2.dp))
++                TextButton(
++                    onClick = {
++                        chainPickerLauncher.launch(Intent(context, UralChainEntryActivity::class.java))
++                    },
++                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
++                ) {
++                    Text(
++                        text = stringResource(R.string.chain_entry_chip, chainEntryName),
++                        style = MaterialTheme.typography.labelLarge,
++                    )
++                }
++            }
+             Spacer(modifier = Modifier.height(2.dp))
+             ConnectionRidge(isConnected = isRunning)
+             Spacer(modifier = Modifier.height(8.dp))
+@@ -328,6 +351,7 @@ fun MainScreen(
+     }
+ 
+     detailsTarget?.let { (guid, profile) ->
++        val chainAction = UralChain.entryActionFor(guid, profile, uiState.selectedGuid)
+         ServerDetailsDialog(
+             guid = guid,
+             profile = profile,
+@@ -336,6 +360,22 @@ fun MainScreen(
+                 detailsTarget = null
+                 removeServer(guid, profile.remarks)
+             },
++            chainActionLabelRes = when (chainAction) {
++                UralChain.EntryAction.SET -> R.string.chain_set_as_entry
++                UralChain.EntryAction.CLEAR -> R.string.chain_clear_entry
++                UralChain.EntryAction.NONE -> null
++            },
++            onChainAction = if (chainAction == UralChain.EntryAction.NONE) null else {
++                {
++                    detailsTarget = null
++                    when (chainAction) {
++                        UralChain.EntryAction.SET -> onAction(MainAction.SetChainEntry(guid))
++                        UralChain.EntryAction.CLEAR ->
++                            UralChain.subscriptionOf(profile)?.let { onAction(MainAction.ClearChainEntry(it)) }
++                        UralChain.EntryAction.NONE -> Unit
++                    }
++                }
++            },
+         )
+     }
+     if (shareTarget != null) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 0767153..da58f3d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -31,6 +31,7 @@ import com.v2ray.ang.handler.UralRusApps
+ import com.v2ray.ang.handler.UralSfaMigration
+ import com.v2ray.ang.handler.UpdateCheckerManager
+ import com.v2ray.ang.handler.UralSubscriptionPrivacy
++import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.handler.UralSimulation
+ import com.v2ray.ang.ui.base.BaseViewModel
+@@ -97,6 +98,7 @@ class MainViewModel(
+ 
+     // ---------- UI state ----------
+     private val initialSelectedGuid = dataSource.getSelectServer()
++    private val initialChain = chainFields(initialSelectedGuid)
+     private val _uiState = MutableStateFlow(
+         MainUiState(
+             selectedGroupId = dataSource.getSelectedSubscriptionId(),
+@@ -106,7 +108,9 @@ class MainViewModel(
+             doubleColumnDisplay = dataSource.getDoubleColumnDisplay(),
+             killSwitch = dataSource.getKillSwitch(),
+             startOnBoot = dataSource.getStartOnBoot(),
+-            sortByPing = dataSource.isSortByPingEnabled()
++            sortByPing = dataSource.isSortByPingEnabled(),
++            chainEntryGuid = initialChain.first,
++            chainEntryName = initialChain.second
+         )
+     )
+     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+@@ -435,6 +439,8 @@ class MainViewModel(
+             is MainAction.SetStartOnBoot -> setStartOnBoot(action.enabled)
+             MainAction.UpdateSubscriptions -> importConfigViaSub(uiState.value.selectedGroupId)
+             is MainAction.UpdateGroupSubscription -> importConfigViaSub(action.groupId)
++            is MainAction.SetChainEntry -> setChainEntry(action.guid)
++            is MainAction.ClearChainEntry -> clearChainEntry(action.subscriptionId)
+             MainAction.ExportAll -> exportAllAsync()
+             is MainAction.SelectGroup -> subscriptionIdChanged(action.groupId)
+             is MainAction.SelectServer -> updateSelectedGuid(action.guid)
+@@ -686,12 +692,15 @@ class MainViewModel(
+                 groupLoadMutexes.keys.removeAll { it !in validIds }
+ 
+                 val selectedGuid = dataSource.getSelectServer()
++                val chain = chainFields(selectedGuid)
+                 _uiState.update {
+                     it.copy(
+                         groups = groups,
+                         selectedGroupId = selectedGroup,
+                         selectedGuid = selectedGuid,
+                         selectedServerGroupId = selectedServerGroupIdOf(selectedGuid, groups),
++                        chainEntryGuid = chain.first,
++                        chainEntryName = chain.second,
+                     )
+                 }
+                 updateActiveLocationPolling()
+@@ -1117,10 +1126,13 @@ class MainViewModel(
+         }
+         dataSource.setSelectServer(guid)
+         WidgetProvider.requestUpdate(getApplication<Application>())
++        val chain = chainFields(guid)
+         _uiState.update {
+             it.copy(
+                 selectedGuid = guid,
+                 selectedServerGroupId = selectedServerGroupIdOf(guid, it.groups),
++                chainEntryGuid = chain.first,
++                chainEntryName = chain.second,
+             )
+         }
+         updateActiveLocationPolling()
+@@ -1129,15 +1141,60 @@ class MainViewModel(
+ 
+     fun refreshSelectedGuid() {
+         val guid = dataSource.getSelectServer()
++        val chain = chainFields(guid)
+         _uiState.update {
+             it.copy(
+                 selectedGuid = guid,
+                 selectedServerGroupId = selectedServerGroupIdOf(guid, it.groups),
++                chainEntryGuid = chain.first,
++                chainEntryName = chain.second,
+             )
+         }
+         updateActiveLocationPolling()
+     }
+ 
++    private fun chainFields(guid: String?): Pair<String?, String?> {
++        if (guid.isNullOrBlank()) return null to null
++        val profile = dataSource.decodeServerConfig(guid) ?: return null to null
++        val entry = UralChain.entryForExit(guid, profile) ?: return null to null
++        return entry.guid to entry.profile.remarks
++    }
++
++    private fun setChainEntry(guid: String) {
++        viewModelScope.launch(ioDispatcher) {
++            val profile = dataSource.decodeServerConfig(guid) ?: return@launch
++            val subscriptionId = UralChain.subscriptionOf(profile) ?: return@launch
++            if (!UralChain.canBeEntry(guid, profile)) {
++                toastError(R.string.chain_entry_unavailable)
++                return@launch
++            }
++            UralChain.setEntry(subscriptionId, guid)
++            val selected = dataSource.getSelectServer()
++            val chain = chainFields(selected)
++            _uiState.update { it.copy(chainEntryGuid = chain.first, chainEntryName = chain.second) }
++            toast(R.string.chain_entry_saved)
++            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_CORE_RUNNING, false)) {
++                withContext(Dispatchers.Main) { LauncherManager.restartService(app) }
++            }
++        }
++    }
++
++    private fun clearChainEntry(subscriptionId: String) {
++        viewModelScope.launch(ioDispatcher) {
++            UralChain.clearEntry(subscriptionId)
++            val selected = dataSource.getSelectServer()
++            val chain = chainFields(selected)
++            _uiState.update { it.copy(chainEntryGuid = chain.first, chainEntryName = chain.second) }
++            toast(R.string.chain_entry_cleared)
++            val selectedSubscription = selected?.let { dataSource.decodeServerConfig(it)?.subscriptionId }
++            if (selectedSubscription == subscriptionId &&
++                MmkvManager.decodeSettingsBool(AppConfig.PREF_CORE_RUNNING, false)
++            ) {
++                withContext(Dispatchers.Main) { LauncherManager.restartService(app) }
++            }
++        }
++    }
++
+     private fun selectedServerGroupIdOf(guid: String?, groups: List<GroupMapItem>): String? {
+         if (guid.isNullOrBlank()) return null
+         dataSource.decodeServerConfig(guid)?.subscriptionId
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
+index 50a3728..c65f0a5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
+@@ -39,6 +39,8 @@ fun ServerDetailsDialog(
+     profile: ProfileItem,
+     onDismiss: () -> Unit,
+     onDelete: (() -> Unit)? = null,
++    chainActionLabelRes: Int? = null,
++    onChainAction: (() -> Unit)? = null,
+ ) {
+     val deleteAction = onDelete
+     val context = LocalContext.current
+@@ -81,6 +83,11 @@ fun ServerDetailsDialog(
+                     style = MaterialTheme.typography.bodySmall,
+                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                 )
++                if (chainActionLabelRes != null && onChainAction != null) {
++                    TextButton(onClick = onChainAction) {
++                        Text(stringResource(chainActionLabelRes))
++                    }
++                }
+                 Spacer(Modifier.height(10.dp))
+                 if (details == null) {
+                     CircularProgressIndicator()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralChainEntryActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralChainEntryActivity.kt
+new file mode 100644
+index 0000000..d4fe9f8
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralChainEntryActivity.kt
+@@ -0,0 +1,168 @@
++package com.v2ray.ang.ui.main
++
++import android.content.Context
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.RadioButton
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.R
++import com.v2ray.ang.core.LauncherManager
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralChain
++import com.v2ray.ang.ui.base.BaseComponentActivity
++import com.v2ray.ang.ui.compose.AppTopBar
++import com.v2ray.ang.ui.compose.NavigationBarsBottomPadding
++
++class UralChainEntryActivity : BaseComponentActivity() {
++    @Composable
++    override fun ScreenContent() {
++        UralChainEntryScreen(onBackClick = { finish() }, onApplied = { finish() })
++    }
++}
++
++@Composable
++private fun UralChainEntryScreen(
++    onBackClick: () -> Unit,
++    onApplied: () -> Unit,
++) {
++    val context = LocalContext.current
++    val selectedGuid = remember { MmkvManager.getSelectServer() }
++    val selectedProfile = remember(selectedGuid) { selectedGuid?.let { MmkvManager.decodeServerConfig(it) } }
++    val subscriptionId = remember(selectedProfile) { UralChain.subscriptionOf(selectedProfile) }
++    val candidates = remember(subscriptionId, selectedGuid) {
++        if (subscriptionId == null) emptyList() else MmkvManager.decodeServerList(subscriptionId).mapNotNull { guid ->
++            if (guid == selectedGuid) return@mapNotNull null
++            val profile = MmkvManager.decodeServerConfig(guid) ?: return@mapNotNull null
++            if (!UralChain.canBeEntry(guid, profile)) return@mapNotNull null
++            guid to profile
++        }
++    }
++    val currentEntry = remember(subscriptionId, candidates) {
++        UralChain.storedEntryGuid(subscriptionId)?.takeIf { stored -> candidates.any { it.first == stored } }
++    }
++
++    Scaffold(
++        contentWindowInsets = WindowInsets(0),
++        topBar = {
++            AppTopBar(
++                title = stringResource(R.string.chain_entry_title),
++                onBackClick = onBackClick,
++            )
++        }
++    ) { innerPadding ->
++        LazyColumn(
++            modifier = Modifier
++                .fillMaxSize()
++                .padding(innerPadding),
++            contentPadding = NavigationBarsBottomPadding(),
++        ) {
++            item(key = "hint") {
++                Text(
++                    text = stringResource(R.string.chain_entry_hint),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                )
++            }
++            selectedProfile?.let { profile ->
++                item(key = "exit") {
++                    Text(
++                        text = stringResource(R.string.chain_entry_exit, profile.remarks),
++                        style = MaterialTheme.typography.titleSmall,
++                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
++                    )
++                }
++            }
++            if (subscriptionId == null) {
++                item(key = "no_subscription") {
++                    Text(
++                        text = stringResource(R.string.chain_entry_no_subscription),
++                        style = MaterialTheme.typography.bodyMedium,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.padding(16.dp),
++                    )
++                }
++            } else {
++                item(key = "none") {
++                    ChainEntryRow(
++                        label = stringResource(R.string.chain_entry_none),
++                        selected = currentEntry == null,
++                        onClick = {
++                            UralChain.clearEntry(subscriptionId)
++                            restartIfRunning(context)
++                            onApplied()
++                        },
++                    )
++                }
++                if (candidates.isEmpty()) {
++                    item(key = "empty") {
++                        Text(
++                            text = stringResource(R.string.chain_entry_no_candidates),
++                            style = MaterialTheme.typography.bodyMedium,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            modifier = Modifier.padding(16.dp),
++                        )
++                    }
++                }
++                items(candidates, key = { it.first }) { (guid, profile) ->
++                    ChainEntryRow(
++                        label = profile.remarks,
++                        selected = currentEntry == guid,
++                        onClick = {
++                            UralChain.setEntry(subscriptionId, guid)
++                            restartIfRunning(context)
++                            onApplied()
++                        },
++                    )
++                }
++            }
++        }
++    }
++}
++
++private fun restartIfRunning(context: Context) {
++    if (MmkvManager.decodeSettingsBool(AppConfig.PREF_CORE_RUNNING, false)) {
++        LauncherManager.restartService(context)
++    }
++}
++
++@Composable
++private fun ChainEntryRow(
++    label: String,
++    selected: Boolean,
++    onClick: () -> Unit,
++) {
++    Row(
++        modifier = Modifier
++            .fillMaxWidth()
++            .clickable(onClick = onClick)
++            .padding(horizontal = 16.dp, vertical = 4.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        RadioButton(selected = selected, onClick = onClick)
++        Spacer(modifier = Modifier.width(8.dp))
++        Text(
++            text = label,
++            style = MaterialTheme.typography.bodyLarge,
++            modifier = Modifier.weight(1f),
++        )
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index e1e52ba..f53ff42 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -62,6 +62,7 @@ import com.v2ray.ang.ui.compose.SettingsListItem
+ import com.v2ray.ang.ui.compose.SettingsMenuItem
+ import com.v2ray.ang.ui.compose.SettingsSwitchItem
+ import com.v2ray.ang.ui.compose.ThemeManager
++import com.v2ray.ang.ui.main.UralChainEntryActivity
+ import com.v2ray.ang.ui.compose.verticalScrollbar
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+@@ -78,6 +79,7 @@ class SettingsActivity : BaseComponentActivity() {
+                 viewModel.refreshSystemVpnSettings()
+                 viewModel.refreshBatteryOptimizationStatus()
+                 viewModel.refreshOrdinaryProfilesPresence()
++                viewModel.refreshChainEntry()
+             }
+         }
+     }
+@@ -144,6 +146,7 @@ class SettingsActivity : BaseComponentActivity() {
+         val alwaysOnState by viewModel.alwaysOnState.collectAsStateWithLifecycle()
+         val batteryOptimizationIgnored by viewModel.batteryOptimizationIgnored.collectAsStateWithLifecycle()
+         val hasOrdinaryProfiles by viewModel.hasOrdinaryProfiles.collectAsStateWithLifecycle()
++        val chainEntryName by viewModel.chainEntryName.collectAsStateWithLifecycle()
+         SettingsScreen(
+             viewModel = viewModel,
+             alwaysOnState = alwaysOnState,
+@@ -154,6 +157,8 @@ class SettingsActivity : BaseComponentActivity() {
+             onSystemVpnSettingsClicked = ::openSystemVpnSettings,
+             onBatteryOptimizationClicked = ::openBatteryOptimizationSettings,
+             onNotificationsClicked = ::openNotificationSettings,
++            chainEntryName = chainEntryName,
++            onChainEntryClicked = { startActivity(Intent(this, UralChainEntryActivity::class.java)) },
+             onResetSettings = {
+                 viewModel.resetSettings()
+                 android.widget.Toast.makeText(this, R.string.settings_reset_done, android.widget.Toast.LENGTH_SHORT).show()
+@@ -176,6 +181,8 @@ fun SettingsScreen(
+     onBatteryOptimizationClicked: () -> Unit,
+     onNotificationsClicked: () -> Unit = {},
+     onResetSettings: () -> Unit = {},
++    chainEntryName: String? = null,
++    onChainEntryClicked: () -> Unit = {},
+ ) {
+     val scrollState = rememberScrollState()
+     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+@@ -405,6 +412,11 @@ fun SettingsScreen(
+                     checked = renewOnFail,
+                     onCheckedChange = { renewOnFail = it }
+                 )
++                SettingsMenuItem(
++                    title = stringResource(R.string.chain_entry_title),
++                    subtitle = chainEntryName ?: stringResource(R.string.chain_entry_none),
++                    onClick = onChainEntryClicked
++                )
+                 SettingsSwitchItem(
+                     title = stringResource(R.string.title_pref_warp),
+                     summary = stringResource(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+index 048ec71..2c6e648 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+@@ -14,6 +14,7 @@ import com.v2ray.ang.handler.AlwaysOnVpnState
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.handler.SettingsManager
++import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralSettingsReset
+ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.root.RootManager
+@@ -42,6 +43,17 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
+     private val _warpBusy = MutableStateFlow(false)
+     val warpBusy = _warpBusy.asStateFlow()
+ 
++    private val _chainEntryName = MutableStateFlow<String?>(null)
++    val chainEntryName = _chainEntryName.asStateFlow()
++
++    suspend fun refreshChainEntry() {
++        _chainEntryName.value = withContext(Dispatchers.IO) {
++            val guid = MmkvManager.getSelectServer() ?: return@withContext null
++            val profile = MmkvManager.decodeServerConfig(guid) ?: return@withContext null
++            UralChain.entryForExit(guid, profile)?.profile?.remarks
++        }
++    }
++
+     suspend fun refreshOrdinaryProfilesPresence() {
+         _hasOrdinaryProfiles.value = withContext(Dispatchers.IO) {
+             MmkvManager.decodeAllServerList().any { guid ->
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 2bc773e..351a732 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -929,4 +929,17 @@
+     <string name="settings_reset_title">Сбросить настройки?</string>
+     <string name="settings_reset_text">Настройки станут такими, как после установки. Подписки, серверы, правила и HWID останутся.</string>
+     <string name="settings_reset_done">Настройки сброшены</string>
++    <string name="chain_set_as_entry">Выбрать входным</string>
++    <string name="chain_clear_entry">Убрать вход</string>
++    <string name="chain_entry_title">Входной сервер</string>
++    <string name="chain_entry_none">Без входа</string>
++    <string name="chain_entry_chip">Вход: %1$s</string>
++    <string name="chain_entry_hint">Вход выбирается из той же подписки, что и выход. Трафик к выбранному выходу пойдёт через этот сервер.</string>
++    <string name="chain_entry_exit">Выход: %1$s</string>
++    <string name="chain_entry_unavailable">Этот сервер нельзя выбрать входным</string>
++    <string name="chain_entry_no_subscription">Цепочка работает только для локаций подписки</string>
++    <string name="chain_entry_no_candidates">В этой подписке нет других серверов, подходящих для входа</string>
++    <string name="chain_entry_saved">Вход сохранён</string>
++    <string name="chain_entry_cleared">Вход убран</string>
++    <string name="notification_chain_line">Вход: %1$s → %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 468e2d5..e30653b 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -923,4 +923,17 @@
+     <string name="settings_reset_title">Reset settings?</string>
+     <string name="settings_reset_text">Settings will return to their defaults. Subscriptions, servers, rules and HWID will stay.</string>
+     <string name="settings_reset_done">Settings reset</string>
++    <string name="chain_set_as_entry">Use as entry</string>
++    <string name="chain_clear_entry">Remove entry</string>
++    <string name="chain_entry_title">Entry server</string>
++    <string name="chain_entry_none">No entry</string>
++    <string name="chain_entry_chip">Entry: %1$s</string>
++    <string name="chain_entry_hint">The entry is chosen from the same subscription as the exit. Traffic to the selected exit goes through this server.</string>
++    <string name="chain_entry_exit">Exit: %1$s</string>
++    <string name="chain_entry_unavailable">This server cannot be used as an entry</string>
++    <string name="chain_entry_no_subscription">Chaining works only for subscription locations</string>
++    <string name="chain_entry_no_candidates">There are no other servers in this subscription suitable as an entry</string>
++    <string name="chain_entry_saved">Entry saved</string>
++    <string name="chain_entry_cleared">Entry removed</string>
++    <string name="notification_chain_line">Entry: %1$s → %2$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralActiveOutboundTrackerTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralActiveOutboundTrackerTest.kt
+index a577edc..0246ff6 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralActiveOutboundTrackerTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralActiveOutboundTrackerTest.kt
+@@ -58,4 +58,11 @@ class UralActiveOutboundTrackerTest {
+             stat("ural_rule_missing_0", 50_000), stat("ural_dep_ural_rule_001_000_1", 50_000_000)), 1_000L)
+         assertNull(tracker.activeTag)
+     }
++
++    @Test
++    fun chainEntryTagDoesNotBecomeTheActiveExit() {
++        val tracker = UralActiveOutboundTracker()
++        tracker.update(listOf(stat(UralChain.ENTRY_TAG, 5_000_000), stat("auto-1", 50_000)), 1_000L)
++        assertEquals("auto-1", tracker.activeTag)
++    }
+ }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralChainTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralChainTest.kt
+new file mode 100644
+index 0000000..9e4424f
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralChainTest.kt
+@@ -0,0 +1,88 @@
++package com.v2ray.ang.handler
++
++import com.google.gson.JsonParser
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralChainTest {
++    private fun entryOutbound() = JsonParser.parseString(
++        """{"tag":"ural-chain-entry","protocol":"vless","settings":{"vnext":[{"address":"1.2.3.4","port":443,"users":[{"id":"u"}]}]},"streamSettings":{"network":"tcp","security":"reality"}}"""
++    ).asJsonObject
++
++    @Test
++    fun injectsEntryIntoLocationConfig() {
++        val json = JsonParser.parseString(
++            """{"outbounds":[
++                {"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"a.example","port":443,"users":[{"id":"u"}]}]},"streamSettings":{"network":"tcp","security":"reality"}},
++                {"tag":"direct","protocol":"freedom"},
++                {"tag":"block","protocol":"blackhole"}
++            ],"routing":{"rules":[{"type":"field","outboundTag":"proxy","network":"tcp,udp"}]}}"""
++        ).asJsonObject
++        assertTrue(UralChain.injectEntry(json, entryOutbound()))
++        val outbounds = json.getAsJsonArray("outbounds")
++        assertEquals(4, outbounds.size())
++        val proxy = outbounds[0].asJsonObject
++        assertEquals("ural-chain-entry", proxy.getAsJsonObject("streamSettings").getAsJsonObject("sockopt").get("dialerProxy").asString)
++        assertEquals("ural-chain-entry", outbounds[3].asJsonObject.get("tag").asString)
++        assertEquals("direct", outbounds[1].asJsonObject.get("tag").asString)
++        assertEquals("block", outbounds[2].asJsonObject.get("tag").asString)
++        // a second injection is ignored
++        assertFalse(UralChain.injectEntry(json, entryOutbound()))
++    }
++
++    @Test
++    fun autopilotSkipsUdpExitsAndChainsTcpOnes() {
++        val json = JsonParser.parseString(
++            """{"outbounds":[
++                {"tag":"auto-1","protocol":"vless","settings":{},"streamSettings":{"network":"tcp","security":"reality"}},
++                {"tag":"auto-5","protocol":"hysteria","settings":{},"streamSettings":{"network":"hysteria","security":"tls"}},
++                {"tag":"cdn-1","protocol":"vless","settings":{},"streamSettings":{"network":"xhttp","security":"tls"}},
++                {"tag":"direct","protocol":"freedom"},
++                {"tag":"block","protocol":"blackhole"},
++                {"tag":"to-cdn","protocol":"loopback"}
++            ],"routing":{"rules":[{"type":"field","balancerTag":"bal","network":"tcp,udp"}],"balancers":[
++                {"tag":"bal","selector":["auto"],"strategy":{"type":"leastLoad"}},
++                {"tag":"bal-cdn","selector":["cdn"],"strategy":{"type":"leastLoad"}}
++            ]},"burstObservatory":{"subjectSelector":["auto","cdn"],"pingConfig":{"url":"https://www.gstatic.com/generate_204"}}}"""
++        ).asJsonObject
++        assertTrue(UralChain.injectEntry(json, entryOutbound()))
++        val outbounds = json.getAsJsonArray("outbounds")
++        val byTag = outbounds.map { it.asJsonObject }.associateBy { it.get("tag").asString }
++        assertEquals("ural-chain-entry", byTag.getValue("auto-1").getAsJsonObject("streamSettings").getAsJsonObject("sockopt").get("dialerProxy").asString)
++        assertEquals("ural-chain-entry", byTag.getValue("cdn-1").getAsJsonObject("streamSettings").getAsJsonObject("sockopt").get("dialerProxy").asString)
++        assertFalse(byTag.containsKey("auto-5"))
++        assertTrue(byTag.containsKey("ural-unchained-auto-5"))
++        // Prefix selectors keep matching chained tags and stop matching the renamed UDP exit.
++        val balancers = json.getAsJsonObject("routing").getAsJsonArray("balancers")
++        assertEquals("auto", balancers[0].asJsonObject.getAsJsonArray("selector")[0].asString)
++        val selectors = json.getAsJsonObject("burstObservatory").getAsJsonArray("subjectSelector")
++        assertEquals(listOf("auto", "cdn"), selectors.map { it.asString })
++    }
++
++    @Test
++    fun hysteriaOnlyLocationIsNotChainable() {
++        val json = JsonParser.parseString(
++            """{"outbounds":[
++                {"tag":"proxy","protocol":"hysteria","settings":{},"streamSettings":{"network":"hysteria","security":"tls"}},
++                {"tag":"direct","protocol":"freedom"}
++            ]}"""
++        ).asJsonObject
++        assertFalse(UralChain.injectEntry(json, entryOutbound()))
++        assertFalse(UralChain.rawConfigCanExit(json.toString()))
++    }
++
++    @Test
++    fun entryCapabilityRequiresSingleChainableProxyOutbound() {
++        val location = """{"outbounds":[{"tag":"proxy","protocol":"vless","streamSettings":{"network":"tcp","security":"reality"}},{"tag":"direct","protocol":"freedom"}]}"""
++        val hysteria = """{"outbounds":[{"tag":"proxy","protocol":"hysteria","streamSettings":{"network":"hysteria"}},{"tag":"direct","protocol":"freedom"}]}"""
++        val autopilot = """{"outbounds":[{"tag":"auto-1","protocol":"vless","streamSettings":{"network":"tcp"}},{"tag":"auto-2","protocol":"vless","streamSettings":{"network":"tcp"}}]}"""
++        assertTrue(UralChain.rawLocationCanBeEntry(location))
++        assertFalse(UralChain.rawLocationCanBeEntry(hysteria))
++        assertFalse(UralChain.rawLocationCanBeEntry(autopilot))
++        assertTrue(UralChain.rawConfigCanExit(autopilot))
++        assertTrue(UralChain.isInternalTag(UralChain.ENTRY_TAG))
++        assertFalse(UralChain.isInternalTag("auto-1"))
++    }
++}
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSettingsResetTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSettingsResetTest.kt
+index 4c31ec9..7d3f0ae 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSettingsResetTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralSettingsResetTest.kt
+@@ -15,6 +15,7 @@ class UralSettingsResetTest {
+         assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_URALVPN_SUBSCRIPTION_DNS_PREFIX + "abc"))
+         assertTrue(UralSettingsReset.shouldKeep("pref_uralvpn_subscription_rule_action_block"))
+         assertTrue(UralSettingsReset.shouldKeep("pref_uralvpn_happ_profiles"))
++        assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_URALVPN_CHAIN_ENTRY_PREFIX + "sub"))
+         assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_CORE_RUNNING))
+         assertTrue(UralSettingsReset.shouldKeep(AppConfig.PREF_URALVPN_PAUSE_UNTIL))
+     }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainImportMenuTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainImportMenuTest.kt
+index 4da8415..91ad7b5 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainImportMenuTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/MainImportMenuTest.kt
+@@ -18,11 +18,42 @@ class MainImportMenuTest {
+     @Test
+     fun regularMoreMenuContainsEveryActionInDisplayOrder() {
+         assertEquals(
+-            ServerMenuAction.entries,
++            listOf(
++                ServerMenuAction.ShareQRCode,
++                ServerMenuAction.ShareClipboard,
++                ServerMenuAction.ShareFullContent,
++                ServerMenuAction.Edit,
++                ServerMenuAction.Delete,
++            ),
+             serverMenuActions(isComplexProfile = false, includeManagementActions = true),
+         )
+     }
+ 
++    @Test
++    fun chainActionIsAppendedOnlyToManagementMenu() {
++        assertEquals(
++            listOf(
++                ServerMenuAction.ShareFullContent,
++                ServerMenuAction.Edit,
++                ServerMenuAction.Delete,
++                ServerMenuAction.SetEntry,
++            ),
++            serverMenuActions(
++                isComplexProfile = true,
++                includeManagementActions = true,
++                chainAction = ServerMenuAction.SetEntry,
++            ),
++        )
++        assertEquals(
++            listOf(ServerMenuAction.ShareFullContent),
++            serverMenuActions(
++                isComplexProfile = true,
++                includeManagementActions = false,
++                chainAction = ServerMenuAction.SetEntry,
++            ),
++        )
++    }
++
+     @Test
+     fun complexShareMenuContainsOnlyFullContent() {
+         assertEquals(
