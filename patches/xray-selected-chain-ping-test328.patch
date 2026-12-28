@@ -1,0 +1,131 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index e2376c8..f34d4bf 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -99,7 +99,11 @@ object CoreConfigManager {
+      *
+      * The core flow is reused, then non-essential sections are removed.
+      */
+-    fun getV2rayConfig4Speedtest(context: Context, guid: String): ConfigResult {
++    fun getV2rayConfig4Speedtest(
++        context: Context,
++        guid: String,
++        includeChain: Boolean = true,
++    ): ConfigResult {
+         try {
+             val configContext = CoreConfigContextBuilder.build(context, guid)
+                 ?: return ConfigResult(
+@@ -108,7 +112,7 @@ object CoreConfigManager {
+                     errorMessage = "Failed to build config context"
+                 )
+             if (configContext.isCustom) {
+-                return buildV2rayCustomConfig(configContext, forSpeedtest = true)
++                return buildV2rayCustomConfig(configContext, forSpeedtest = true, includeChain = includeChain)
+             }
+             val v2rayConfig = buildUnifiedConfig(configContext, forSpeedtest = true)
+             v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
+@@ -144,7 +148,11 @@ object CoreConfigManager {
+     /**
+      * Build configuration for custom profiles.
+      */
+-    private fun buildV2rayCustomConfig(configContext: CoreConfigContext, forSpeedtest: Boolean = false): ConfigResult {
++    private fun buildV2rayCustomConfig(
++        configContext: CoreConfigContext,
++        forSpeedtest: Boolean = false,
++        includeChain: Boolean = true,
++    ): ConfigResult {
+         val context = configContext.context
+         val raw = MmkvManager.decodeServerRaw(configContext.guid)
+             ?: return ConfigResult(
+@@ -170,7 +178,7 @@ object CoreConfigManager {
+         UralSubscriptionDns.applyCustom(json, profile?.subscriptionId)
+         UralEndpointHosts.observeNetwork(configContext.context)
+         if (!forSpeedtest) com.v2ray.ang.handler.UralRuleLocations.apply(json, configContext.context)
+-        UralChain.applyToCustomConfig(configContext.guid, profile, json)
++        if (!forSpeedtest || includeChain) UralChain.applyToCustomConfig(configContext.guid, profile, json)
+         UralEndpointHosts.apply(json)
+         com.v2ray.ang.handler.UralCoreTrace.apply(json, configContext.context)
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
+index 57608b2..167332b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
+@@ -11,6 +11,7 @@ import com.v2ray.ang.handler.CustomEndpoint
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.handler.SpeedtestManager
++import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralSimulation
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CoroutineName
+@@ -196,12 +197,16 @@ class RealPingWorkerService(
+ 
+     /** Honest measurement through the tunnel; unavailable when the tunnel fails. */
+     private fun measureThroughTunnel(guid: String, connectMillis: Long): ProbeResult {
+-        val configResult = CoreConfigManager.getV2rayConfig4Speedtest(context, guid)
++        val profile = MmkvManager.decodeServerConfig(guid)
++        // The location list stays a direct latency comparison; only the selected
++        // location is measured through the active entry chain, like the notification.
++        val includeChain = guid == MmkvManager.getSelectServer() &&
++            UralChain.entryForExit(guid, profile) != null
++        val configResult = CoreConfigManager.getV2rayConfig4Speedtest(context, guid, includeChain)
+         if (!configResult.status) {
+             return ProbeResult(-1L)
+         }
+         val testUrl = testUrlOverride?.takeIf { it.isNotBlank() } ?: SettingsManager.getDelayTestUrl()
+-        val profile = MmkvManager.decodeServerConfig(guid)
+         val rawConfig = if (profile?.configType == EConfigType.CUSTOM) {
+             MmkvManager.decodeServerRaw(guid).orEmpty()
+         } else {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
+index 351c20f..c6a8c8b 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
+@@ -9,6 +9,7 @@ internal object AutoPingPolicy {
+         val serverGuids: Set<String>,
+         val networkVersion: Long,
+         val chainEntryGuid: String? = null,
++        val selectedGuid: String? = null,
+     )
+     data class Completed(val scope: Scope, val atMillis: Long)
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 632f5fe..623c7a9 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -1284,6 +1284,7 @@ class MainViewModel(
+             currentServers().map { it.guid }.toSet(),
+             pingNetworkVersion,
+             UralChain.storedEntryGuid(groupId),
++            uiState.value.selectedGuid,
+         )
+     }
+ 
+@@ -1360,6 +1361,7 @@ class MainViewModel(
+             serverGuids.toSet(),
+             pingNetworkVersion,
+             UralChain.storedEntryGuid(groupId),
++            uiState.value.selectedGuid,
+         )
+         val request = testRequests.beginBulk(groupId, pingScope)
+         lastCompletedPing = null
+@@ -1419,6 +1421,7 @@ class MainViewModel(
+             setOf(guid),
+             pingNetworkVersion,
+             UralChain.storedEntryGuid(groupId),
++            uiState.value.selectedGuid,
+         )
+         val request = testRequests.beginBulk(groupId, pingScope)
+         lastCompletedPing = null
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
+index 3d288b9..96c8d72 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
+@@ -29,6 +29,7 @@ class AutoPingPolicyTest {
+             scope.copy(serverGuids = setOf("second", "third")),
+             scope.copy(networkVersion = 2),
+             scope.copy(chainEntryGuid = "entry"),
++            scope.copy(selectedGuid = "first"),
+         )) {
+             assertTrue(AutoPingPolicy.shouldPing(true, changed, scope, completed, 2000))
+         }
