@@ -1,0 +1,131 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
+index 8a76d23..351c20f 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/AutoPingPolicy.kt
+@@ -4,7 +4,12 @@ package com.v2ray.ang.ui.main
+ internal object AutoPingPolicy {
+     private const val FRESH_RESULTS_MS = 60_000L
+ 
+-    data class Scope(val groupId: String, val serverGuids: Set<String>, val networkVersion: Long)
++    data class Scope(
++        val groupId: String,
++        val serverGuids: Set<String>,
++        val networkVersion: Long,
++        val chainEntryGuid: String? = null,
++    )
+     data class Completed(val scope: Scope, val atMillis: Long)
+ 
+     fun shouldPing(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 03e3f90..632f5fe 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -1176,7 +1176,11 @@ class MainViewModel(
+             _uiState.update { it.copy(chainEntryGuid = chain.first, chainEntryName = chain.second) }
+             toast(R.string.chain_entry_saved)
+             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_CORE_RUNNING, false)) {
+-                withContext(Dispatchers.Main) { LauncherManager.restartService(app) }
++                lastCompletedPing = null
++                withContext(Dispatchers.Main) {
++                    LauncherManager.restartService(app)
++                    scheduleAutoPing()
++                }
+             }
+         }
+     }
+@@ -1192,7 +1196,11 @@ class MainViewModel(
+             if (selectedSubscription == subscriptionId &&
+                 MmkvManager.decodeSettingsBool(AppConfig.PREF_CORE_RUNNING, false)
+             ) {
+-                withContext(Dispatchers.Main) { LauncherManager.restartService(app) }
++                lastCompletedPing = null
++                withContext(Dispatchers.Main) {
++                    LauncherManager.restartService(app)
++                    scheduleAutoPing()
++                }
+             }
+         }
+     }
+@@ -1268,19 +1276,24 @@ class MainViewModel(
+         }
+     }
+ 
++    private fun currentPingScope(): AutoPingPolicy.Scope? {
++        val groupId = uiState.value.selectedGroupId
++        if (groupId != uiState.value.selectedServerGroupId) return null
++        return AutoPingPolicy.Scope(
++            groupId,
++            currentServers().map { it.guid }.toSet(),
++            pingNetworkVersion,
++            UralChain.storedEntryGuid(groupId),
++        )
++    }
++
+     private fun scheduleAutoPing(delayMillis: Long = AUTO_PING_DELAY_MS) {
+         autoPingJob?.cancel()
+         autoPingJob = viewModelScope.launch {
+             kotlinx.coroutines.delay(delayMillis)
+             autoPingJob = null
+             if (!appForeground) return@launch
+-            val groupId = uiState.value.selectedGroupId
+-            if (groupId != uiState.value.selectedServerGroupId) return@launch
+-            val scope = AutoPingPolicy.Scope(
+-                groupId,
+-                currentServers().map { it.guid }.toSet(),
+-                pingNetworkVersion,
+-            )
++            val scope = currentPingScope() ?: return@launch
+             if (AutoPingPolicy.shouldPing(
+                     uiState.value.isRunning,
+                     scope,
+@@ -1342,7 +1355,12 @@ class MainViewModel(
+                 }
+             )
+         }
+-        val pingScope = AutoPingPolicy.Scope(groupId, serverGuids.toSet(), pingNetworkVersion)
++        val pingScope = AutoPingPolicy.Scope(
++            groupId,
++            serverGuids.toSet(),
++            pingNetworkVersion,
++            UralChain.storedEntryGuid(groupId),
++        )
+         val request = testRequests.beginBulk(groupId, pingScope)
+         lastCompletedPing = null
+         val message = TestServiceMessage(
+@@ -1396,7 +1414,12 @@ class MainViewModel(
+                 }
+             )
+         }
+-        val pingScope = AutoPingPolicy.Scope(groupId, setOf(guid), pingNetworkVersion)
++        val pingScope = AutoPingPolicy.Scope(
++            groupId,
++            setOf(guid),
++            pingNetworkVersion,
++            UralChain.storedEntryGuid(groupId),
++        )
+         val request = testRequests.beginBulk(groupId, pingScope)
+         lastCompletedPing = null
+         val message = TestServiceMessage(
+@@ -1478,6 +1501,10 @@ class MainViewModel(
+ 
+     fun setAppForeground(active: Boolean) {
+         appForeground = active
++        if (!active || !uiState.value.isRunning) return
++        val scope = currentPingScope() ?: return
++        val completed = lastCompletedPing
++        if (completed != null && completed.scope != scope) scheduleAutoPing()
+     }
+ 
+     // ---------- Running state ----------
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
+index 5511755..3d288b9 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/main/AutoPingPolicyTest.kt
+@@ -28,6 +28,7 @@ class AutoPingPolicyTest {
+             scope.copy(groupId = "other"),
+             scope.copy(serverGuids = setOf("second", "third")),
+             scope.copy(networkVersion = 2),
++            scope.copy(chainEntryGuid = "entry"),
+         )) {
+             assertTrue(AutoPingPolicy.shouldPing(true, changed, scope, completed, 2000))
+         }
