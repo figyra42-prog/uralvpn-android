@@ -1,0 +1,14 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+index f34d4bf..09b5456 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt
+@@ -34,7 +34,8 @@ import com.v2ray.ang.util.Utils
+ object CoreConfigManager {
+     internal fun ruleLocationConfig(context: Context, guid: String): JsonObject {
+         val profile = MmkvManager.decodeServerConfig(guid) ?: error("Локация правила удалена")
+-        require(!UralSimulation.isBlocked(profile)) { "Локация правила недоступна" }
++        // Block simulation closes direct ports (port 1) later in applyToCustomConfig /
++        // CoreConfigContextBuilder; it must not fail the whole VPN configuration for a rule.
+         if (profile.configType == EConfigType.CUSTOM) {
+             val raw = MmkvManager.decodeServerRaw(guid) ?: error("Нет конфигурации локации")
+             return JsonUtil.parseString(UralSimulation.applyToCustomConfig(raw, profile.remarks))?.asJsonObject
