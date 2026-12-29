@@ -1,0 +1,73 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index ca3ea49..b5ddbd4 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -79,8 +79,10 @@ object CoreServiceManager {
+     private var chainHealthJob: Job? = null
+     private const val CHAIN_HEALTH_INITIAL_DELAY_MS = 4_000L
+     private const val CHAIN_HEALTH_RETRY_MS = 2_000L
+-    private const val CHAIN_HEALTH_INTERVAL_MS = 45_000L
+-    private const val CHAIN_HEALTH_IDLE_INTERVAL_MS = 180_000L
++    private const val CHAIN_HEALTH_INTERVAL_MS = 120_000L
++    private const val CHAIN_HEALTH_IDLE_INTERVAL_MS = 600_000L
++    private const val CHAIN_HEALTH_FAILURE_INTERVAL_MS = 300_000L
++    private const val CHAIN_HEALTH_MAX_FAILURE_INTERVAL_MS = 600_000L
+     private const val CHAIN_CHECK_DELAY_MS = 1_500L
+     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+ 
+@@ -373,21 +375,28 @@ object CoreServiceManager {
+         updateChainUnavailable(service, false)
+         chainHealthJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+             delay(CHAIN_HEALTH_INITIAL_DELAY_MS)
++            var failureChecks = 0
+             while (isActive && !isStopping) {
+                 if (!isRunning()) break
+                 val currentService = getService()
+                 if (selectedChainEntryName() == null) {
++                    failureChecks = 0
+                     updateChainUnavailable(currentService, false)
+                 } else {
++                    val wasUnavailable = UralChainHealth.isUnavailable()
+                     var reachable = probeChainReachable()
+-                    if (!reachable && isActive && isRunning()) {
++                    // Retry once only when the chain was healthy: while it is already
++                    // marked unavailable, a single probe avoids repeated 12-second waits.
++                    if (!reachable && !wasUnavailable && isActive && isRunning()) {
+                         delay(CHAIN_HEALTH_RETRY_MS)
+                         reachable = probeChainReachable()
+                     }
+                     if (isActive && isRunning()) {
+                         if (reachable) {
++                            failureChecks = 0
+                             updateChainUnavailable(currentService, false)
+                         } else if (currentService != null && hasUpstreamInternet(currentService)) {
++                            failureChecks++
+                             LogUtil.w(AppConfig.TAG, "Chain health: probe failed, entry unavailable")
+                             updateChainUnavailable(currentService, true)
+                         }
+@@ -396,7 +405,13 @@ object CoreServiceManager {
+                 val interactive = runCatching {
+                     currentService?.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+                 }.getOrDefault(true)
+-                delay(if (interactive) CHAIN_HEALTH_INTERVAL_MS else CHAIN_HEALTH_IDLE_INTERVAL_MS)
++                val nextDelay = when {
++                    failureChecks == 1 -> CHAIN_HEALTH_FAILURE_INTERVAL_MS
++                    failureChecks > 1 -> CHAIN_HEALTH_MAX_FAILURE_INTERVAL_MS
++                    interactive -> CHAIN_HEALTH_INTERVAL_MS
++                    else -> CHAIN_HEALTH_IDLE_INTERVAL_MS
++                }
++                delay(nextDelay)
+             }
+         }
+     }
+@@ -410,8 +425,9 @@ object CoreServiceManager {
+                 updateChainUnavailable(service, false)
+                 return@launch
+             }
++            val wasUnavailable = UralChainHealth.isUnavailable()
+             var reachable = probeChainReachable()
+-            if (!reachable && isActive && isRunning()) {
++            if (!reachable && !wasUnavailable && isActive && isRunning()) {
+                 delay(CHAIN_HEALTH_RETRY_MS)
+                 reachable = probeChainReachable()
+             }
