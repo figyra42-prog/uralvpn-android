@@ -1,0 +1,276 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+index d9756bd..fbcf7af 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainDrawer.kt
+@@ -63,39 +63,51 @@ enum class MainDestination(
+     Home(R.drawable.ic_home_24dp, R.string.menu_home, R.string.menu_subtitle_home),
+     AddSubscription(R.drawable.ic_add_24dp, R.string.menu_add_subscription, R.string.menu_subtitle_add_subscription),
+     Routing(R.drawable.ic_outline_filter_alt_24, R.string.title_ural_routing, R.string.menu_subtitle_routing),
+-    AppLocations(R.drawable.ic_per_apps_24dp, R.string.app_locations_menu, R.string.menu_subtitle_app_locations),
++    AppLocations(R.drawable.ic_per_apps_24dp, R.string.menu_rules_locations, R.string.menu_subtitle_app_locations),
+     ServiceCheck(R.drawable.ic_globe_24dp, R.string.menu_service_check, R.string.menu_subtitle_service_check),
+     PerAppProxy(R.drawable.ic_per_apps_24dp, R.string.menu_apps, R.string.menu_subtitle_per_app_proxy),
+     Logcat(R.drawable.ic_logcat_24dp, R.string.menu_logs, R.string.menu_subtitle_logcat),
+     Settings(R.drawable.ic_settings_24dp, R.string.title_settings, R.string.menu_subtitle_settings),
+     Subscriptions(R.drawable.ic_link_24dp, R.string.menu_my_subscription, R.string.menu_subtitle_subscriptions),
+-    CheckUpdate(R.drawable.ic_check_update_24dp, R.string.menu_updates, R.string.menu_subtitle_check_update),
++    CheckUpdate(R.drawable.ic_check_update_24dp, R.string.menu_update_app, R.string.menu_subtitle_check_update),
+     Notifications(R.drawable.ic_notifications_24dp, R.string.menu_notifications, R.string.menu_subtitle_notifications),
+     UralVpnSite(R.drawable.ic_globe_24dp, R.string.menu_uralvpn_site, R.string.menu_subtitle_site),
+     About(R.drawable.ic_about_24dp, R.string.menu_about, R.string.menu_subtitle_about),
+-    BackupRestore(R.drawable.ic_restore_24dp, R.string.title_configuration_backup_restore, R.string.menu_subtitle_backup_restore)
++    BackupRestore(R.drawable.ic_restore_24dp, R.string.menu_backup, R.string.menu_subtitle_backup_restore)
+ }
+ 
+-private val topItems = listOf(
+-    MainDestination.Home,
+-    MainDestination.Subscriptions,
+-    MainDestination.AddSubscription,
+-    MainDestination.AppLocations,
+-    MainDestination.Routing,
+-    MainDestination.ServiceCheck,
+-    MainDestination.Settings
++private data class MenuGroup(
++    @StringRes val titleRes: Int?,
++    val items: List<MainDestination>,
+ )
+ 
+-private val bottomItems = listOf(
+-    MainDestination.CheckUpdate,
+-    MainDestination.UralVpnSite,
+-    MainDestination.About
+-)
+-
+-private val moreItems = listOf(
+-    MainDestination.Logcat,
+-    // UralVPN: routing and geo assets are controlled by the subscription.
+-    MainDestination.BackupRestore
++private val menuGroups = listOf(
++    MenuGroup(
++        R.string.menu_group_main,
++        listOf(MainDestination.Home, MainDestination.ServiceCheck),
++    ),
++    MenuGroup(
++        R.string.menu_group_subscriptions,
++        listOf(MainDestination.Subscriptions, MainDestination.AddSubscription),
++    ),
++    MenuGroup(
++        R.string.menu_group_apps_routes,
++        listOf(MainDestination.PerAppProxy, MainDestination.AppLocations, MainDestination.Routing),
++    ),
++    MenuGroup(
++        null,
++        listOf(MainDestination.Settings),
++    ),
++    MenuGroup(
++        R.string.menu_more,
++        listOf(
++            MainDestination.CheckUpdate,
++            MainDestination.BackupRestore,
++            MainDestination.Logcat,
++            MainDestination.UralVpnSite,
++            MainDestination.About,
++        ),
++    ),
+ )
+ 
+ @Composable
+@@ -165,42 +177,32 @@ fun MainDrawerContent(
+                         .clip(RoundedCornerShape(24.dp)),
+                 )
+             }
+-            Spacer(Modifier.height(16.dp))
+-
+-            MenuCard {
+-                topItems.forEachIndexed { index, item ->
+-                    DrawerItem(
+-                        item = item,
+-                        onAddSubscription = onAddSubscription,
+-                        onNavigate = onNavigate,
+-                        extraModifier = if (index == 0 && firstItemFocusRequester != null) {
+-                            Modifier.focusRequester(firstItemFocusRequester)
+-                        } else {
+-                            Modifier
+-                        },
++            Spacer(Modifier.height(8.dp))
++            menuGroups.forEachIndexed { groupIndex, group ->
++                group.titleRes?.let { titleRes ->
++                    Text(
++                        text = stringResource(titleRes),
++                        style = MaterialTheme.typography.titleSmall,
++                        color = MaterialTheme.colorScheme.secondary,
++                        modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 8.dp, bottom = 8.dp),
+                     )
+                 }
+-            }
+-            Spacer(Modifier.height(16.dp))
+-            MenuCard {
+-                bottomItems.forEach { item ->
+-                    DrawerItem(item, onAddSubscription, onNavigate)
+-                }
+-            }
+-            if (moreItems.isNotEmpty()) {
+-                Text(
+-                    text = stringResource(R.string.menu_more),
+-                    style = MaterialTheme.typography.titleSmall,
+-                    color = MaterialTheme.colorScheme.secondary,
+-                    modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 20.dp, bottom = 8.dp),
+-                )
+                 MenuCard {
+-                    moreItems.forEach { item ->
+-                        DrawerItem(item, onAddSubscription, onNavigate)
++                    group.items.forEachIndexed { index, item ->
++                        DrawerItem(
++                            item = item,
++                            onAddSubscription = onAddSubscription,
++                            onNavigate = onNavigate,
++                            extraModifier = if (groupIndex == 0 && index == 0 && firstItemFocusRequester != null) {
++                                Modifier.focusRequester(firstItemFocusRequester)
++                            } else {
++                                Modifier
++                            },
++                        )
+                     }
+                 }
++                Spacer(Modifier.height(16.dp))
+             }
+-            Spacer(Modifier.height(16.dp))
+         }
+     }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index be1307e..e328efa 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -3,7 +3,6 @@ package com.v2ray.ang.ui.routing
+ import android.os.Bundle
+ import android.content.Intent
+ import com.v2ray.ang.ui.main.UralChainEntryActivity
+-import com.v2ray.ang.ui.perappproxy.PerAppProxyActivity
+ import com.v2ray.ang.ui.server.ServerProxyChainActivity
+ import com.v2ray.ang.ui.compose.SettingsMenuItem
+ import androidx.compose.ui.res.painterResource
+@@ -72,7 +71,6 @@ class UralRoutingActivity : BaseComponentActivity() {
+                 if (viewModel.save()) finish()
+             },
+             onBackClick = { finish() },
+-            onAppsClick = { startActivity(Intent(this, PerAppProxyActivity::class.java)) },
+             onChainClick = {
+                 startActivity(
+                     Intent(this, ServerProxyChainActivity::class.java).putExtra(
+@@ -82,7 +80,6 @@ class UralRoutingActivity : BaseComponentActivity() {
+                 )
+             },
+             onChainEntryClick = { startActivity(Intent(this, UralChainEntryActivity::class.java)) },
+-            onRulesClick = { startActivity(Intent(this, UralRulesActivity::class.java)) },
+             onProfilesClick = { startActivity(Intent(this, UralProfilesActivity::class.java)) },
+             onSubscriptionDnsClick = {
+                 startActivity(Intent(this, UralSubscriptionDnsActivity::class.java))
+@@ -102,12 +99,10 @@ fun UralRoutingScreen(
+     onFakeDnsChange: (Boolean) -> Unit,
+     onSave: () -> Unit,
+     onBackClick: () -> Unit,
+-    onAppsClick: () -> Unit = {},
+     onChainClick: () -> Unit = {},
+     chainEntryName: String? = null,
+     showOrdinaryChain: Boolean = true,
+     onChainEntryClick: () -> Unit = {},
+-    onRulesClick: () -> Unit = {},
+     onProfilesClick: () -> Unit = {},
+     onSubscriptionDnsClick: () -> Unit = {},
+     onDirectProfileDnsChange: (Boolean) -> Unit = {},
+@@ -131,24 +126,12 @@ fun UralRoutingScreen(
+                 .verticalScroll(rememberScrollState())
+                 .padding(vertical = 8.dp)
+         ) {
+-            SettingsMenuItem(
+-                icon = painterResource(R.drawable.ic_per_apps_24dp),
+-                title = stringResource(R.string.routing_apps_title),
+-                subtitle = stringResource(R.string.routing_apps_summary),
+-                onClick = onAppsClick
+-            )
+             SettingsMenuItem(
+                 icon = painterResource(R.drawable.ic_link_24dp),
+                 title = stringResource(R.string.routing_profiles_title),
+                 subtitle = stringResource(R.string.routing_profiles_summary),
+                 onClick = onProfilesClick
+             )
+-            SettingsMenuItem(
+-                icon = painterResource(R.drawable.ic_edit_24dp),
+-                title = stringResource(R.string.routing_rules_title),
+-                subtitle = stringResource(R.string.routing_rules_summary),
+-                onClick = onRulesClick
+-            )
+             SettingsMenuItem(
+                 icon = painterResource(R.drawable.ic_globe_24dp),
+                 title = stringResource(R.string.smart_select_title),
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 9fd0e3f..dd28389 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -535,17 +535,23 @@
+     <string name="menu_subtitle_home">Подключение и выбранная локация</string>
+     <string name="menu_subtitle_subscriptions">Список подписок и обновление</string>
+     <string name="menu_subtitle_add_subscription">Ссылка, QR-код или буфер обмена</string>
+-    <string name="menu_subtitle_app_locations">Какие сайты и приложения идут через VPN</string>
+-    <string name="menu_subtitle_routing">Маршруты, DNS, входной сервер и цепочка</string>
+-    <string name="menu_subtitle_service_check">Проверка доступности сервисов</string>
+-    <string name="menu_subtitle_per_app_proxy">Какие приложения идут через VPN</string>
+-    <string name="menu_subtitle_logcat">Журнал работы приложения</string>
+-    <string name="menu_subtitle_settings">Подключение, внешний вид и приложение</string>
+-    <string name="menu_subtitle_check_update">Проверить наличие новой версии</string>
++    <string name="menu_subtitle_app_locations">Правила для приложений, сайтов и IP, локации для правил</string>
++    <string name="menu_subtitle_routing">Входной сервер, цепочка, DNS, умный выбор и свои домены</string>
++    <string name="menu_subtitle_service_check">IP, DNS и доступность сервисов</string>
++    <string name="menu_subtitle_per_app_proxy">Какие приложения идут через VPN, а какие напрямую</string>
++    <string name="menu_subtitle_logcat">Журнал приложения и отправка отчёта</string>
++    <string name="menu_subtitle_settings">VPN, оформление, уведомления и служебное</string>
++    <string name="menu_subtitle_check_update">Проверить новую версию приложения</string>
+     <string name="menu_subtitle_notifications">Настройки уведомлений</string>
+     <string name="menu_subtitle_site">Открыть сайт UralVPN</string>
+     <string name="menu_subtitle_about">Версия приложения и сведения</string>
+     <string name="menu_subtitle_backup_restore">Копия настроек и восстановление</string>
++    <string name="menu_group_main">Основное</string>
++    <string name="menu_group_subscriptions">Подписки</string>
++    <string name="menu_group_apps_routes">Приложения и маршруты</string>
++    <string name="menu_rules_locations">Правила и локации</string>
++    <string name="menu_update_app">Обновление приложения</string>
++    <string name="menu_backup">Резервная копия</string>
+     <string name="main_menu">Меню</string>
+ 
+     <string name="import_subscription_success">Подписка импортирована</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index bbeb328..f6d3700 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -531,17 +531,23 @@
+     <string name="menu_subtitle_home">Connection and selected location</string>
+     <string name="menu_subtitle_subscriptions">Subscription list and refresh</string>
+     <string name="menu_subtitle_add_subscription">Link, QR code or clipboard</string>
+-    <string name="menu_subtitle_app_locations">Which sites and apps use the VPN</string>
+-    <string name="menu_subtitle_routing">Routes, DNS, entry server and chain</string>
+-    <string name="menu_subtitle_service_check">Check service availability</string>
+-    <string name="menu_subtitle_per_app_proxy">Which apps use the VPN</string>
+-    <string name="menu_subtitle_logcat">Application log</string>
+-    <string name="menu_subtitle_settings">Connection, appearance and app</string>
+-    <string name="menu_subtitle_check_update">Check for a new version</string>
++    <string name="menu_subtitle_app_locations">Rules for apps, sites and IPs, locations for rules</string>
++    <string name="menu_subtitle_routing">Entry server, chain, DNS, smart selection and custom domains</string>
++    <string name="menu_subtitle_service_check">IP, DNS and service availability</string>
++    <string name="menu_subtitle_per_app_proxy">Which apps use the VPN and which go direct</string>
++    <string name="menu_subtitle_logcat">App log and report</string>
++    <string name="menu_subtitle_settings">VPN, appearance, notifications and service</string>
++    <string name="menu_subtitle_check_update">Check for a new app version</string>
+     <string name="menu_subtitle_notifications">Notification settings</string>
+     <string name="menu_subtitle_site">Open the UralVPN website</string>
+     <string name="menu_subtitle_about">App version and information</string>
+     <string name="menu_subtitle_backup_restore">Settings backup and restore</string>
++    <string name="menu_group_main">Main</string>
++    <string name="menu_group_subscriptions">Subscriptions</string>
++    <string name="menu_group_apps_routes">Apps and routes</string>
++    <string name="menu_rules_locations">Rules and locations</string>
++    <string name="menu_update_app">App update</string>
++    <string name="menu_backup">Backup</string>
+     <string name="main_menu">Menu</string>
+ 
+     <string name="import_subscription_success">Subscription imported successfully</string>
