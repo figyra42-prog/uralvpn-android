@@ -1,0 +1,26 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 4bcabe2..ca3ea49 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -356,7 +356,12 @@ object CoreServiceManager {
+ 
+     private suspend fun probeChainReachable(): Boolean =
+         try {
+-            withContext(Dispatchers.IO) { probeTunnel() }
++            withContext(Dispatchers.IO) {
++                // Socks5Probe only tests the SOCKS handshake, which Xray acknowledges
++                // before the outbound connection exists, so it cannot detect a dead chain.
++                // Measure a real HTTP request through the running core instead.
++                coreController.measureDelay(SettingsManager.getDelayTestUrl()) >= 0
++            }
+         } catch (cancelled: CancellationException) {
+             throw cancelled
+         } catch (_: Exception) {
+@@ -383,6 +388,7 @@ object CoreServiceManager {
+                         if (reachable) {
+                             updateChainUnavailable(currentService, false)
+                         } else if (currentService != null && hasUpstreamInternet(currentService)) {
++                            LogUtil.w(AppConfig.TAG, "Chain health: probe failed, entry unavailable")
+                             updateChainUnavailable(currentService, true)
+                         }
+                     }
