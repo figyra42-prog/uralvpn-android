@@ -1,0 +1,121 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index d24ddf3..be1307e 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -50,6 +50,7 @@ class UralRoutingActivity : BaseComponentActivity() {
+         lifecycleScope.launch {
+             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                 viewModel.refreshChainEntry()
++                viewModel.refreshOrdinaryProfilesPresence()
+             }
+         }
+     }
+@@ -58,9 +59,11 @@ class UralRoutingActivity : BaseComponentActivity() {
+     override fun ScreenContent() {
+         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+         val chainEntryName by viewModel.chainEntryName.collectAsStateWithLifecycle()
++        val hasOrdinaryProfiles by viewModel.hasOrdinaryProfiles.collectAsStateWithLifecycle()
+         UralRoutingScreen(
+             uiState = uiState,
+             chainEntryName = chainEntryName,
++            showOrdinaryChain = hasOrdinaryProfiles,
+             onDirectChange = viewModel::setDirectDomains,
+             onProxyChange = viewModel::setProxyDomains,
+             onFakeDnsChange = viewModel::setFakeDnsEnabled,
+@@ -102,6 +105,7 @@ fun UralRoutingScreen(
+     onAppsClick: () -> Unit = {},
+     onChainClick: () -> Unit = {},
+     chainEntryName: String? = null,
++    showOrdinaryChain: Boolean = true,
+     onChainEntryClick: () -> Unit = {},
+     onRulesClick: () -> Unit = {},
+     onProfilesClick: () -> Unit = {},
+@@ -191,12 +195,14 @@ fun UralRoutingScreen(
+                 ),
+                 onClick = onChainEntryClick
+             )
+-            SettingsMenuItem(
+-                icon = painterResource(R.drawable.ic_link_24dp),
+-                title = stringResource(R.string.routing_chain_title),
+-                subtitle = stringResource(R.string.routing_chain_summary),
+-                onClick = onChainClick
+-            )
++            if (showOrdinaryChain) {
++                SettingsMenuItem(
++                    icon = painterResource(R.drawable.ic_link_24dp),
++                    title = stringResource(R.string.routing_chain_title),
++                    subtitle = stringResource(R.string.routing_chain_summary),
++                    onClick = onChainClick
++                )
++            }
+             Text(
+                 text = stringResource(R.string.routing_sites_title),
+                 style = MaterialTheme.typography.titleMedium,
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+index 23fab19..97a2454 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+@@ -5,6 +5,7 @@ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+ import com.v2ray.ang.core.LauncherManager
+ import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.extension.isComplexType
+ import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralDirectDns
+ import com.v2ray.ang.handler.SettingsChangeManager
+@@ -37,6 +38,9 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+     private val _chainEntryName = MutableStateFlow<String?>(null)
+     val chainEntryName = _chainEntryName.asStateFlow()
+ 
++    private val _hasOrdinaryProfiles = MutableStateFlow(false)
++    val hasOrdinaryProfiles = _hasOrdinaryProfiles.asStateFlow()
++
+     suspend fun refreshChainEntry() {
+         _chainEntryName.value = withContext(Dispatchers.IO) {
+             val guid = MmkvManager.getSelectServer() ?: return@withContext null
+@@ -45,6 +49,15 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+         }
+     }
+ 
++    suspend fun refreshOrdinaryProfilesPresence() {
++        _hasOrdinaryProfiles.value = withContext(Dispatchers.IO) {
++            MmkvManager.decodeAllServerList().any { guid ->
++                val profile = MmkvManager.decodeServerConfig(guid) ?: return@any false
++                !profile.configType.isComplexType()
++            }
++        }
++    }
++
+     fun setDirectDomains(value: String) {
+         _uiState.value = _uiState.value.copy(directDomains = value)
+     }
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index f52df2e..a6dd299 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -732,8 +732,8 @@
+     <string name="main_show_hint">Показать подсказку</string>
+     <string name="routing_apps_title">Приложения через VPN</string>
+     <string name="routing_apps_summary">Выберите приложения для VPN или прямого подключения.</string>
+-    <string name="routing_chain_title">Цепочка прокси</string>
+-    <string name="routing_chain_summary">Создать подключение через два или более профиля.</string>
++    <string name="routing_chain_title">Цепочка из своих профилей</string>
++    <string name="routing_chain_summary">Только для профилей, добавленных вручную; локации подписки настраиваются через «Входной сервер».</string>
+     <string name="routing_chain_help">Трафик проходит через профили по порядку в списке. Первый — вход, последний — выход к сайтам. Выберите минимум два добавленных профиля. Полные JSON-профили настраиваются отдельно и недоступны в этом списке.</string>
+     <string name="routing_chain_profile">Выберите профиль</string>
+     <string name="routing_sites_title">Правила для сайтов</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 773f822..150f511 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -726,8 +726,8 @@
+     <string name="main_show_hint">Show hint</string>
+     <string name="routing_apps_title">Apps through VPN</string>
+     <string name="routing_apps_summary">Choose which apps use VPN and which connect directly.</string>
+-    <string name="routing_chain_title">Proxy chain</string>
+-    <string name="routing_chain_summary">Create a connection through two or more profiles.</string>
++    <string name="routing_chain_title">Chain of custom profiles</string>
++    <string name="routing_chain_summary">Only for manually added profiles; subscription locations are configured via Entry server.</string>
+     <string name="routing_chain_help">Traffic goes through the profiles in list order. The first is the entry, the last is the exit to websites. Choose at least two existing profiles. Full JSON profiles are configured separately and are unavailable in this list.</string>
+     <string name="routing_chain_profile">Select a profile</string>
+     <string name="routing_sites_title">Website rules</string>
