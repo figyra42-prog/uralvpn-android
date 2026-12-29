@@ -1,0 +1,1384 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index 41dc317..7f882ef 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -414,6 +414,7 @@
+     <activity android:name=".ui.support.UralSupportReportActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+     <activity android:name=".ui.main.UralServiceCheckSettingsActivity" android:exported="false" />
+     <activity android:name=".ui.main.UralChainEntryActivity" android:exported="false" />
++    <activity android:name=".ui.main.UralServerConfigActivity" android:exported="false" />
+     <receiver android:name=".receiver.UralPauseReceiver" android:exported="false" />
+     </application>
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServerConfigInfo.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServerConfigInfo.kt
+new file mode 100644
+index 0000000..d416f9f
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralServerConfigInfo.kt
+@@ -0,0 +1,258 @@
++package com.v2ray.ang.handler
++
++import androidx.annotation.StringRes
++import com.google.gson.JsonArray
++import com.google.gson.JsonObject
++import com.google.gson.JsonParser
++import com.v2ray.ang.R
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.enums.EConfigType
++import com.v2ray.ang.util.JsonUtil
++import java.net.URLEncoder
++
++data class UralConfigField(
++    @StringRes val labelRes: Int,
++    val value: String,
++    val secret: Boolean = false,
++)
++
++data class UralConfigSection(
++    @StringRes val titleRes: Int,
++    val fields: List<UralConfigField>,
++    val titleArg: String? = null,
++)
++
++data class UralServerConfigInfo(
++    val remarks: String,
++    val subtitle: String,
++    val sections: List<UralConfigSection>,
++    val rawJson: String,
++    val link: String,
++)
++
++/** UralVPN: structured fields and share link of one subscription location for the sheet/config screen. */
++object UralServerConfigInfoBuilder {
++    private val NON_PROXY_PROTOCOLS = setOf("freedom", "blackhole", "dns", "loopback")
++
++    fun load(guid: String, profile: ProfileItem): UralServerConfigInfo {
++        val raw = if (profile.configType == EConfigType.CUSTOM) {
++            MmkvManager.decodeServerRaw(guid).orEmpty()
++        } else {
++            ""
++        }
++        return build(raw, profile)
++    }
++
++    internal fun build(raw: String, profile: ProfileItem): UralServerConfigInfo {
++        val root = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
++        val proxy = root?.let { firstProxyOutbound(it) }
++        val protocol = proxy?.str("protocol")?.lowercase()
++            ?: profile.configType.name.lowercase()
++        val settings = proxy?.obj("settings")
++        val vnext = settings?.arr("vnext")?.firstObject()
++        val servers = settings?.arr("servers")?.firstObject()
++        val user = vnext?.arr("users")?.firstObject()
++        val address = vnext?.str("address")
++            ?: servers?.str("address")
++            ?: settings?.str("address")
++            ?: profile.server.orEmpty()
++        val port = vnext?.scalar("port")
++            ?: servers?.scalar("port")
++            ?: settings?.scalar("port")
++            ?: profile.serverPort.orEmpty()
++        val credential = when (protocol) {
++            "vless", "vmess" -> user?.str("id") ?: profile.password.orEmpty()
++            else -> servers?.str("password") ?: user?.str("password") ?: profile.password.orEmpty()
++        }
++        val flow = user?.str("flow") ?: profile.flow.orEmpty()
++        val encryption = when (protocol) {
++            "vless" -> user?.str("encryption") ?: "none"
++            "vmess" -> servers?.str("security") ?: user?.str("security") ?: profile.method.orEmpty()
++            "shadowsocks" -> servers?.str("method") ?: profile.method.orEmpty()
++            else -> ""
++        }
++        val stream = proxy?.obj("streamSettings")
++        val network = stream?.str("network") ?: profile.network ?: "tcp"
++        val security = stream?.str("security") ?: profile.security.orEmpty()
++        val reality = stream?.obj("realitySettings")
++        val tls = stream?.obj("tlsSettings")
++        val sni = reality?.str("serverName") ?: tls?.str("serverName") ?: profile.sni.orEmpty()
++        val fingerprint = reality?.str("fingerprint") ?: tls?.str("fingerprint") ?: profile.fingerPrint.orEmpty()
++        val publicKey = reality?.str("publicKey") ?: profile.publicKey.orEmpty()
++        val shortId = reality?.str("shortId") ?: profile.shortId.orEmpty()
++        val spiderX = reality?.str("spiderX") ?: profile.spiderX.orEmpty()
++        val alpn = tls?.arr("alpn")?.strings()?.joinToString(",") ?: profile.alpn.orEmpty()
++        val description = profile.serverDescription?.takeIf { it.isNotBlank() }
++            ?: root?.obj("meta")?.str("serverDescription")
++            ?: profile.description.orEmpty()
++        val fragment = fragmentSummary(stream?.obj("finalmask"))
++
++        val connectionFields = buildList {
++            add(UralConfigField(R.string.field_protocol, protocol.uppercase()))
++            if (address.isNotBlank()) add(UralConfigField(R.string.field_address, address))
++            if (port.isNotBlank()) add(UralConfigField(R.string.field_port, port))
++            if (credential.isNotBlank()) {
++                add(
++                    UralConfigField(
++                        if (protocol == "vless" || protocol == "vmess") R.string.field_uuid else R.string.field_password,
++                        credential,
++                        secret = true,
++                    )
++                )
++            }
++            if (flow.isNotBlank()) add(UralConfigField(R.string.field_flow, flow))
++            if (encryption.isNotBlank()) add(UralConfigField(R.string.field_encryption, encryption))
++        }
++
++        val sections = ArrayList<UralConfigSection>()
++        sections += UralConfigSection(R.string.config_section_connection, connectionFields)
++        if (reality != null || security.equals("reality", ignoreCase = true)) {
++            val fields = buildList {
++                if (sni.isNotBlank()) add(UralConfigField(R.string.field_sni, sni))
++                if (fingerprint.isNotBlank()) add(UralConfigField(R.string.field_fingerprint, fingerprint))
++                if (publicKey.isNotBlank()) add(UralConfigField(R.string.field_public_key, publicKey, secret = true))
++                if (shortId.isNotBlank()) add(UralConfigField(R.string.field_short_id, shortId))
++                if (spiderX.isNotBlank()) add(UralConfigField(R.string.field_spider_x, spiderX))
++            }
++            if (fields.isNotEmpty()) sections += UralConfigSection(R.string.config_section_reality, fields)
++        } else if (tls != null || security.equals("tls", ignoreCase = true)) {
++            val fields = buildList {
++                if (sni.isNotBlank()) add(UralConfigField(R.string.field_sni, sni))
++                if (fingerprint.isNotBlank()) add(UralConfigField(R.string.field_fingerprint, fingerprint))
++                if (alpn.isNotBlank()) add(UralConfigField(R.string.field_alpn, alpn))
++            }
++            if (fields.isNotEmpty()) sections += UralConfigSection(R.string.config_section_tls, fields)
++        }
++        val transportFields = buildList {
++            if (fragment.isNotBlank()) add(UralConfigField(R.string.field_fragmentation, fragment))
++        }
++        if (network.isNotBlank()) {
++            sections += UralConfigSection(
++                R.string.config_section_transport,
++                transportFields,
++                network.uppercase(),
++            )
++        }
++        if (description.isNotBlank()) {
++            sections += UralConfigSection(
++                R.string.config_section_extra,
++                listOf(UralConfigField(R.string.field_description, description)),
++            )
++        }
++
++        val subtitle = listOf(
++            if (security.isNotBlank()) security.uppercase() else protocol.uppercase(),
++            description,
++        ).filter { it.isNotBlank() }.joinToString(" · ")
++        val rawJson = if (root != null) JsonUtil.toJsonPretty(root) ?: raw else raw
++        return UralServerConfigInfo(
++            remarks = profile.remarks,
++            subtitle = subtitle,
++            sections = sections,
++            rawJson = rawJson,
++            link = buildLink(
++                profile, protocol, address, port, credential, flow, encryption,
++                network, security, sni, fingerprint, publicKey, shortId, spiderX, alpn,
++            ),
++        )
++    }
++
++    private fun firstProxyOutbound(root: JsonObject): JsonObject? {
++        val outbounds = root.arr("outbounds") ?: return null
++        return outbounds.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject }
++            .firstOrNull { outbound ->
++                val protocol = outbound.str("protocol")?.lowercase()
++                protocol != null && protocol !in NON_PROXY_PROTOCOLS
++            }
++    }
++
++    private fun fragmentSummary(finalmask: JsonObject?): String {
++        val tcp = finalmask?.arr("tcp") ?: return ""
++        val fragment = tcp.mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject }
++            .firstOrNull { it.str("type") == "fragment" } ?: return ""
++        val settings = fragment.obj("settings") ?: return ""
++        val length = settings.str("length").orEmpty()
++        val interval = settings.str("interval").orEmpty()
++        val parts = ArrayList<String>()
++        if (length.isNotBlank()) parts += "$length байт"
++        if (interval.isNotBlank()) parts += "${interval.replace('-', '–')} мс"
++        return parts.joinToString(" · ")
++    }
++
++    private fun buildLink(
++        profile: ProfileItem,
++        protocol: String,
++        address: String,
++        port: String,
++        credential: String,
++        flow: String,
++        encryption: String,
++        network: String,
++        security: String,
++        sni: String,
++        fingerprint: String,
++        publicKey: String,
++        shortId: String,
++        spiderX: String,
++        alpn: String,
++    ): String {
++        if (address.isBlank() || port.isBlank() || credential.isBlank()) return ""
++        return when (protocol) {
++            "vless" -> {
++                val query = linkedMapOf<String, String>()
++                query["encryption"] = encryption.ifBlank { "none" }
++                if (flow.isNotBlank()) query["flow"] = flow
++                query["security"] = security.ifBlank { "none" }
++                query["type"] = network.ifBlank { "tcp" }
++                if (sni.isNotBlank()) query["sni"] = sni
++                if (fingerprint.isNotBlank()) query["fp"] = fingerprint
++                if (publicKey.isNotBlank()) query["pbk"] = publicKey
++                if (shortId.isNotBlank()) query["sid"] = shortId
++                if (spiderX.isNotBlank()) query["spx"] = spiderX
++                if (alpn.isNotBlank()) query["alpn"] = alpn
++                "vless://${encode(credential)}@${hostLiteral(address)}:$port" +
++                    queryString(query) + "#" + encode(profile.remarks)
++            }
++            "trojan" -> {
++                val query = linkedMapOf<String, String>()
++                query["security"] = security.ifBlank { "tls" }
++                query["type"] = network.ifBlank { "tcp" }
++                if (sni.isNotBlank()) query["sni"] = sni
++                if (fingerprint.isNotBlank()) query["fp"] = fingerprint
++                if (alpn.isNotBlank()) query["alpn"] = alpn
++                "trojan://${encode(credential)}@${hostLiteral(address)}:$port" +
++                    queryString(query) + "#" + encode(profile.remarks)
++            }
++            else -> ""
++        }
++    }
++
++    private fun queryString(query: Map<String, String>): String =
++        if (query.isEmpty()) "" else "?" + query.entries.joinToString("&") { (k, v) ->
++            encode(k) + "=" + encode(v)
++        }
++
++    private fun hostLiteral(address: String): String =
++        if (address.contains(':') && !address.startsWith("[")) "[$address]" else address
++
++    private fun encode(value: String): String =
++        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
++
++    private fun JsonObject?.str(key: String): String? =
++        this?.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
++
++    private fun JsonObject?.scalar(key: String): String? =
++        this?.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
++
++    private fun JsonObject?.obj(key: String): JsonObject? =
++        this?.get(key)?.takeIf { it.isJsonObject }?.asJsonObject
++
++    private fun JsonObject?.arr(key: String): JsonArray? =
++        this?.get(key)?.takeIf { it.isJsonArray }?.asJsonArray
++
++    private fun JsonArray?.firstObject(): JsonObject? =
++        this?.firstOrNull { it.isJsonObject }?.asJsonObject
++
++    private fun JsonArray.strings(): List<String> =
++        mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString?.takeIf { s -> s.isNotBlank() } }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 1315a5e..6514c97 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -204,6 +204,7 @@ class MainActivity : HelperBaseComponentActivity() {
+                     MainAction.RestartService -> LauncherManager.restartServiceOrStart(this, ::requestServiceStart)
+                     MainAction.LocateSelectedServer -> mainViewModel.triggerLocateSelectedServer()
+                     is MainAction.SelectServer -> setSelectServer(action.guid)
++                    is MainAction.ConnectServer -> setSelectServer(action.guid, connectIfStopped = true)
+                     is MainAction.EditServer -> editServer(action.guid, action.profile)
+                     is MainAction.ShareClipboard -> shareToClipboard(action.guid)
+                     is MainAction.ShareFullContent -> shareFullContentAsync(action.guid)
+@@ -423,9 +424,12 @@ class MainActivity : HelperBaseComponentActivity() {
+ 
+     private var profileSelectionRequest = 0L
+ 
+-    private fun setSelectServer(guid: String) {
++    private fun setSelectServer(guid: String, connectIfStopped: Boolean = false) {
+         val request = ++profileSelectionRequest
+-        if (guid == mainViewModel.uiState.value.selectedGuid) return
++        if (guid == mainViewModel.uiState.value.selectedGuid) {
++            if (connectIfStopped && !mainViewModel.uiState.value.isRunning) requestServiceStart()
++            return
++        }
+ 
+         LauncherManager.validateProfileBeforeSwitch(this, guid) { result ->
+             if (request != profileSelectionRequest || isFinishing || isDestroyed) {
+@@ -435,7 +439,11 @@ class MainActivity : HelperBaseComponentActivity() {
+             if (error != null) {
+                 toastError(error)
+             } else if (mainViewModel.updateSelectedGuid(guid) && result == "valid") {
+-                LauncherManager.restartService(this)
++                if (mainViewModel.uiState.value.isRunning) {
++                    LauncherManager.restartService(this)
++                } else if (connectIfStopped) {
++                    requestServiceStart()
++                }
+             }
+         }
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+index ec178f1..4ef09e8 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainContract.kt
+@@ -83,6 +83,7 @@ sealed interface MainAction {
+ 
+     data class SelectGroup(val groupId: String) : MainAction
+     data class SelectServer(val guid: String) : MainAction
++    data class ConnectServer(val guid: String) : MainAction
+     data class RemoveServer(val guid: String) : MainAction
+     data class EditServer(val guid: String, val profile: com.v2ray.ang.dto.entities.ProfileItem) : MainAction
+     data class Search(val query: String) : MainAction
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index d10edce..6f26226 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -381,10 +381,17 @@ fun MainScreen(
+ 
+     detailsTarget?.let { (guid, profile) ->
+         val chainAction = UralChain.entryActionFor(guid, profile, uiState.selectedGuid)
+-        ServerDetailsDialog(
++        ServerDetailsSheet(
+             guid = guid,
+             profile = profile,
+             onDismiss = { detailsTarget = null },
++            onConnect = {
++                when {
++                    guid == uiState.selectedGuid && uiState.isRunning -> Unit
++                    guid == uiState.selectedGuid -> onAction(MainAction.ToggleService)
++                    else -> onAction(MainAction.ConnectServer(guid))
++                }
++            },
+             onDelete = {
+                 detailsTarget = null
+                 removeServer(guid, profile.remarks)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 623c7a9..f094866 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -474,6 +474,7 @@ class MainViewModel(
+             MainAction.RestartService,
+             MainAction.LocateSelectedServer,
+             is MainAction.EditServer,
++            is MainAction.ConnectServer,
+             is MainAction.ShareClipboard,
+             is MainAction.ShareFullContent,
+             is MainAction.OpenSubscriptionLink -> {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
+index c65f0a5..4c0f993 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
+@@ -1,135 +1,489 @@
+ package com.v2ray.ang.ui.main
+ 
++import android.content.Intent
++import android.graphics.Bitmap
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.horizontalScroll
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.rememberScrollState
+-import androidx.compose.foundation.text.selection.SelectionContainer
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.foundation.verticalScroll
+-import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Button
+ import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
+ import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.ModalBottomSheet
++import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextButton
++import androidx.compose.material3.rememberModalBottomSheetState
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.produceState
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.rotate
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
+-import androidx.compose.ui.text.font.FontFamily
+ import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
++import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
++import com.v2ray.ang.core.CoreNativeManager
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.extension.toast
+-import com.v2ray.ang.handler.UralServerDetails
+-import com.v2ray.ang.handler.UralSmartSelect
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralServerConfigInfo
++import com.v2ray.ang.handler.UralServerConfigInfoBuilder
++import com.v2ray.ang.handler.UralServiceCheck
++import com.v2ray.ang.handler.UralServiceCheckConfig
++import com.v2ray.ang.handler.UralServiceCheckResult
++import com.v2ray.ang.handler.UralServiceCheckStatus
++import com.v2ray.ang.handler.UralServiceTarget
++import com.v2ray.ang.ui.compose.QRCodeDialog
++import com.v2ray.ang.util.LogUtil
++import com.v2ray.ang.util.QRCodeDecoder
+ import com.v2ray.ang.util.Utils
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+ 
++@OptIn(ExperimentalMaterial3Api::class)
+ @Composable
+-fun ServerDetailsDialog(
++fun ServerDetailsSheet(
+     guid: String,
+     profile: ProfileItem,
+     onDismiss: () -> Unit,
++    onConnect: () -> Unit,
+     onDelete: (() -> Unit)? = null,
+     chainActionLabelRes: Int? = null,
+     onChainAction: (() -> Unit)? = null,
+ ) {
+     val deleteAction = onDelete
+     val context = LocalContext.current
+-    val details by produceState<String?>(initialValue = null, guid) {
++    val scope = rememberCoroutineScope()
++    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
++    val info by produceState<UralServerConfigInfo?>(initialValue = null, guid) {
+         value = withContext(Dispatchers.IO) {
+-            UralServerDetails.maskedJson(guid, profile)
++            runCatching { UralServerConfigInfoBuilder.load(guid, profile) }.getOrNull()
+         }
+     }
+-    val connectionText = listOfNotNull(
+-        serverProtocolDescription(profile)
+-            .takeIf { it.isNotBlank() }
+-            ?.replace(" / ", " · "),
+-        profile.serverPort?.takeIf { it.isNotBlank() },
+-    ).joinToString(" · ")
+-    val locationType = stringResource(
+-        if (UralSmartSelect.isWhitelist(profile)) R.string.server_info_whitelist
+-        else R.string.server_info_direct
+-    )
++    val pingMillis = remember(guid) {
++        runCatching { MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L }.getOrDefault(0L)
++    }
++    val targets = remember { UralServiceCheckConfig.loadTargets() }
++    var results by remember { mutableStateOf<Map<String, UralServiceCheckResult>>(emptyMap()) }
++    var checking by remember { mutableStateOf(false) }
++    var configError by remember { mutableStateOf(false) }
++    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
++    val runCheck: () -> Unit = {
++        if (!checking && targets.isNotEmpty()) {
++            checking = true
++            results = emptyMap()
++            configError = false
++            scope.launch {
++                val ok = withContext(Dispatchers.IO) {
++                    try {
++                        CoreNativeManager.initCoreEnv(context.applicationContext)
++                        UralServiceCheck.check(context.applicationContext, guid, targets) { result ->
++                            scope.launch(Dispatchers.Main.immediate) {
++                                results = results + (result.target.id to result)
++                            }
++                        }
++                    } catch (e: Exception) {
++                        LogUtil.e(AppConfig.TAG, "Server sheet service check failed", e)
++                        false
++                    }
++                }
++                checking = false
++                configError = !ok
++            }
++        }
++    }
++    val copyText: (String) -> Unit = { value ->
++        if (value.isNotBlank()) {
++            Utils.setClipboard(context, value)
++            context.toast(R.string.toast_success)
++        }
++    }
++    val subtitle = info?.subtitle?.takeIf { it.isNotBlank() }
++        ?: serverProtocolDescription(profile).replace(" / ", " · ")
++    val link = info?.link.orEmpty()
++    val availableCount = results.values.count { it.status == UralServiceCheckStatus.AVAILABLE }
++    val pingText = if (pingMillis > 0L) {
++        stringResource(R.string.server_test_delay_value, ServerPingDisplay.displayedMillis(pingMillis))
++    } else {
++        "—"
++    }
+ 
+-    AlertDialog(
++    ModalBottomSheet(
+         onDismissRequest = onDismiss,
+-        title = {
+-            Text(profile.remarks.ifBlank { stringResource(R.string.app_name) })
+-        },
+-        text = {
+-            Column(
+-                modifier = Modifier
+-                    .fillMaxWidth()
+-                    .verticalScroll(rememberScrollState())
+-            ) {
+-                if (connectionText.isNotBlank()) {
+-                    Text(
+-                        text = stringResource(R.string.server_info_connection, connectionText),
+-                        style = MaterialTheme.typography.titleSmall,
+-                        fontWeight = FontWeight.SemiBold,
+-                    )
+-                }
++        sheetState = sheetState,
++        containerColor = MaterialTheme.colorScheme.surface,
++    ) {
++        Column(
++            modifier = Modifier
++                .fillMaxWidth()
++                .verticalScroll(rememberScrollState())
++                .padding(horizontal = 20.dp)
++                .padding(bottom = 24.dp),
++        ) {
++            Text(
++                text = stringResource(R.string.server_sheet_title),
++                style = MaterialTheme.typography.titleMedium,
++                modifier = Modifier.align(Alignment.CenterHorizontally),
++            )
++            Spacer(Modifier.height(12.dp))
++            Text(
++                text = profile.remarks.ifBlank { stringResource(R.string.app_name) },
++                style = MaterialTheme.typography.headlineSmall,
++                fontWeight = FontWeight.Bold,
++            )
++            if (subtitle.isNotBlank()) {
+                 Text(
+-                    text = stringResource(R.string.server_info_type, locationType),
++                    text = subtitle,
+                     style = MaterialTheme.typography.bodySmall,
+                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                 )
+-                if (chainActionLabelRes != null && onChainAction != null) {
+-                    TextButton(onClick = onChainAction) {
+-                        Text(stringResource(chainActionLabelRes))
++            }
++            Spacer(Modifier.height(12.dp))
++
++            Surface(
++                modifier = Modifier.fillMaxWidth(),
++                shape = RoundedCornerShape(18.dp),
++                color = MaterialTheme.colorScheme.surfaceContainerLow,
++            ) {
++                Row(
++                    modifier = Modifier.fillMaxWidth().padding(16.dp),
++                    horizontalArrangement = Arrangement.spacedBy(12.dp),
++                ) {
++                    StatColumn(stringResource(R.string.server_sheet_ping), pingText, Modifier.weight(1f))
++                    StatColumn(stringResource(R.string.server_sheet_download), "—", Modifier.weight(1f))
++                    StatColumn(stringResource(R.string.server_sheet_upload), "—", Modifier.weight(1f))
++                }
++            }
++            Spacer(Modifier.height(10.dp))
++
++            Surface(
++                modifier = Modifier.fillMaxWidth(),
++                shape = RoundedCornerShape(18.dp),
++                color = MaterialTheme.colorScheme.surfaceContainerLow,
++            ) {
++                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
++                    Row(verticalAlignment = Alignment.CenterVertically) {
++                        Text(
++                            text = stringResource(R.string.server_sheet_services),
++                            style = MaterialTheme.typography.titleMedium,
++                            modifier = Modifier.padding(start = 0.dp),
++                        )
++                        if (results.isNotEmpty()) {
++                            Spacer(Modifier.width(8.dp))
++                            Text(
++                                text = stringResource(R.string.server_sheet_services_count, availableCount, targets.size),
++                                style = MaterialTheme.typography.bodySmall,
++                                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            )
++                        }
++                        Spacer(Modifier.weight(1f))
++                        TextButton(onClick = runCheck, enabled = !checking && targets.isNotEmpty()) {
++                            Text(
++                                if (checking) stringResource(R.string.server_sheet_checking)
++                                else stringResource(R.string.server_sheet_check)
++                            )
++                        }
++                    }
++                    if (targets.isEmpty()) {
++                        Text(
++                            text = stringResource(R.string.service_check_none),
++                            style = MaterialTheme.typography.bodySmall,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
++                    } else {
++                        Row(
++                            modifier = Modifier.horizontalScroll(rememberScrollState()),
++                            horizontalArrangement = Arrangement.spacedBy(8.dp),
++                        ) {
++                            targets.forEach { target ->
++                                ServerServiceChip(target, results[target.id], checking)
++                            }
++                        }
++                    }
++                    if (configError) {
++                        Text(
++                            text = stringResource(R.string.service_check_error),
++                            style = MaterialTheme.typography.bodySmall,
++                            color = MaterialTheme.colorScheme.error,
++                            modifier = Modifier.padding(top = 6.dp),
++                        )
+                     }
+                 }
+-                Spacer(Modifier.height(10.dp))
+-                if (details == null) {
+-                    CircularProgressIndicator()
+-                } else {
+-                    SelectionContainer {
++            }
++            Spacer(Modifier.height(10.dp))
++
++            Surface(
++                modifier = Modifier.fillMaxWidth(),
++                shape = RoundedCornerShape(18.dp),
++                color = MaterialTheme.colorScheme.surfaceContainerLow,
++            ) {
++                Row(
++                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                ) {
++                    Column(Modifier.weight(1f)) {
+                         Text(
+-                            text = details.orEmpty(),
+-                            fontFamily = FontFamily.Monospace,
+-                            fontSize = 11.sp,
+-                            modifier = Modifier.fillMaxWidth(),
++                            text = stringResource(R.string.server_sheet_name),
++                            style = MaterialTheme.typography.bodySmall,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
++                        Text(
++                            text = profile.remarks,
++                            style = MaterialTheme.typography.bodyLarge,
++                            maxLines = 2,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                    }
++                    IconButton(onClick = { copyText(profile.remarks) }) {
++                        Icon(
++                            painter = painterResource(R.drawable.ic_copy),
++                            contentDescription = stringResource(R.string.logcat_copy),
++                            modifier = Modifier.size(20.dp),
+                         )
+                     }
+                 }
+             }
+-        },
+-        confirmButton = {
+-            TextButton(
++            Spacer(Modifier.height(8.dp))
++
++            Surface(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .clickable {
++                        onDismiss()
++                        runCatching {
++                            context.startActivity(
++                                Intent(context, UralServerConfigActivity::class.java)
++                                    .putExtra(UralServerConfigActivity.EXTRA_GUID, guid)
++                            )
++                        }
++                    },
++                shape = RoundedCornerShape(18.dp),
++                color = MaterialTheme.colorScheme.surfaceContainerLow,
++            ) {
++                Row(
++                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                ) {
++                    Column(Modifier.weight(1f)) {
++                        Text(
++                            text = stringResource(R.string.server_sheet_configuration),
++                            style = MaterialTheme.typography.bodyLarge,
++                        )
++                        Text(
++                            text = stringResource(R.string.server_sheet_configuration_hint),
++                            style = MaterialTheme.typography.bodySmall,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
++                    }
++                    Icon(
++                        painter = painterResource(R.drawable.ic_expand_more_24dp),
++                        contentDescription = null,
++                        modifier = Modifier.padding(end = 8.dp).rotate(-90f),
++                    )
++                }
++            }
++            Spacer(Modifier.height(8.dp))
++
++                Surface(
++                    modifier = Modifier.fillMaxWidth(),
++                    shape = RoundedCornerShape(18.dp),
++                    color = MaterialTheme.colorScheme.surfaceContainerLow,
++                ) {
++                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
++                        Row(verticalAlignment = Alignment.CenterVertically) {
++                            Column(Modifier.weight(1f)) {
++                                Text(
++                                    text = stringResource(R.string.server_sheet_link),
++                                    style = MaterialTheme.typography.bodySmall,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                                )
++                                Text(
++                                    text = link.ifBlank { stringResource(R.string.server_sheet_no_link) },
++                                    style = MaterialTheme.typography.bodyLarge,
++                                    maxLines = 1,
++                                    overflow = TextOverflow.Ellipsis,
++                                )
++                            }
++                        }
++                        if (link.isNotBlank()) {
++                            Row(
++                                modifier = Modifier.fillMaxWidth(),
++                                horizontalArrangement = Arrangement.End,
++                            ) {
++                                IconButton(onClick = { qrBitmap = QRCodeDecoder.createQRCode(link) }) {
++                                    Icon(
++                                        painter = painterResource(R.drawable.ic_qr_code_24dp),
++                                        contentDescription = stringResource(R.string.acc_qr_code),
++                                        modifier = Modifier.size(20.dp),
++                                    )
++                                }
++                                IconButton(onClick = { copyText(link) }) {
++                                    Icon(
++                                        painter = painterResource(R.drawable.ic_copy),
++                                        contentDescription = stringResource(R.string.logcat_copy),
++                                        modifier = Modifier.size(20.dp),
++                                    )
++                                }
++                                IconButton(onClick = {
++                                    runCatching {
++                                        val send = Intent(Intent.ACTION_SEND).apply {
++                                            type = "text/plain"
++                                            putExtra(Intent.EXTRA_TEXT, link)
++                                        }
++                                        context.startActivity(Intent.createChooser(send, null))
++                                    }
++                                }) {
++                                    Icon(
++                                        painter = painterResource(R.drawable.ic_share_24dp),
++                                        contentDescription = stringResource(R.string.share_method_full_content),
++                                        modifier = Modifier.size(20.dp),
++                                    )
++                                }
++                            }
++                        }
++                    }
++                }
++                Spacer(Modifier.height(8.dp))
++
++            if (chainActionLabelRes != null && onChainAction != null) {
++                TextButton(onClick = onChainAction, modifier = Modifier.fillMaxWidth()) {
++                    Text(stringResource(chainActionLabelRes))
++                }
++            }
++            if (deleteAction != null) {
++                TextButton(onClick = deleteAction, modifier = Modifier.fillMaxWidth()) {
++                    Text(
++                        text = stringResource(R.string.action_delete),
++                        color = MaterialTheme.colorScheme.error,
++                    )
++                }
++            }
++            Spacer(Modifier.height(8.dp))
++            Button(
+                 onClick = {
+-                    Utils.setClipboard(context, details.orEmpty())
+-                    context.toast(R.string.toast_success)
++                    onConnect()
+                     onDismiss()
+                 },
+-                enabled = !details.isNullOrBlank(),
++                modifier = Modifier.fillMaxWidth().height(52.dp),
++                shape = RoundedCornerShape(26.dp),
+             ) {
+-                Text(stringResource(R.string.logcat_copy))
++                Text(
++                    text = stringResource(R.string.server_sheet_connect),
++                    style = MaterialTheme.typography.titleMedium,
++                )
+             }
+-        },
+-        dismissButton = {
+-            Row {
+-                if (deleteAction != null) {
+-                    TextButton(onClick = { deleteAction() }) {
++        }
++    }
++
++    qrBitmap?.let { bitmap ->
++        QRCodeDialog(bitmap = bitmap, onDismiss = { qrBitmap = null })
++    }
++}
++
++@Composable
++private fun StatColumn(label: String, value: String, modifier: Modifier = Modifier) {
++    Column(modifier) {
++        Text(
++            text = label,
++            style = MaterialTheme.typography.bodySmall,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++        )
++        Spacer(Modifier.height(4.dp))
++        Text(
++            text = value,
++            style = MaterialTheme.typography.titleLarge,
++            fontWeight = FontWeight.SemiBold,
++        )
++    }
++}
++
++@Composable
++private fun ServerServiceChip(
++    target: UralServiceTarget,
++    result: UralServiceCheckResult?,
++    checking: Boolean,
++) {
++    Surface(
++        shape = RoundedCornerShape(18.dp),
++        color = MaterialTheme.colorScheme.surfaceContainerHigh,
++    ) {
++        Row(
++            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Box(
++                modifier = Modifier
++                    .size(22.dp)
++                    .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
++                contentAlignment = Alignment.Center,
++            ) {
++                Text(
++                    text = target.title.take(1).uppercase(),
++                    fontSize = 11.sp,
++                    fontWeight = FontWeight.Bold,
++                    color = MaterialTheme.colorScheme.onSecondaryContainer,
++                )
++            }
++            Spacer(Modifier.width(6.dp))
++            Text(
++                text = target.title,
++                style = MaterialTheme.typography.labelMedium,
++                maxLines = 1,
++                overflow = TextOverflow.Ellipsis,
++                modifier = Modifier.widthIn(max = 84.dp),
++            )
++            Spacer(Modifier.width(6.dp))
++            when {
++                result != null -> {
++                    val ok = result.status == UralServiceCheckStatus.AVAILABLE
++                    Box(
++                        modifier = Modifier
++                            .size(16.dp)
++                            .background(
++                                if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
++                                CircleShape,
++                            ),
++                        contentAlignment = Alignment.Center,
++                    ) {
+                         Text(
+-                            text = stringResource(R.string.action_delete),
+-                            color = MaterialTheme.colorScheme.error
++                            text = if (ok) "✓" else "✕",
++                            color = if (ok) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onError,
++                            fontSize = 9.sp,
++                            fontWeight = FontWeight.Bold,
+                         )
+                     }
+                 }
+-                TextButton(onClick = onDismiss) {
+-                    Text(stringResource(R.string.action_close))
+-                }
++                checking -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+             }
+-        },
+-        containerColor = MaterialTheme.colorScheme.surface,
+-    )
++        }
++    }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServerConfigActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServerConfigActivity.kt
+new file mode 100644
+index 0000000..575801e
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/UralServerConfigActivity.kt
+@@ -0,0 +1,255 @@
++package com.v2ray.ang.ui.main
++
++import androidx.compose.foundation.horizontalScroll
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.selection.SelectionContainer
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.produceState
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.rotate
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontFamily
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import com.v2ray.ang.R
++import com.v2ray.ang.extension.toast
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralConfigField
++import com.v2ray.ang.handler.UralConfigSection
++import com.v2ray.ang.handler.UralServerConfigInfo
++import com.v2ray.ang.handler.UralServerConfigInfoBuilder
++import com.v2ray.ang.ui.base.BaseComponentActivity
++import com.v2ray.ang.ui.compose.AppTopBar
++import com.v2ray.ang.ui.compose.NavigationBarsBottomPadding
++import com.v2ray.ang.util.Utils
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++
++class UralServerConfigActivity : BaseComponentActivity() {
++    companion object {
++        const val EXTRA_GUID = "guid"
++    }
++
++    @Composable
++    override fun ScreenContent() {
++        val guid = intent.getStringExtra(EXTRA_GUID).orEmpty()
++        ServerConfigScreen(guid = guid, onBackClick = { finish() })
++    }
++}
++
++@Composable
++private fun ServerConfigScreen(guid: String, onBackClick: () -> Unit) {
++    val profile = remember(guid) { MmkvManager.decodeServerConfig(guid) }
++    val info by produceState<UralServerConfigInfo?>(initialValue = null, guid) {
++        value = withContext(Dispatchers.IO) {
++            profile?.let { runCatching { UralServerConfigInfoBuilder.load(guid, it) }.getOrNull() }
++        }
++    }
++    Scaffold(
++        contentWindowInsets = WindowInsets(0),
++        topBar = {
++            AppTopBar(
++                title = stringResource(R.string.server_config_title),
++                onBackClick = onBackClick,
++            )
++        }
++    ) { innerPadding ->
++        val cfg = info
++        if (cfg == null) {
++            Box(
++                modifier = Modifier.fillMaxSize().padding(innerPadding),
++                contentAlignment = Alignment.Center,
++            ) {
++                CircularProgressIndicator()
++            }
++        } else {
++            LazyColumn(
++                modifier = Modifier.fillMaxSize().padding(innerPadding),
++                contentPadding = NavigationBarsBottomPadding(),
++            ) {
++                if (cfg.subtitle.isNotBlank()) {
++                    item(key = "subtitle") {
++                        Text(
++                            text = cfg.subtitle,
++                            style = MaterialTheme.typography.titleSmall,
++                            color = MaterialTheme.colorScheme.primary,
++                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
++                        )
++                    }
++                }
++                cfg.sections.forEachIndexed { index, section ->
++                    item(key = "section-$index") { ConfigSectionCard(section) }
++                }
++                if (cfg.rawJson.isNotBlank()) {
++                    item(key = "json") { ConfigJsonCard(cfg.rawJson) }
++                }
++                item(key = "bottom-space") { Spacer(Modifier.height(16.dp)) }
++            }
++        }
++    }
++}
++
++@Composable
++private fun ConfigSectionCard(section: UralConfigSection) {
++    Surface(
++        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
++        shape = RoundedCornerShape(18.dp),
++        color = MaterialTheme.colorScheme.surfaceContainerLow,
++    ) {
++        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
++            Text(
++                text = if (section.titleArg != null) {
++                    stringResource(section.titleRes, section.titleArg)
++                } else {
++                    stringResource(section.titleRes)
++                },
++                style = MaterialTheme.typography.titleSmall,
++                fontWeight = FontWeight.SemiBold,
++                color = MaterialTheme.colorScheme.primary,
++                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
++            )
++            section.fields.forEach { field -> ConfigFieldRow(field) }
++        }
++    }
++}
++
++@Composable
++private fun ConfigFieldRow(field: UralConfigField) {
++    val context = LocalContext.current
++    var revealed by remember(field.value) { mutableStateOf(false) }
++    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
++        Text(
++            text = stringResource(field.labelRes),
++            style = MaterialTheme.typography.bodySmall,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
++        )
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            Text(
++                text = if (field.secret && !revealed) maskSecret(field.value) else field.value,
++                style = MaterialTheme.typography.bodyLarge,
++                modifier = Modifier.weight(1f),
++            )
++            if (field.secret) {
++                IconButton(
++                    onClick = { revealed = !revealed },
++                    modifier = Modifier.size(36.dp),
++                ) {
++                    Icon(
++                        painter = painterResource(
++                            if (revealed) R.drawable.ic_visibility_off_24dp
++                            else R.drawable.ic_visibility_24dp
++                        ),
++                        contentDescription = stringResource(
++                            if (revealed) R.string.server_config_hide_secret
++                            else R.string.server_config_show_secret
++                        ),
++                    )
++                }
++            }
++            IconButton(
++                onClick = {
++                    Utils.setClipboard(context, field.value)
++                    context.toast(R.string.toast_success)
++                },
++                modifier = Modifier.size(36.dp),
++            ) {
++                Icon(
++                    painter = painterResource(R.drawable.ic_copy),
++                    contentDescription = stringResource(R.string.logcat_copy),
++                    modifier = Modifier.size(18.dp),
++                )
++            }
++        }
++    }
++}
++
++@Composable
++private fun ConfigJsonCard(json: String) {
++    val context = LocalContext.current
++    var expanded by remember { mutableStateOf(false) }
++    Surface(
++        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
++        shape = RoundedCornerShape(18.dp),
++        color = MaterialTheme.colorScheme.surfaceContainerLow,
++    ) {
++        Column(Modifier.fillMaxWidth()) {
++            Row(
++                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                Text(
++                    text = stringResource(R.string.config_json_title),
++                    style = MaterialTheme.typography.titleSmall,
++                    fontWeight = FontWeight.SemiBold,
++                    modifier = Modifier.weight(1f),
++                )
++                IconButton(onClick = {
++                    Utils.setClipboard(context, json)
++                    context.toast(R.string.toast_success)
++                }) {
++                    Icon(
++                        painter = painterResource(R.drawable.ic_copy),
++                        contentDescription = stringResource(R.string.logcat_copy),
++                        modifier = Modifier.size(20.dp),
++                    )
++                }
++                IconButton(onClick = { expanded = !expanded }) {
++                    Icon(
++                        painter = painterResource(R.drawable.ic_expand_more_24dp),
++                        contentDescription = stringResource(
++                            if (expanded) R.string.server_config_hide_secret else R.string.server_config_show_secret
++                        ),
++                        modifier = Modifier.rotate(if (expanded) 180f else 0f),
++                    )
++                }
++            }
++            if (expanded) {
++                Box(
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .horizontalScroll(rememberScrollState())
++                        .padding(horizontal = 16.dp)
++                        .padding(bottom = 12.dp)
++                ) {
++                    SelectionContainer {
++                        Text(
++                            text = json,
++                            fontFamily = FontFamily.Monospace,
++                            fontSize = 11.sp,
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
++
++internal fun maskSecret(value: String): String =
++    if (value.length <= 4) "••••" else "•".repeat(8) + value.takeLast(4)
+diff --git a/V2rayNG/app/src/main/res/drawable/ic_qr_code_24dp.xml b/V2rayNG/app/src/main/res/drawable/ic_qr_code_24dp.xml
+new file mode 100644
+index 0000000..a1f9e06
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/drawable/ic_qr_code_24dp.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path android:fillColor="#FFFFFFFF" android:pathData="M3,11h8V3H3v8zM5,5h4v4H5V5zM3,21h8v-8H3v8zM5,15h4v4H5V15zM13,3v8h8V3h-8zM19,9h-4V5h4v4zM13,13h2v2h-2zM15,15h2v2h-2zM13,17h2v2h-2zM17,13h2v2h-2zM17,17h2v2h-2zM19,15h2v2h-2zM19,19h2v2h-2z"/>
++</vector>
+diff --git a/V2rayNG/app/src/main/res/drawable/ic_visibility_24dp.xml b/V2rayNG/app/src/main/res/drawable/ic_visibility_24dp.xml
+new file mode 100644
+index 0000000..9a72f2e
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/drawable/ic_visibility_24dp.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path android:fillColor="#FFFFFFFF" android:pathData="M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5zM12,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3 -1.34,-3 -3,-3z"/>
++</vector>
+diff --git a/V2rayNG/app/src/main/res/drawable/ic_visibility_off_24dp.xml b/V2rayNG/app/src/main/res/drawable/ic_visibility_off_24dp.xml
+new file mode 100644
+index 0000000..9b688d5
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/drawable/ic_visibility_off_24dp.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path android:fillColor="#FFFFFFFF" android:pathData="M12,7c2.76,0 5,2.24 5,5 0,0.65 -0.13,1.26 -0.36,1.83l2.92,2.92c1.51,-1.26 2.7,-2.89 3.43,-4.75 -1.73,-4.39 -6,-7.5 -11,-7.5 -1.4,0 -2.74,0.25 -3.98,0.7l2.16,2.16C10.74,7.13 11.35,7 12,7zM2,4.27l2.28,2.28 0.46,0.46C3.08,8.3 1.78,10.02 1,12c1.73,4.39 6,7.5 11,7.5 1.55,0 3.03,-0.3 4.38,-0.84l0.42,0.42L19.73,22 21,20.73 3.27,3 2,4.27zM7.53,9.8l1.55,1.55c-0.05,0.21 -0.08,0.43 -0.08,0.65 0,1.66 1.34,3 3,3 0.22,0 0.44,-0.03 0.65,-0.08l1.55,1.55c-0.67,0.33 -1.41,0.53 -2.2,0.53 -2.76,0 -5,-2.24 -5,-5 0,-0.79 0.2,-1.53 0.53,-2.2zM11.84,9.02l3.15,3.15 0.02,-0.16c0,-1.66 -1.34,-3 -3,-3l-0.17,0.01z"/>
++</vector>
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index 011f658..d4dd20c 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -947,4 +947,42 @@
+     <string name="pause_dialog_text">Выключить туннель на время? Когда таймер закончится, подключение вернётся само.</string>
+     <string name="pause_dialog_15">15 минут</string>
+     <string name="pause_dialog_60">1 час</string>
++    <string name="server_sheet_title">Сервер</string>
++    <string name="server_sheet_ping">Пинг</string>
++    <string name="server_sheet_download">Загрузка</string>
++    <string name="server_sheet_upload">Отдача</string>
++    <string name="server_sheet_services">Сервисы</string>
++    <string name="server_sheet_services_count">%1$d из %2$d</string>
++    <string name="server_sheet_check">Проверить</string>
++    <string name="server_sheet_checking">Проверка…</string>
++    <string name="server_sheet_name">Название</string>
++    <string name="server_sheet_configuration">Конфигурация</string>
++    <string name="server_sheet_configuration_hint">Адрес, ключи, транспорт и JSON</string>
++    <string name="server_sheet_link">Ссылка</string>
++    <string name="server_sheet_no_link">Ссылка недоступна</string>
++    <string name="server_sheet_connect">Подключиться</string>
++    <string name="server_config_title">Конфигурация</string>
++    <string name="config_section_connection">Соединение</string>
++    <string name="config_section_reality">REALITY</string>
++    <string name="config_section_tls">TLS</string>
++    <string name="config_section_transport">Транспорт · %1$s</string>
++    <string name="config_section_extra">Дополнительно</string>
++    <string name="field_protocol">Протокол</string>
++    <string name="field_address">Адрес</string>
++    <string name="field_port">Порт</string>
++    <string name="field_uuid">UUID</string>
++    <string name="field_password">Пароль</string>
++    <string name="field_flow">Flow</string>
++    <string name="field_encryption">Шифрование</string>
++    <string name="field_sni">SNI</string>
++    <string name="field_fingerprint">Отпечаток</string>
++    <string name="field_public_key">Публичный ключ</string>
++    <string name="field_short_id">Short ID</string>
++    <string name="field_spider_x">SpiderX</string>
++    <string name="field_alpn">ALPN</string>
++    <string name="field_fragmentation">Фрагментация</string>
++    <string name="field_description">Описание</string>
++    <string name="config_json_title">Конфигурация JSON</string>
++    <string name="server_config_show_secret">Показать</string>
++    <string name="server_config_hide_secret">Скрыть</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index e1f0804..371a0e3 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -941,4 +941,42 @@
+     <string name="pause_dialog_text">Turn off the tunnel for a while? It reconnects automatically when the timer ends.</string>
+     <string name="pause_dialog_15">15 minutes</string>
+     <string name="pause_dialog_60">1 hour</string>
++    <string name="server_sheet_title">Server</string>
++    <string name="server_sheet_ping">Ping</string>
++    <string name="server_sheet_download">Download</string>
++    <string name="server_sheet_upload">Upload</string>
++    <string name="server_sheet_services">Services</string>
++    <string name="server_sheet_services_count">%1$d of %2$d</string>
++    <string name="server_sheet_check">Check</string>
++    <string name="server_sheet_checking">Checking…</string>
++    <string name="server_sheet_name">Name</string>
++    <string name="server_sheet_configuration">Configuration</string>
++    <string name="server_sheet_configuration_hint">Address, keys, transport and JSON</string>
++    <string name="server_sheet_link">Link</string>
++    <string name="server_sheet_no_link">Link unavailable</string>
++    <string name="server_sheet_connect">Connect</string>
++    <string name="server_config_title">Configuration</string>
++    <string name="config_section_connection">Connection</string>
++    <string name="config_section_reality">REALITY</string>
++    <string name="config_section_tls">TLS</string>
++    <string name="config_section_transport">Transport · %1$s</string>
++    <string name="config_section_extra">Advanced</string>
++    <string name="field_protocol">Protocol</string>
++    <string name="field_address">Address</string>
++    <string name="field_port">Port</string>
++    <string name="field_uuid">UUID</string>
++    <string name="field_password">Password</string>
++    <string name="field_flow">Flow</string>
++    <string name="field_encryption">Encryption</string>
++    <string name="field_sni">SNI</string>
++    <string name="field_fingerprint">Fingerprint</string>
++    <string name="field_public_key">Public key</string>
++    <string name="field_short_id">Short ID</string>
++    <string name="field_spider_x">SpiderX</string>
++    <string name="field_alpn">ALPN</string>
++    <string name="field_fragmentation">Fragmentation</string>
++    <string name="field_description">Description</string>
++    <string name="config_json_title">JSON configuration</string>
++    <string name="server_config_show_secret">Show</string>
++    <string name="server_config_hide_secret">Hide</string>
+ </resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServerConfigInfoTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServerConfigInfoTest.kt
+new file mode 100644
+index 0000000..e2bb056
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralServerConfigInfoTest.kt
+@@ -0,0 +1,59 @@
++package com.v2ray.ang.handler
++
++import com.v2ray.ang.R
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.enums.EConfigType
++import com.v2ray.ang.ui.main.maskSecret
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralServerConfigInfoTest {
++    private val raw = """
++        {"remarks":"ignored","meta":{"serverDescription":"Повседнев"},"outbounds":[
++          {"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"fin2.staryi.org","port":443,
++            "users":[{"id":"11111111-1111-1111-1111-111111111111","encryption":"none","flow":"xtls-rprx-vision"}]}]},
++            "streamSettings":{"network":"tcp","security":"reality",
++              "realitySettings":{"serverName":"fin2.staryi.org","publicKey":"pubkey123","shortId":"0a4befa3","fingerprint":"firefox"},
++              "finalmask":{"tcp":[{"type":"fragment","settings":{"length":"10-20","packets":"tlshello","interval":"1-3"}}]}}},
++          {"tag":"direct","protocol":"freedom"}
++        ]}
++    """.trimIndent()
++    private val profile = ProfileItem(
++        configType = EConfigType.CUSTOM,
++        remarks = "🇫🇮 Хельсинки",
++        serverDescription = "Повседнев",
++    )
++
++    @Test
++    fun buildsSectionsAndLink() {
++        val info = UralServerConfigInfoBuilder.build(raw, profile)
++        assertEquals("REALITY · Повседнев", info.subtitle)
++        assertTrue(info.sections.any { it.titleRes == R.string.config_section_reality })
++        assertTrue(info.sections.any { it.titleRes == R.string.config_section_transport && it.titleArg == "TCP" })
++        val fields = info.sections.flatMap { it.fields }
++        val uuid = fields.first { it.labelRes == R.string.field_uuid }
++        assertEquals("11111111-1111-1111-1111-111111111111", uuid.value)
++        assertTrue(uuid.secret)
++        val pubKey = fields.first { it.labelRes == R.string.field_public_key }
++        assertTrue(pubKey.secret)
++        val fragment = fields.first { it.labelRes == R.string.field_fragmentation }.value
++        assertTrue(fragment.contains("10-20"))
++        assertTrue(fragment.contains("1–3"))
++        assertTrue(info.link.startsWith("vless://11111111-1111-1111-1111-111111111111@fin2.staryi.org:443?"))
++        assertTrue(info.link.contains("security=reality"))
++        assertTrue(info.link.contains("flow=xtls-rprx-vision"))
++        assertTrue(info.link.contains("sni=fin2.staryi.org"))
++        assertTrue(info.link.contains("pbk=pubkey123"))
++        assertTrue(info.link.contains("sid=0a4befa3"))
++        assertTrue(info.link.contains("fp=firefox"))
++        assertTrue(info.link.contains("type=tcp"))
++        assertTrue(info.link.endsWith("#%F0%9F%87%AB%F0%9F%87%AE%20%D0%A5%D0%B5%D0%BB%D1%8C%D1%81%D0%B8%D0%BD%D0%BA%D0%B8"))
++    }
++
++    @Test
++    fun masksSecretValues() {
++        assertEquals("••••••••e4b3", maskSecret("11111111-1111-1111-1111-1111111111e4b3"))
++        assertEquals("••••", maskSecret("abcd"))
++    }
++}
