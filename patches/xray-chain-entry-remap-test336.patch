@@ -1,0 +1,132 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/MmkvManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/MmkvManager.kt
+index ed1a225..a7400de 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/MmkvManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/MmkvManager.kt
+@@ -351,6 +351,18 @@ object MmkvManager {
+                     retainedAutopilot = retainedAutopilot,
+                 )
+             }
++            val previousChainEntryGuid = if (append) null else UralChain.storedEntryGuid(subscriptionId)
++            val previousChainEntryProfile = if (!append &&
++                previousChainEntryGuid != null &&
++                previousChainEntryGuid in replacedServers
++            ) {
++                decodeServerConfig(previousChainEntryGuid)
++            } else {
++                null
++            }
++            val replacementChainEntry = previousChainEntryProfile?.let { entryProfile ->
++                ProfileReplacement.findReplacement(profiles, entryProfile)
++            }
+ 
+             profiles.forEach { (guid, profile) ->
+                 requireStorageWrite(
+@@ -386,6 +398,13 @@ object MmkvManager {
+                     "Failed to update selected profile",
+                 )
+             }
++            if (!append && previousChainEntryProfile != null) {
++                if (replacementChainEntry != null) {
++                    UralChain.setEntry(subscriptionId, replacementChainEntry)
++                } else {
++                    UralChain.clearEntry(subscriptionId)
++                }
++            }
+             if (replacedServers.isEmpty()) return@withProfileIndexLock
+ 
+             val protectedServer = replacementSelection ?: previousSelection
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/ProfileReplacement.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/ProfileReplacement.kt
+index 6eace78..6c3a840 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/ProfileReplacement.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/ProfileReplacement.kt
+@@ -24,35 +24,47 @@ internal object ProfileReplacement {
+             return retainedAutopilot ?: newAutopilot ?: profiles.keys.firstOrNull()
+         }
+ 
+-        if (selectedProfile.remarks.isNotBlank()) {
++        findReplacement(profiles, selectedProfile)?.let { return it }
++        return profiles.keys.firstOrNull()
++    }
++
++    /**
++     * Finds the new profile that corresponds to [oldProfile] after a subscription update.
++     * Returns null when the location disappeared instead of falling back to another server.
++     */
++    fun findReplacement(
++        profiles: Map<String, ProfileItem>,
++        oldProfile: ProfileItem?,
++    ): String? {
++        if (profiles.isEmpty() || oldProfile == null) return null
++        if (isAutopilotProfile(oldProfile)) return null
++        if (oldProfile.remarks.isNotBlank()) {
+             profiles.entries.firstOrNull { (_, candidate) ->
+-                isSameText(candidate.remarks, selectedProfile.remarks) &&
+-                        isSameText(candidate.server, selectedProfile.server) &&
+-                        isSameText(candidate.serverPort, selectedProfile.serverPort) &&
+-                        isSameText(candidate.password, selectedProfile.password)
++                isSameText(candidate.remarks, oldProfile.remarks) &&
++                        isSameText(candidate.server, oldProfile.server) &&
++                        isSameText(candidate.serverPort, oldProfile.serverPort) &&
++                        isSameText(candidate.password, oldProfile.password)
+             }?.key?.let { return it }
+ 
+             profiles.entries.firstOrNull { (_, candidate) ->
+-                isSameText(candidate.remarks, selectedProfile.remarks)
++                isSameText(candidate.remarks, oldProfile.remarks)
+             }?.key?.let { return it }
+         }
+ 
+         profiles.entries.firstOrNull { (_, candidate) ->
+-            isSameText(candidate.server, selectedProfile.server) &&
+-                    isSameText(candidate.serverPort, selectedProfile.serverPort) &&
+-                    isSameText(candidate.password, selectedProfile.password)
++            isSameText(candidate.server, oldProfile.server) &&
++                    isSameText(candidate.serverPort, oldProfile.serverPort) &&
++                    isSameText(candidate.password, oldProfile.password)
+         }?.key?.let { return it }
+ 
+         profiles.entries.firstOrNull { (_, candidate) ->
+-            isSameText(candidate.server, selectedProfile.server) &&
+-                    isSameText(candidate.serverPort, selectedProfile.serverPort)
++            isSameText(candidate.server, oldProfile.server) &&
++                    isSameText(candidate.serverPort, oldProfile.serverPort)
+         }?.key?.let { return it }
+ 
+-        profiles.entries.firstOrNull { (_, candidate) ->
+-            isSameText(candidate.server, selectedProfile.server)
+-        }?.key?.let { return it }
+-
+-        return profiles.keys.firstOrNull()
++        return profiles.entries.firstOrNull { (_, candidate) ->
++            isSameText(candidate.server, oldProfile.server)
++        }?.key
+     }
+ 
+     fun findAutopilotProfile(profiles: Map<String, ProfileItem>): String? =
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/ProfileReplacementTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/ProfileReplacementTest.kt
+index 1dff034..a50d05c 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/ProfileReplacementTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/ProfileReplacementTest.kt
+@@ -179,6 +179,22 @@ class ProfileReplacementTest {
+         assertEquals(emptySet<String>(), result)
+     }
+ 
++    @Test
++    fun `findReplacement remaps the entry after a subscription update`() {
++        val oldEntry = profile(remarks = "Россия 2", server = "r.staryiural.top", port = "443")
++        val renewedEntry = profile(remarks = "Россия 2", server = "r.staryiural.top", port = "443")
++        assertEquals(
++            "new-entry",
++            ProfileReplacement.findReplacement(mapOf("new-entry" to renewedEntry), oldEntry),
++        )
++        assertNull(
++            ProfileReplacement.findReplacement(
++                mapOf("other" to profile(remarks = "Латвия", server = "lat.example", port = "443")),
++                oldEntry,
++            ),
++        )
++    }
++
+     private fun profile(
+         remarks: String = "",
+         server: String = "",
