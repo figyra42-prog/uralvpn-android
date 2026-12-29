@@ -1,0 +1,266 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 19bf72f..6860402 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -73,6 +73,7 @@ object AppConfig {
+     const val PREF_APP_LOCALE_MIGRATED = "pref_app_locale_migrated"
+     const val PREF_UI_MODE_NIGHT = "pref_ui_mode_night"
+     const val PREF_UI_THEME = "pref_ui_theme"
++    const val PREF_UI_FONT_SIZE = "pref_ui_font_size"
+     const val PREF_CORE_RUNNING = "pref_uralvpn_core_running"
+     const val PREF_URALVPN_PAUSE_UNTIL = "pref_uralvpn_pause_until"
+     const val PREF_URALVPN_CHAIN_ENTRY_PREFIX = "pref_uralvpn_chain_entry_"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index b5ddbd4..80a0500 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -79,7 +79,7 @@ object CoreServiceManager {
+     private var chainHealthJob: Job? = null
+     private const val CHAIN_HEALTH_INITIAL_DELAY_MS = 4_000L
+     private const val CHAIN_HEALTH_RETRY_MS = 2_000L
+-    private const val CHAIN_HEALTH_INTERVAL_MS = 120_000L
++    private const val CHAIN_HEALTH_INTERVAL_MS = 45_000L
+     private const val CHAIN_HEALTH_IDLE_INTERVAL_MS = 600_000L
+     private const val CHAIN_HEALTH_FAILURE_INTERVAL_MS = 300_000L
+     private const val CHAIN_HEALTH_MAX_FAILURE_INTERVAL_MS = 600_000L
+@@ -379,15 +379,20 @@ object CoreServiceManager {
+             while (isActive && !isStopping) {
+                 if (!isRunning()) break
+                 val currentService = getService()
++                val interactive = runCatching {
++                    currentService?.getSystemService(PowerManager::class.java)?.isInteractive ?: true
++                }.getOrDefault(true)
+                 if (selectedChainEntryName() == null) {
+                     failureChecks = 0
+                     updateChainUnavailable(currentService, false)
+                 } else {
+                     val wasUnavailable = UralChainHealth.isUnavailable()
+                     var reachable = probeChainReachable()
+-                    // Retry once only when the chain was healthy: while it is already
+-                    // marked unavailable, a single probe avoids repeated 12-second waits.
+-                    if (!reachable && !wasUnavailable && isActive && isRunning()) {
++                    // While the screen is on, keep the public retry behavior. In the
++                    // background retry only a healthy chain, avoiding repeated 12-second
++                    // waits once the entry is already marked unavailable.
++                    val retryAllowed = interactive || !wasUnavailable
++                    if (!reachable && retryAllowed && isActive && isRunning()) {
+                         delay(CHAIN_HEALTH_RETRY_MS)
+                         reachable = probeChainReachable()
+                     }
+@@ -402,13 +407,13 @@ object CoreServiceManager {
+                         }
+                     }
+                 }
+-                val interactive = runCatching {
++                val interactiveNow = runCatching {
+                     currentService?.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+                 }.getOrDefault(true)
+                 val nextDelay = when {
++                    interactiveNow -> CHAIN_HEALTH_INTERVAL_MS
+                     failureChecks == 1 -> CHAIN_HEALTH_FAILURE_INTERVAL_MS
+                     failureChecks > 1 -> CHAIN_HEALTH_MAX_FAILURE_INTERVAL_MS
+-                    interactive -> CHAIN_HEALTH_INTERVAL_MS
+                     else -> CHAIN_HEALTH_IDLE_INTERVAL_MS
+                 }
+                 delay(nextDelay)
+@@ -425,9 +430,12 @@ object CoreServiceManager {
+                 updateChainUnavailable(service, false)
+                 return@launch
+             }
++            val interactive = runCatching {
++                service.getSystemService(PowerManager::class.java)?.isInteractive ?: true
++            }.getOrDefault(false)
+             val wasUnavailable = UralChainHealth.isUnavailable()
+             var reachable = probeChainReachable()
+-            if (!reachable && !wasUnavailable && isActive && isRunning()) {
++            if (!reachable && (interactive || !wasUnavailable) && isActive && isRunning()) {
+                 delay(CHAIN_HEALTH_RETRY_MS)
+                 reachable = probeChainReachable()
+             }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
+index a66faab..8710a17 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/compose/Theme.kt
+@@ -15,7 +15,9 @@ import androidx.compose.runtime.compositionLocalOf
+ import androidx.compose.runtime.getValue
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.platform.LocalView
++import androidx.compose.ui.unit.Density
+ import androidx.core.view.WindowCompat
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.handler.MmkvManager
+@@ -281,6 +283,11 @@ object ThemeManager {
+     )
+     val dynamicColorEnabled: StateFlow<Boolean> = _dynamicColorEnabled.asStateFlow()
+ 
++    private val _fontSize = MutableStateFlow(
++        MmkvManager.decodeSettingsString(AppConfig.PREF_UI_FONT_SIZE, "default") ?: "default"
++    )
++    val fontSize: StateFlow<String> = _fontSize.asStateFlow()
++
+     fun setThemeMode(mode: String) {
+         MmkvManager.encodeSettings(AppConfig.PREF_UI_MODE_NIGHT, mode)
+         _themeMode.value = mode
+@@ -297,6 +304,12 @@ object ThemeManager {
+         _dynamicColorEnabled.value = enabled
+     }
+ 
++    fun setFontSize(size: String) {
++        val normalized = if (size == "large" || size == "small") size else "default"
++        MmkvManager.encodeSettings(AppConfig.PREF_UI_FONT_SIZE, normalized)
++        _fontSize.value = normalized
++    }
++
+     fun refresh() {
+         _themeMode.value =
+             MmkvManager.decodeSettingsString(AppConfig.PREF_UI_MODE_NIGHT, "0") ?: "0"
+@@ -304,9 +317,17 @@ object ThemeManager {
+             MmkvManager.decodeSettingsString(AppConfig.PREF_UI_THEME, "default") ?: "default"
+         _dynamicColorEnabled.value =
+             MmkvManager.decodeSettingsBool(AppConfig.PREF_DYNAMIC_COLOR, true)
++        _fontSize.value =
++            MmkvManager.decodeSettingsString(AppConfig.PREF_UI_FONT_SIZE, "default") ?: "default"
+     }
+ }
+ 
++internal fun uiFontScale(size: String): Float = when (size) {
++    "large" -> 1.12f
++    "small" -> 0.9f
++    else -> 1.0f
++}
++
+ @Composable
+ fun resolveDarkTheme(): Boolean {
+     val mode by ThemeManager.themeMode.collectAsState()
+@@ -346,6 +367,12 @@ fun AppTheme(
+     content: @Composable () -> Unit
+ ) {
+     val themeStyle by ThemeManager.themeStyle.collectAsState()
++    val fontSize by ThemeManager.fontSize.collectAsState()
++    val baseDensity = LocalDensity.current
++    val scaledDensity = Density(
++        density = baseDensity.density,
++        fontScale = baseDensity.fontScale * uiFontScale(fontSize)
++    )
+     val colorScheme = when (themeStyle) {
+         "pink" -> if (darkTheme) PinkDarkColor else PinkLightColor
+         "site" -> if (darkTheme) SiteDarkColor else SiteLightColor
+@@ -366,6 +393,7 @@ fun AppTheme(
+     }
+ 
+     CompositionLocalProvider(
++        LocalDensity provides scaledDensity,
+         LocalDarkTheme provides darkTheme,
+         LocalAppTheme provides themeStyle,
+         LocalAppSnackbar provides snackbarController
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index e1e52ba..f1d9118 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -246,6 +246,7 @@ fun SettingsScreen(
+     }
+     var uiModeNight by rememberMmkvString(AppConfig.PREF_UI_MODE_NIGHT, "0")
+     var uiTheme by rememberMmkvString(AppConfig.PREF_UI_THEME, "default")
++    var uiFontSize by rememberMmkvString(AppConfig.PREF_UI_FONT_SIZE, "default")
+ 
+     var ipv6Enabled by rememberMmkvBool(AppConfig.PREF_IPV6_ENABLED, false)
+     var warpEnabled by remember { mutableStateOf(UralWarp.isEnabled()) }
+@@ -281,6 +282,8 @@ fun SettingsScreen(
+     val uiModeNightValues = stringArrayResource(R.array.ui_mode_night_value).toList()
+     val uiThemeEntries = stringArrayResource(R.array.ui_theme).toList()
+     val uiThemeValues = stringArrayResource(R.array.ui_theme_value).toList()
++    val uiFontSizeEntries = stringArrayResource(R.array.ui_font_size).toList()
++    val uiFontSizeValues = stringArrayResource(R.array.ui_font_size_value).toList()
+     val bypassLanEntries = stringArrayResource(R.array.vpn_bypass_lan).toList()
+     val bypassLanValues = stringArrayResource(R.array.vpn_bypass_lan_value).toList()
+     val interfaceAddrEntries = stringArrayResource(R.array.vpn_interface_address).toList()
+@@ -456,6 +459,16 @@ fun SettingsScreen(
+                         ThemeManager.setThemeStyle(it)
+                     }
+                 )
++                SettingsListItem(
++                    title = stringResource(R.string.title_pref_ui_font_size),
++                    entries = uiFontSizeEntries,
++                    values = uiFontSizeValues,
++                    selectedValue = uiFontSize,
++                    onSelected = {
++                        uiFontSize = it
++                        ThemeManager.setFontSize(it)
++                    }
++                )
+                 SettingsSwitchItem(
+                     title = stringResource(R.string.title_pref_double_column_display),
+                     summary = stringResource(R.string.summary_pref_double_column_display),
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index a9c197c..5f9fe05 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -870,6 +870,12 @@
+         <item>Розовая</item>
+         <item>В цветах сайта</item>
+     </string-array>
++    <string name="title_pref_ui_font_size">Размер шрифта</string>
++    <string-array name="ui_font_size">
++        <item>По умолчанию</item>
++        <item>Крупнее</item>
++        <item>Мельче</item>
++    </string-array>
+     <string name="smart_select_reason_direct_restored">простая локация снова отвечает</string>
+     <string name="sub_setting_fallback_urls">Резервные URL подписки (по одному в строке)</string>
+     <string name="toast_invalid_fallback_urls">Некорректный резервный URL или больше 5 адресов</string>
+diff --git a/V2rayNG/app/src/main/res/values/arrays.xml b/V2rayNG/app/src/main/res/values/arrays.xml
+index 0ff06e0..a175383 100644
+--- a/V2rayNG/app/src/main/res/values/arrays.xml
++++ b/V2rayNG/app/src/main/res/values/arrays.xml
+@@ -180,6 +180,12 @@
+         <item>site</item>
+     </string-array>
+ 
++    <string-array name="ui_font_size_value" translatable="false">
++        <item>default</item>
++        <item>large</item>
++        <item>small</item>
++    </string-array>
++
+     <string-array name="outbound_tag" translatable="false">
+         <item>proxy</item>
+         <item>direct</item>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index d48a047..c6dfec8 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -864,6 +864,12 @@
+         <item>Pink</item>
+         <item>Site colors</item>
+     </string-array>
++    <string name="title_pref_ui_font_size">Font size</string>
++    <string-array name="ui_font_size">
++        <item>Default</item>
++        <item>Larger</item>
++        <item>Smaller</item>
++    </string-array>
+     <string name="smart_select_reason_direct_restored">regular location is back</string>
+     <string name="sub_setting_fallback_urls">Fallback subscription URLs (one per line)</string>
+     <string name="toast_invalid_fallback_urls">Invalid fallback URL or more than 5 URLs</string>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/ui/compose/UiFontScaleTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/compose/UiFontScaleTest.kt
+new file mode 100644
+index 0000000..18616c0
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/ui/compose/UiFontScaleTest.kt
+@@ -0,0 +1,14 @@
++package com.v2ray.ang.ui.compose
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++
++class UiFontScaleTest {
++    @Test
++    fun scalesKnownSizes() {
++        assertEquals(1.0f, uiFontScale("default"))
++        assertEquals(1.12f, uiFontScale("large"))
++        assertEquals(0.9f, uiFontScale("small"))
++        assertEquals(1.0f, uiFontScale("unknown"))
++    }
++}
