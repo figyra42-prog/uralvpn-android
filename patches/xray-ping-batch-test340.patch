@@ -1,0 +1,303 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+index 38ebc7a..47463fd 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreNativeManager.kt
+@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
+  * Provides initialization protection and unified API for V2Ray core operations.
+  */
+ object CoreNativeManager {
++    private const val QUICK_PING_TIMEOUT_MS = 6000L
+     private val initialized = AtomicBoolean(false)
+ 
+     /**
+@@ -79,9 +80,13 @@ object CoreNativeManager {
+      * @param testUrl The URL to test against
+      * @return Delay in milliseconds, or -1 if test failed
+      */
+-    fun measureOutboundDelay(config: String, testUrl: String): Long {
++    fun measureOutboundDelay(config: String, testUrl: String, quick: Boolean = false): Long {
+         return try {
+-            Libv2ray.measureOutboundDelayWarm(config, testUrl)
++            if (quick) {
++                Libv2ray.measureOutboundDelayWarmQuick(config, testUrl, QUICK_PING_TIMEOUT_MS)
++            } else {
++                Libv2ray.measureOutboundDelayWarm(config, testUrl)
++            }
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "Failed to measure outbound delay", e)
+             -1L
+@@ -92,9 +97,9 @@ object CoreNativeManager {
+      * Measure latency through the config's own routing rules (inbounds, balancers)
+      * instead of the first outbound. Used for full-JSON profiles such as «Автопилот».
+      */
+-    fun measureConfigRoutingDelay(config: String, testUrl: String): Long {
++    fun measureConfigRoutingDelay(config: String, testUrl: String, timeoutMs: Long = 20000L): Long {
+         return try {
+-            Libv2ray.measureConfigRoutingDelay(config, testUrl, 20000L)
++            Libv2ray.measureConfigRoutingDelay(config, testUrl, timeoutMs)
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "Failed to measure config routing delay", e)
+             -1L
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+index d91c1d6..3c3cecd 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+@@ -45,6 +45,55 @@ object UralEndpointHosts {
+ 
+     fun invalidate() = synchronized(lock) { invalidateLocked() }
+ 
++    /**
++     * Forget only the addresses of [hosts]. A failed probe can ask for fresh records
++     * for its own server without dropping the addresses other locations use in the
++     * same batch.
++     */
++    fun invalidateHosts(hosts: Collection<String>) = synchronized(lock) {
++        val removed = removeHostsFromCache(cache, hosts)
++        if (removed) {
++            if (cache.isEmpty()) cacheAt = 0L
++            saveCacheLocked()
++        }
++    }
++
++    internal fun removeHostsFromCache(cache: MutableMap<String, List<String>>, hosts: Collection<String>): Boolean {
++        var removed = false
++        for (raw in hosts) {
++            val host = raw.trim().trimEnd('.')
++            if (host.isNotEmpty() && cache.remove(host) != null) {
++                removed = true
++            }
++        }
++        return removed
++    }
++
++    /** Invalidate the proxy server addresses of one probe config. */
++    fun invalidateFromConfig(configJson: String) {
++        val root = runCatching { JsonParser.parseString(configJson).asJsonObject }.getOrNull() ?: return
++        val hosts = collectServerHosts(root)
++        if (hosts.isNotEmpty()) invalidateHosts(hosts)
++    }
++
++    /** Resolve all batch hosts once instead of racing several cold caches in parallel. */
++    fun prefetch(hosts: Collection<String>) {
++        if (MmkvManager.decodeSettingsString(
++                AppConfig.PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD,
++                AppConfig.DEFAULT_OUTBOUND_DOMAIN_RESOLVE_METHOD,
++            ) != "1"
++        ) return
++        val clean = hosts.map { it.trim().trimEnd('.') }
++            .filter { host ->
++                host.isNotEmpty() && host.contains('.') &&
++                    !host.equals("localhost", ignoreCase = true) &&
++                    !Utils.isPureIpAddress(host)
++            }
++            .distinct()
++        if (clean.isEmpty()) return
++        runCatching { resolve(clean) }
++    }
++
+     private fun invalidateLocked() {
+         generation++
+         cache.clear()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/PingQueuePolicy.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/PingQueuePolicy.kt
+index df05314..57754a4 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/PingQueuePolicy.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/PingQueuePolicy.kt
+@@ -9,7 +9,7 @@ internal object PingQueuePolicy {
+     const val CONCURRENCY = 16
+ 
+     /** Failed locations retried at the same time after the first pass. */
+-    const val RETRY_CONCURRENCY = 4
++    const val RETRY_CONCURRENCY = 8
+ 
+     /** TCP-only probes are cheap, so they may use twice as many threads. */
+     fun workers(onlyTcp: Boolean): Int = if (onlyTcp) CONCURRENCY * 2 else CONCURRENCY
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
+index 167332b..3e6ec24 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/service/RealPingWorkerService.kt
+@@ -1,6 +1,7 @@
+ package com.v2ray.ang.service
+ 
+ import android.content.Context
++import com.google.gson.JsonParser
+ import com.v2ray.ang.core.CoreConfigManager
+ import com.v2ray.ang.core.CoreNativeManager
+ import com.v2ray.ang.dto.RealPingEvent
+@@ -12,6 +13,7 @@ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsManager
+ import com.v2ray.ang.handler.SpeedtestManager
+ import com.v2ray.ang.handler.UralChain
++import com.v2ray.ang.handler.UralEndpointHosts
+ import com.v2ray.ang.handler.UralSimulation
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CoroutineName
+@@ -32,6 +34,7 @@ import java.util.concurrent.Executors
+  * The worker owns its own CoroutineScope/dispatcher and can be cancelled separately.
+  */
+ private const val RETRY_DELAY_MS = 200L
++private const val QUICK_ROUTING_TIMEOUT_MS = 8000L
+ 
+ class RealPingWorkerService(
+     private val context: Context,
+@@ -47,6 +50,7 @@ class RealPingWorkerService(
+     private val scope = CoroutineScope(job + dispatcher + CoroutineName("RealPingQueueWorker"))
+ 
+     private val total = guids.size
++    private val quickFirstPass = !onlyTcp && guids.size > 1
+     private var completed = 0
+ 
+     private data class ProbeResult(
+@@ -57,6 +61,7 @@ class RealPingWorkerService(
+     fun start() {
+         scope.launch {
+             try {
++                prefetchHosts()
+                 val results = measureAll()
+                 if (!onlyTcp) {
+                     retryFailed(results.filter { it.second.delayMillis < 0L })
+@@ -86,7 +91,8 @@ class RealPingWorkerService(
+                     gate.acquire()
+                     try {
+                         val result = runCatching {
+-                            if (onlyTcp) ProbeResult(startTcping(guid)) else startRealPing(guid)
++                            if (onlyTcp) ProbeResult(startTcping(guid))
++                            else startRealPing(guid, quick = quickFirstPass)
+                         }.getOrDefault(ProbeResult(-1L))
+                         channel.send(guid to result)
+                     } finally {
+@@ -110,17 +116,20 @@ class RealPingWorkerService(
+         }
+ 
+     private suspend fun retryFailed(failed: List<Pair<String, ProbeResult>>) {
+-        val workers = PingQueuePolicy.retryWorkers(failed.size)
++        // A location whose TCP precheck succeeded is probably alive and only lost
++        // the first tunnel race; retry it before the locations that did not connect.
++        val ordered = failed.sortedBy { (_, result) -> if (result.connectMillis >= 0L) 0 else 1 }
++        val workers = PingQueuePolicy.retryWorkers(ordered.size)
+         if (workers == 0) return
+         coroutineScope {
+             val gate = Semaphore(workers)
+-            val jobs = failed.map { (guid, _) ->
++            val jobs = ordered.map { (guid, _) ->
+                 launch {
+                     gate.acquire()
+                     try {
+                         if (!scope.isActive) return@launch
+                         delay(RETRY_DELAY_MS)
+-                        val result = runCatching { measureThroughTunnel(guid, -1L) }
++                        val result = runCatching { measureThroughTunnel(guid, -1L, quick = false) }
+                             .getOrDefault(ProbeResult(-1L))
+                         if (scope.isActive) {
+                             emitResult(guid, result, includeTiming = false)
+@@ -134,6 +143,28 @@ class RealPingWorkerService(
+         }
+     }
+ 
++    /**
++     * Resolve every batch host once before the workers start. Without this each
++     * worker could start its own cold DNS race and hold up the shared resolver.
++     */
++    private fun prefetchHosts() {
++        if (onlyTcp || guids.size <= 1) return
++        val hosts = guids.flatMap { guid ->
++            val config = MmkvManager.decodeServerConfig(guid) ?: return@flatMap emptyList()
++            if (config.configType == EConfigType.CUSTOM) {
++                val raw = MmkvManager.decodeServerRaw(guid).orEmpty()
++                val root = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
++                if (root != null) UralEndpointHosts.collectServerHosts(root) else emptyList()
++            } else {
++                val testConfig = UralSimulation.applyToProfile(config)
++                listOfNotNull(testConfig.server.takeIf { it.isNotNullEmpty() })
++            }
++        }.filter { it.isNotBlank() }.distinct()
++        if (hosts.isEmpty()) return
++        UralEndpointHosts.observeNetwork(context)
++        UralEndpointHosts.prefetch(hosts)
++    }
++
+     private fun emitResult(guid: String, result: ProbeResult, includeTiming: Boolean = true) {
+         if (!scope.isActive) return
+         onEvent(RealPingEvent.Result(guid, result.delayMillis))
+@@ -163,7 +194,7 @@ class RealPingWorkerService(
+         }
+     }
+ 
+-    private fun startRealPing(guid: String): ProbeResult {
++    private fun startRealPing(guid: String, quick: Boolean = false): ProbeResult {
+         val retFailure = ProbeResult(-1L)
+ 
+         val config = MmkvManager.decodeServerConfig(guid) ?: return retFailure
+@@ -192,11 +223,11 @@ class RealPingWorkerService(
+ 
+         // Every location is measured through its own tunnel; the TCP probe only
+         // supplies the cold-connect timing shown in the batch report.
+-        return measureThroughTunnel(guid, connectMillis)
++        return measureThroughTunnel(guid, connectMillis, quick)
+     }
+ 
+     /** Honest measurement through the tunnel; unavailable when the tunnel fails. */
+-    private fun measureThroughTunnel(guid: String, connectMillis: Long): ProbeResult {
++    private fun measureThroughTunnel(guid: String, connectMillis: Long, quick: Boolean = false): ProbeResult {
+         val profile = MmkvManager.decodeServerConfig(guid)
+         // The location list stays a direct latency comparison; only the selected
+         // location is measured through the active entry chain, like the notification.
+@@ -216,12 +247,20 @@ class RealPingWorkerService(
+             // A full Xray JSON with balancers (e.g. «Автопилот»): measure through the
+             // config's routing so the probe follows the same path as real traffic and
+             // does not depend on the first outbound.
+-            CoreNativeManager.measureConfigRoutingDelay(configResult.content, testUrl)
++            CoreNativeManager.measureConfigRoutingDelay(
++                configResult.content,
++                testUrl,
++                if (quick) QUICK_ROUTING_TIMEOUT_MS else 20000L,
++            )
+         } else {
+-            CoreNativeManager.measureOutboundDelay(configResult.content, testUrl)
++            CoreNativeManager.measureOutboundDelay(configResult.content, testUrl, quick)
+         }
+         if (totalMillis <= 0L) {
+-            com.v2ray.ang.handler.UralEndpointHosts.invalidate()
++            // Drop only this location's addresses. A balancer config (Автопилот)
++            // lists every location, so a single failed probe must not clear them all.
++            if (!rawConfig.contains("\"balancers\"")) {
++                UralEndpointHosts.invalidateFromConfig(configResult.content)
++            }
+             return ProbeResult(-1L)
+         }
+         return ProbeResult(totalMillis, connectMillis)
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+index df530f1..9fedc7f 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+@@ -70,6 +70,17 @@ class UralEndpointHostsTest {
+         assertEquals(2, hosts.getAsJsonArray("node.example.net").size())
+     }
+ 
++    @Test
++    fun invalidatesOnlyTheFailedHost() {
++        val cache = mutableMapOf(
++            "dead.example.net" to listOf("203.0.113.1"),
++            "alive.example.net" to listOf("203.0.113.2"),
++        )
++        assertTrue(UralEndpointHosts.removeHostsFromCache(cache, listOf("dead.example.net")))
++        assertFalse(cache.containsKey("dead.example.net"))
++        assertTrue(cache.containsKey("alive.example.net"))
++    }
++
+     @Test
+     fun sortsAddressesByPreference() {
+         assertEquals(
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/service/PingQueuePolicyTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/service/PingQueuePolicyTest.kt
+index b7deada..d0a5266 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/service/PingQueuePolicyTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/service/PingQueuePolicyTest.kt
+@@ -22,7 +22,7 @@ class PingQueuePolicyTest {
+     @Test
+     fun retriesStayWithinTheLimit() {
+         assertEquals(1, PingQueuePolicy.retryWorkers(1))
+-        assertEquals(4, PingQueuePolicy.retryWorkers(4))
+-        assertEquals(4, PingQueuePolicy.retryWorkers(12))
++        assertEquals(8, PingQueuePolicy.retryWorkers(8))
++        assertEquals(8, PingQueuePolicy.retryWorkers(12))
+     }
+ }

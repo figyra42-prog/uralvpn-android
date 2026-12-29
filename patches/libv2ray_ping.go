@@ -271,9 +271,7 @@ func releaseRoutingCore(entry *coreCacheEntry) {
 }
 
 func buildRoutingCoreBounded(configJSON string) (*core.Instance, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), buildDeadline)
-	defer cancel()
-	return buildProbeCore(ctx, configJSON, buildRoutingCore)
+	return buildWithQueueBound(configJSON, buildRoutingCore)
 }
 
 // buildRoutingCore keeps the inbounds and every app (router, observatory) so the
@@ -365,12 +363,18 @@ func coreKey(configJSON string) string {
 }
 
 // acquireCore returns a running core for the config, reusing a recently built instance.
-// buildSem limits concurrent core builds: on a phone building more than a couple of
-// xray instances at once can stall, leaving ping rows spinning forever.
-var buildSem = make(chan struct{}, 2)
+// buildSem limits concurrent core builds: on a phone building too many xray instances
+// at once can stall, leaving ping rows spinning forever.
+var buildSem = make(chan struct{}, 3)
 
-// buildDeadline bounds a single core build so a stuck build cannot hang the caller.
+// buildDeadline bounds a single core build once it has a semaphore slot, so a stuck
+// build cannot hang the caller.
 const buildDeadline = 20 * time.Second
+
+// buildQueueDeadline bounds waiting for a build slot. The build deadline starts only
+// after the slot is acquired: otherwise the last locations of a large batch expire
+// while they are still queued behind earlier builds.
+const buildQueueDeadline = 90 * time.Second
 
 func acquireCore(configJSON string) (*core.Instance, func(), error) {
 	startCoreJanitor()
@@ -412,20 +416,37 @@ func releaseCore(entry *coreCacheEntry) {
 }
 
 func buildCoreBounded(configJSON string) (*core.Instance, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), buildDeadline)
-	defer cancel()
-	return buildProbeCore(ctx, configJSON, buildCore)
+	return buildWithQueueBound(configJSON, buildCore)
 }
 
-// The builder owns its semaphore slot until it actually exits. A caller timing out
-// must neither allow more concurrent builders nor abandon a late running instance.
+// buildWithQueueBound waits for a build slot under buildQueueDeadline, then gives
+// the actual build its own buildDeadline budget.
+func buildWithQueueBound(configJSON string, build func(string) (*core.Instance, error)) (*core.Instance, error) {
+	queueCtx, cancelQueue := context.WithTimeout(context.Background(), buildQueueDeadline)
+	defer cancelQueue()
+	select {
+	case buildSem <- struct{}{}:
+	case <-queueCtx.Done():
+		return nil, fmt.Errorf("core build queue timed out: %w", queueCtx.Err())
+	}
+	buildCtx, cancelBuild := context.WithTimeout(context.Background(), buildDeadline)
+	defer cancelBuild()
+	return runBuild(buildCtx, configJSON, build)
+}
+
+// buildProbeCore is the testable entry point: ctx covers both queue wait and build.
 func buildProbeCore(ctx context.Context, configJSON string, build func(string) (*core.Instance, error)) (*core.Instance, error) {
 	select {
 	case buildSem <- struct{}{}:
 	case <-ctx.Done():
 		return nil, fmt.Errorf("core build queue timed out: %w", ctx.Err())
 	}
+	return runBuild(ctx, configJSON, build)
+}
 
+// The builder owns its semaphore slot until it actually exits. A caller timing out
+// must neither allow more concurrent builders nor abandon a late running instance.
+func runBuild(ctx context.Context, configJSON string, build func(string) (*core.Instance, error)) (*core.Instance, error) {
 	type buildResult struct {
 		inst *core.Instance
 		err  error
@@ -538,6 +559,25 @@ func closeIdleCores(now time.Time, mu *sync.Mutex, cache map[string]*coreCacheEn
 // successful first measurement is still reported, so a working location is never shown as
 // unavailable because of a stale keep-alive connection or a slow cold start.
 func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, error) {
+	return measureOutboundDelayWarm(ConfigureFileContent, url, 12*time.Second, 2, 6*time.Second)
+}
+
+// MeasureOutboundDelayWarmQuick is the short first pass of a batch ping. A dead
+// location fails after one short attempt instead of holding a worker slot for the
+// full 24 seconds; the regular full probe runs again in the retry pass.
+func MeasureOutboundDelayWarmQuick(ConfigureFileContent string, url string, timeoutMs int64) (int64, error) {
+	if timeoutMs <= 0 {
+		timeoutMs = 6000
+	}
+	first := time.Duration(timeoutMs) * time.Millisecond
+	warm := first / 2
+	if warm < time.Second {
+		warm = time.Second
+	}
+	return measureOutboundDelayWarm(ConfigureFileContent, url, first, 1, warm)
+}
+
+func measureOutboundDelayWarm(ConfigureFileContent string, url string, firstTimeout time.Duration, firstAttempts int, warmTimeout time.Duration) (int64, error) {
 	if url == "" {
 		url = "https://www.gstatic.com/generate_204"
 	}
@@ -592,12 +632,13 @@ func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, e
 		return delay, nil
 	}
 
-	// Two attempts with independent 12s budgets, as in the pre-warm probe: a cold tunnel
-	// through a mobile network must not consume the budget of the warm measurement.
+	// The full probe uses two attempts with independent 12s budgets, as in the
+	// pre-warm probe: a cold tunnel through a mobile network must not consume the
+	// budget of the warm measurement. The quick first pass uses one short attempt.
 	var first int64
 	var lastErr error
-	for attempt := 0; attempt < 2 && first <= 0; attempt++ {
-		delay, reqErr := request(12 * time.Second)
+	for attempt := 0; attempt < firstAttempts && first <= 0; attempt++ {
+		delay, reqErr := request(firstTimeout)
 		if reqErr == nil && delay > 0 {
 			first = delay
 			break
@@ -608,7 +649,7 @@ func MeasureOutboundDelayWarm(ConfigureFileContent string, url string) (int64, e
 		return -1, lastErr
 	}
 	// Second request goes over the open connection; when it fails, keep the first result.
-	if warm, warmErr := request(6 * time.Second); warmErr == nil && warm > 0 {
+	if warm, warmErr := request(warmTimeout); warmErr == nil && warm > 0 {
 		return warm, nil
 	}
 	return first, nil
