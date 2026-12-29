@@ -1,0 +1,266 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
+index 4c0f993..cabcbaa 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/ServerDetailsDialog.kt
+@@ -241,38 +241,6 @@ fun ServerDetailsSheet(
+             }
+             Spacer(Modifier.height(10.dp))
+ 
+-            Surface(
+-                modifier = Modifier.fillMaxWidth(),
+-                shape = RoundedCornerShape(18.dp),
+-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+-            ) {
+-                Row(
+-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+-                    verticalAlignment = Alignment.CenterVertically,
+-                ) {
+-                    Column(Modifier.weight(1f)) {
+-                        Text(
+-                            text = stringResource(R.string.server_sheet_name),
+-                            style = MaterialTheme.typography.bodySmall,
+-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                        )
+-                        Text(
+-                            text = profile.remarks,
+-                            style = MaterialTheme.typography.bodyLarge,
+-                            maxLines = 2,
+-                            overflow = TextOverflow.Ellipsis,
+-                        )
+-                    }
+-                    IconButton(onClick = { copyText(profile.remarks) }) {
+-                        Icon(
+-                            painter = painterResource(R.drawable.ic_copy),
+-                            contentDescription = stringResource(R.string.logcat_copy),
+-                            modifier = Modifier.size(20.dp),
+-                        )
+-                    }
+-                }
+-            }
+-            Spacer(Modifier.height(8.dp))
+ 
+             Surface(
+                 modifier = Modifier
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index 4f3cb31..d24ddf3 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -2,6 +2,7 @@ package com.v2ray.ang.ui.routing
+ 
+ import android.os.Bundle
+ import android.content.Intent
++import com.v2ray.ang.ui.main.UralChainEntryActivity
+ import com.v2ray.ang.ui.perappproxy.PerAppProxyActivity
+ import com.v2ray.ang.ui.server.ServerProxyChainActivity
+ import com.v2ray.ang.ui.compose.SettingsMenuItem
+@@ -36,15 +37,30 @@ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.FormTextField
+ import com.v2ray.ang.ui.compose.SettingsSwitchItem
+ import com.v2ray.ang.ui.compose.NavigationBarsSpacer
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.lifecycleScope
++import androidx.lifecycle.repeatOnLifecycle
++import kotlinx.coroutines.launch
+ 
+ class UralRoutingActivity : BaseComponentActivity() {
+     private val viewModel: UralRoutingViewModel by viewModels()
+ 
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        lifecycleScope.launch {
++            repeatOnLifecycle(Lifecycle.State.RESUMED) {
++                viewModel.refreshChainEntry()
++            }
++        }
++    }
++
+     @Composable
+     override fun ScreenContent() {
+         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
++        val chainEntryName by viewModel.chainEntryName.collectAsStateWithLifecycle()
+         UralRoutingScreen(
+             uiState = uiState,
++            chainEntryName = chainEntryName,
+             onDirectChange = viewModel::setDirectDomains,
+             onProxyChange = viewModel::setProxyDomains,
+             onFakeDnsChange = viewModel::setFakeDnsEnabled,
+@@ -62,6 +78,7 @@ class UralRoutingActivity : BaseComponentActivity() {
+                     )
+                 )
+             },
++            onChainEntryClick = { startActivity(Intent(this, UralChainEntryActivity::class.java)) },
+             onRulesClick = { startActivity(Intent(this, UralRulesActivity::class.java)) },
+             onProfilesClick = { startActivity(Intent(this, UralProfilesActivity::class.java)) },
+             onSubscriptionDnsClick = {
+@@ -84,6 +101,8 @@ fun UralRoutingScreen(
+     onBackClick: () -> Unit,
+     onAppsClick: () -> Unit = {},
+     onChainClick: () -> Unit = {},
++    chainEntryName: String? = null,
++    onChainEntryClick: () -> Unit = {},
+     onRulesClick: () -> Unit = {},
+     onProfilesClick: () -> Unit = {},
+     onSubscriptionDnsClick: () -> Unit = {},
+@@ -163,6 +182,15 @@ fun UralRoutingScreen(
+                 style = MaterialTheme.typography.titleMedium,
+                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+             )
++            SettingsMenuItem(
++                icon = painterResource(R.drawable.ic_link_24dp),
++                title = stringResource(R.string.chain_entry_title),
++                subtitle = stringResource(
++                    R.string.routing_chain_entry_subtitle,
++                    chainEntryName ?: stringResource(R.string.chain_entry_none),
++                ),
++                onClick = onChainEntryClick
++            )
+             SettingsMenuItem(
+                 icon = painterResource(R.drawable.ic_link_24dp),
+                 title = stringResource(R.string.routing_chain_title),
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+index 2ab3b53..23fab19 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+@@ -5,6 +5,7 @@ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+ import com.v2ray.ang.core.LauncherManager
+ import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralDirectDns
+ import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.ui.base.BaseViewModel
+@@ -12,6 +13,8 @@ import com.v2ray.ang.util.LogUtil
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
+ 
+ data class UralRoutingUiState(
+     val directDomains: String = "",
+@@ -31,6 +34,17 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+     )
+     val uiState: StateFlow<UralRoutingUiState> = _uiState.asStateFlow()
+ 
++    private val _chainEntryName = MutableStateFlow<String?>(null)
++    val chainEntryName = _chainEntryName.asStateFlow()
++
++    suspend fun refreshChainEntry() {
++        _chainEntryName.value = withContext(Dispatchers.IO) {
++            val guid = MmkvManager.getSelectServer() ?: return@withContext null
++            val profile = MmkvManager.decodeServerConfig(guid) ?: return@withContext null
++            UralChain.entryForExit(guid, profile)?.profile?.remarks
++        }
++    }
++
+     fun setDirectDomains(value: String) {
+         _uiState.value = _uiState.value.copy(directDomains = value)
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+index f53ff42..e1e52ba 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt
+@@ -62,7 +62,6 @@ import com.v2ray.ang.ui.compose.SettingsListItem
+ import com.v2ray.ang.ui.compose.SettingsMenuItem
+ import com.v2ray.ang.ui.compose.SettingsSwitchItem
+ import com.v2ray.ang.ui.compose.ThemeManager
+-import com.v2ray.ang.ui.main.UralChainEntryActivity
+ import com.v2ray.ang.ui.compose.verticalScrollbar
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+@@ -79,7 +78,6 @@ class SettingsActivity : BaseComponentActivity() {
+                 viewModel.refreshSystemVpnSettings()
+                 viewModel.refreshBatteryOptimizationStatus()
+                 viewModel.refreshOrdinaryProfilesPresence()
+-                viewModel.refreshChainEntry()
+             }
+         }
+     }
+@@ -146,7 +144,6 @@ class SettingsActivity : BaseComponentActivity() {
+         val alwaysOnState by viewModel.alwaysOnState.collectAsStateWithLifecycle()
+         val batteryOptimizationIgnored by viewModel.batteryOptimizationIgnored.collectAsStateWithLifecycle()
+         val hasOrdinaryProfiles by viewModel.hasOrdinaryProfiles.collectAsStateWithLifecycle()
+-        val chainEntryName by viewModel.chainEntryName.collectAsStateWithLifecycle()
+         SettingsScreen(
+             viewModel = viewModel,
+             alwaysOnState = alwaysOnState,
+@@ -157,8 +154,6 @@ class SettingsActivity : BaseComponentActivity() {
+             onSystemVpnSettingsClicked = ::openSystemVpnSettings,
+             onBatteryOptimizationClicked = ::openBatteryOptimizationSettings,
+             onNotificationsClicked = ::openNotificationSettings,
+-            chainEntryName = chainEntryName,
+-            onChainEntryClicked = { startActivity(Intent(this, UralChainEntryActivity::class.java)) },
+             onResetSettings = {
+                 viewModel.resetSettings()
+                 android.widget.Toast.makeText(this, R.string.settings_reset_done, android.widget.Toast.LENGTH_SHORT).show()
+@@ -181,8 +176,6 @@ fun SettingsScreen(
+     onBatteryOptimizationClicked: () -> Unit,
+     onNotificationsClicked: () -> Unit = {},
+     onResetSettings: () -> Unit = {},
+-    chainEntryName: String? = null,
+-    onChainEntryClicked: () -> Unit = {},
+ ) {
+     val scrollState = rememberScrollState()
+     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+@@ -412,11 +405,6 @@ fun SettingsScreen(
+                     checked = renewOnFail,
+                     onCheckedChange = { renewOnFail = it }
+                 )
+-                SettingsMenuItem(
+-                    title = stringResource(R.string.chain_entry_title),
+-                    subtitle = chainEntryName ?: stringResource(R.string.chain_entry_none),
+-                    onClick = onChainEntryClicked
+-                )
+                 SettingsSwitchItem(
+                     title = stringResource(R.string.title_pref_warp),
+                     summary = stringResource(
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+index 2c6e648..048ec71 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsViewModel.kt
+@@ -14,7 +14,6 @@ import com.v2ray.ang.handler.AlwaysOnVpnState
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.handler.SettingsManager
+-import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralSettingsReset
+ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.root.RootManager
+@@ -43,17 +42,6 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
+     private val _warpBusy = MutableStateFlow(false)
+     val warpBusy = _warpBusy.asStateFlow()
+ 
+-    private val _chainEntryName = MutableStateFlow<String?>(null)
+-    val chainEntryName = _chainEntryName.asStateFlow()
+-
+-    suspend fun refreshChainEntry() {
+-        _chainEntryName.value = withContext(Dispatchers.IO) {
+-            val guid = MmkvManager.getSelectServer() ?: return@withContext null
+-            val profile = MmkvManager.decodeServerConfig(guid) ?: return@withContext null
+-            UralChain.entryForExit(guid, profile)?.profile?.remarks
+-        }
+-    }
+-
+     suspend fun refreshOrdinaryProfilesPresence() {
+         _hasOrdinaryProfiles.value = withContext(Dispatchers.IO) {
+             MmkvManager.decodeAllServerList().any { guid ->
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index d4dd20c..f52df2e 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -985,4 +985,5 @@
+     <string name="config_json_title">Конфигурация JSON</string>
+     <string name="server_config_show_secret">Показать</string>
+     <string name="server_config_hide_secret">Скрыть</string>
++    <string name="routing_chain_entry_subtitle">Вход для цепочки «вход → выход»: %1$s</string>
+ </resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 371a0e3..773f822 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -979,4 +979,5 @@
+     <string name="config_json_title">JSON configuration</string>
+     <string name="server_config_show_secret">Show</string>
+     <string name="server_config_hide_secret">Hide</string>
++    <string name="routing_chain_entry_subtitle">Entry server for the entry → exit chain: %1$s</string>
+ </resources>
