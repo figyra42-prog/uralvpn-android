@@ -5,9 +5,12 @@ The burst observatory starts its first probes when the core starts, but the very
 first client connections can arrive before any probe has returned. Xray then sees
 no qualified outbound and sends those connections to the balancer fallback route
 (for «Автопилот» it is the CDN fallback). This patch makes leastLoad wait briefly
-for the first observation of its candidates and then pick a real node. Once any
-candidate observation exists (including a failed one), behaviour is unchanged and
-the fallback is used immediately.
+for the first observation of its candidates and then pick a real node.
+
+The wait is done once per core start: the first cold caller waits up to 1.2 s,
+other connections queue on the same lock and then use the fresh result or fall
+back without waiting again. Once any candidate observation exists (including a
+failed one), behaviour is unchanged and the fallback is used immediately.
 """
 import pathlib
 import sys
@@ -115,6 +118,24 @@ func TestUralLeastLoadWarmUpFallsBackAfterObservation(t *testing.T) {
 		t.Fatalf("failed observation must not wait, took %v", elapsed)
 	}
 }
+
+func TestUralLeastLoadWarmUpGivesUpOnce(t *testing.T) {
+	s := newUralWarmStrategy(&uralWarmObserver{started: time.Now()})
+	begin := time.Now()
+	if tag := s.PickOutbound([]string{"auto"}); tag != "" {
+		t.Fatalf("expected fallback tag while nothing is observed, got %q", tag)
+	}
+	if waited := time.Since(begin); waited < 1000*time.Millisecond {
+		t.Fatalf("expected the first cold connection to wait, waited %v", waited)
+	}
+	begin = time.Now()
+	if tag := s.PickOutbound([]string{"auto"}); tag != "" {
+		t.Fatalf("expected fallback tag after the warm-up window, got %q", tag)
+	}
+	if waited := time.Since(begin); waited > 200*time.Millisecond {
+		t.Fatalf("a later cold connection must not wait again, waited %v", waited)
+	}
+}
 '''
 
 
@@ -128,22 +149,33 @@ def main() -> None:
         return
     text = replace_once(
         text,
+        """\tmu       sync.Mutex
+\tselected string
+}""",
+        """\tmu       sync.Mutex
+\tselected string
+
+\twarmMu    sync.Mutex
+\twarmTried bool
+}""",
+        "strategy struct warm-up fields",
+    )
+    text = replace_once(
+        text,
         """\tqualified := s.getNodes(candidates)
 \tif len(qualified) == 0 {
 \t\treturn ""
 \t}""",
-        f"""\tqualified := s.getNodes(candidates)
-\tif len(qualified) == 0 {{
+        """\tqualified := s.getNodes(candidates)
+\tif len(qualified) == 0 {
 \t\t// UralVPN: cold-start warm-up. The burst observatory starts probing when
 \t\t// the core starts; hold the first connection briefly for its first result
 \t\t// so it goes to a real node instead of the fallback route.
-\t\tif !s.hasCandidateObservation(candidates) {{
-\t\t\tqualified = s.waitForCandidateObservation(candidates)
-\t\t}}
-\t\tif len(qualified) == 0 {{
+\t\tqualified = s.warmUpQualified(candidates)
+\t\tif len(qualified) == 0 {
 \t\t\treturn ""
-\t\t}}
-\t}}""",
+\t\t}
+\t}""",
         "PickOutbound cold start",
     )
     text = replace_once(
@@ -181,7 +213,16 @@ func (s *LeastLoadStrategy) hasCandidateObservation(candidates []string) bool {{
 \treturn false
 }}
 
-func (s *LeastLoadStrategy) waitForCandidateObservation(candidates []string) []*node {{
+func (s *LeastLoadStrategy) warmUpQualified(candidates []string) []*node {{
+\ts.warmMu.Lock()
+\tdefer s.warmMu.Unlock()
+\tif qualified := s.getNodes(candidates); len(qualified) > 0 {{
+\t\treturn qualified
+\t}}
+\tif s.warmTried || s.hasCandidateObservation(candidates) {{
+\t\treturn nil
+\t}}
+\ts.warmTried = true
 \tdeadline := time.Now().Add(leastLoadWarmUpWait)
 \tfor time.Now().Before(deadline) {{
 \t\ttime.Sleep(leastLoadWarmUpPoll)
@@ -192,7 +233,7 @@ func (s *LeastLoadStrategy) waitForCandidateObservation(candidates []string) []*
 \t\t\treturn nil
 \t\t}}
 \t}}
-\treturn s.getNodes(candidates)
+\treturn nil
 }}""",
         "PickOutbound tail",
     )
