@@ -1,0 +1,48 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index f771a79..070df50 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -262,7 +262,7 @@ object CoreServiceManager {
+         if (dialerAddr.isNotNullEmpty()) {
+             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
+         }
+-        val dnsUpstreams = if (MmkvManager.decodeSettingsBool(UralDirectDns.KEY, true)) {
++        val dnsUpstreams = if (MmkvManager.decodeSettingsBool(UralDirectDns.KEY, false)) {
+             UralDirectDns.upstreams(result.content)
+         } else {
+             null
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+index 97a2454..ad3735f 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+@@ -21,7 +21,7 @@ data class UralRoutingUiState(
+     val directDomains: String = "",
+     val proxyDomains: String = "",
+     val fakeDnsEnabled: Boolean = true,
+-    val directProfileDns: Boolean = true,
++    val directProfileDns: Boolean = false,
+ )
+ 
+ class UralRoutingViewModel(application: Application) : BaseViewModel(application) {
+@@ -30,7 +30,7 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+             directDomains = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_DIRECT_DOMAINS).orEmpty(),
+             proxyDomains = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty(),
+             fakeDnsEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, true),
+-            directProfileDns = MmkvManager.decodeSettingsBool(UralDirectDns.KEY, true),
++            directProfileDns = MmkvManager.decodeSettingsBool(UralDirectDns.KEY, false),
+         )
+     )
+     val uiState: StateFlow<UralRoutingUiState> = _uiState.asStateFlow()
+@@ -83,10 +83,10 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+     }
+ 
+     private fun applySwitch(key: String, value: Boolean): Boolean {
+-        // Both routing switches are enabled by default; keep that default when rolling back.
++        // FakeDNS is enabled by default; direct web DNS defaults to system DNS.
+         val previous = MmkvManager.decodeSettingsBool(
+             key,
+-            key == AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED || key == UralDirectDns.KEY,
++            key == AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED,
+         )
+         val saved = runCatching { MmkvManager.encodeSettings(key, value) }
+             .onFailure {
