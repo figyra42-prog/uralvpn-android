@@ -1,0 +1,275 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
+index ae05e8e..642e7d0 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDnsResolver.kt
+@@ -13,17 +13,17 @@ import java.util.concurrent.TimeUnit
+ import javax.net.ssl.HttpsURLConnection
+ 
+ /**
+- * UralVPN: resolve proxy server hostnames the way ryNet does.
++ * UralVPN: resolve proxy server hostnames quickly.
+  *
+- * DoH (Cloudflare and Google in parallel) and the Android system resolver run at
+- * the same time. A and AAAA are queried together; after the first address family
+- * arrives the other one gets only [AAAA_GRACE_MS], so a slow IPv6 answer cannot
+- * hold up IPv4. DoH is preferred, system DNS is the fallback; when both DoH
+- * providers are unreachable DoH is skipped for five minutes.
++ * The Android system resolver and DoH (Cloudflare and Google in parallel) race each
++ * other and the first non-empty answer wins, so a slow or blocked DoH endpoint does
++ * not delay the first connection. A and AAAA are queried together; after the first
++ * address family arrives the other one gets only [AAAA_GRACE_MS], so a slow IPv6
++ * answer cannot hold up IPv4. When both DoH providers are unreachable DoH is
++ * skipped for five minutes.
+  */
+ internal object UralDnsResolver {
+     const val AAAA_GRACE_MS = 100L
+-    private const val DOH_FIRST_MS = 800L
+     private const val DOH_TIMEOUT_MS = 700
+     private const val RESOLVE_BUDGET_MS = 1_500L
+     private const val DOH_REST_MS = 5 * 60 * 1000L
+@@ -83,17 +83,97 @@ internal object UralDnsResolver {
+         } else {
+             emptyList()
+         }
+-        val dohDeadline = minOf(deadline, System.nanoTime() + DOH_FIRST_MS * 1_000_000L)
+-        val dohIps = if (providers.isNotEmpty()) awaitDoh(providers, dohDeadline, deadline) else null
+-        if (!dohIps.isNullOrEmpty()) return dohIps
+-        val left = deadline - System.nanoTime()
+-        val sysIps = if (left > 0L) {
+-            runCatching { systemFuture.get(left, TimeUnit.NANOSECONDS) }.getOrNull().orEmpty()
+-        } else {
+-            emptyList()
++        val raced = awaitFirstAnswer(systemFuture, providers, deadline)
++        if (!raced.isNullOrEmpty()) return raced
++        if (systemFuture.isDone) {
++            val sysIps = runCatching { systemFuture.getNow(emptyList()) }.getOrNull().orEmpty()
++            if (sysIps.isNotEmpty()) return sysIps
++        }
++        for (provider in providers) {
++            for (future in listOf(provider.a, provider.aaaa)) {
++                if (!future.isDone) continue
++                val answer = runCatching { future.getNow(Answer(false, emptyList())) }.getOrNull()
++                if (answer != null && answer.ok && answer.ips.isNotEmpty()) return answer.ips
++            }
++        }
++        return emptyList()
++    }
++
++    /**
++     * Wait for the first usable answer from the system resolver or DoH, whichever
++     * arrives first. DoH still gets a short grace window for the other address family.
++     */
++    internal fun awaitFirstAnswer(
++        systemFuture: CompletableFuture<List<String>>,
++        providers: List<Provider>,
++        deadline: Long,
++    ): List<String>? {
++        data class Pending(
++            val future: CompletableFuture<*>,
++            val provider: Provider?,
++            val family: Int,
++            val isSystem: Boolean,
++        )
++        val pending = mutableListOf<Pending>()
++        pending.add(Pending(systemFuture, null, -1, true))
++        for (provider in providers) {
++            pending.add(Pending(provider.a, provider, 0, false))
++            pending.add(Pending(provider.aaaa, provider, 1, false))
++        }
++        while (pending.isNotEmpty()) {
++            val left = deadline - System.nanoTime()
++            if (left <= 0L) break
++            val all = pending.map { it.future }.toTypedArray()
++            runCatching { CompletableFuture.anyOf(*all).get(left, TimeUnit.NANOSECONDS) }
++            val iterator = pending.iterator()
++            var systemResult: List<String>? = null
++            var dohFirst: Pair<Pending, Answer>? = null
++            while (iterator.hasNext()) {
++                val item = iterator.next()
++                if (!item.future.isDone) continue
++                iterator.remove()
++                if (item.isSystem) {
++                    val ips = runCatching { systemFuture.getNow(emptyList()) }.getOrNull().orEmpty()
++                    if (ips.isNotEmpty()) systemResult = ips
++                } else {
++                    val answer = runCatching {
++                        (item.future as CompletableFuture<Answer>).getNow(Answer(false, emptyList()))
++                    }.getOrNull()
++                    if (answer != null && answer.ok && answer.ips.isNotEmpty() && dohFirst == null) {
++                        dohFirst = item to answer
++                    }
++                }
++            }
++            if (systemResult != null) return systemResult
++            if (dohFirst != null) {
++                val (item, answer) = dohFirst
++                val provider = item.provider ?: return answer.ips
++                val ips = LinkedHashSet<String>()
++                ips.addAll(answer.ips)
++                val other = if (item.family == 0) provider.aaaa else provider.a
++                val waitNs = minOf(deadline - System.nanoTime(), AAAA_GRACE_MS * 1_000_000L)
++                if (waitNs > 0L) {
++                    val second = runCatching { other.get(waitNs, TimeUnit.NANOSECONDS) }.getOrNull()
++                    if (second != null && second.ok) ips.addAll(second.ips)
++                }
++                dohDownUntil = 0L
++                return ips.toList()
++            }
+         }
+-        if (sysIps.isNotEmpty()) return sysIps
+-        return dohIps.orEmpty()
++        if (providers.isNotEmpty()) {
++            val allDone = providers.all { it.a.isDone && it.aaaa.isDone }
++            val anyOk = providers.any { provider ->
++                listOf(provider.a, provider.aaaa).any { future ->
++                    future.isDone && runCatching {
++                        future.getNow(Answer(false, emptyList())).ok
++                    }.getOrDefault(false)
++                }
++            }
++            if (allDone && !anyOk) {
++                dohDownUntil = System.currentTimeMillis() + DOH_REST_MS
++            }
++        }
++        return null
+     }
+ 
+     private fun systemLookup(host: String): List<String> = runCatching {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+index 3c3cecd..fb9a2b6 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
+ import com.google.gson.JsonObject
+ import com.google.gson.JsonParser
+ import com.v2ray.ang.AppConfig
++import com.v2ray.ang.enums.EConfigType
+ import com.v2ray.ang.util.LogUtil
+ import com.v2ray.ang.util.Utils
+ 
+@@ -14,7 +15,7 @@ import com.v2ray.ang.util.Utils
+  */
+ object UralEndpointHosts {
+     private const val CACHE_KEY = "pref_uralvpn_endpoint_hosts_v1"
+-    private const val CACHE_TTL_MS = 5 * 60 * 1000L
++    private const val CACHE_TTL_MS = 15 * 60 * 1000L
+     private val NON_PROXY_PROTOCOLS = setOf("freedom", "blackhole", "loopback", "dns")
+ 
+     private val lock = Any()
+@@ -94,6 +95,28 @@ object UralEndpointHosts {
+         runCatching { resolve(clean) }
+     }
+ 
++    /**
++     * Resolve the server hostnames of the given profiles ahead of the first connect.
++     * Called when the main screen loads a subscription, so its configuration build
++     * does not have to wait for DNS.
++     */
++    fun prefetchProfiles(context: android.content.Context, guids: Collection<String>) {
++        if (guids.isEmpty()) return
++        observeNetwork(context)
++        val hosts = guids.flatMap { guid ->
++            val profile = MmkvManager.decodeServerConfig(guid) ?: return@flatMap emptyList()
++            if (profile.configType == EConfigType.CUSTOM) {
++                val raw = MmkvManager.decodeServerRaw(guid).orEmpty()
++                val root = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
++                if (root != null) collectServerHosts(root) else emptyList()
++            } else {
++                listOfNotNull(profile.server?.takeIf { it.isNotBlank() })
++            }
++        }.filter { it.isNotBlank() }.distinct()
++        if (hosts.isEmpty()) return
++        prefetch(hosts)
++    }
++
+     private fun invalidateLocked() {
+         generation++
+         cache.clear()
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 681fb46..2948155 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -33,6 +33,7 @@ import com.v2ray.ang.handler.UpdateCheckerManager
+ import com.v2ray.ang.handler.UralSubscriptionPrivacy
+ import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralChainHealth
++import com.v2ray.ang.handler.UralEndpointHosts
+ import com.v2ray.ang.handler.UralWarp
+ import com.v2ray.ang.handler.UralSimulation
+ import com.v2ray.ang.ui.base.BaseViewModel
+@@ -637,6 +638,18 @@ class MainViewModel(
+ 
+     fun getSubscriptions(): List<SubscriptionCache> = dataSource.getSubscriptions()
+ 
++    private fun prefetchGroupHosts(groupId: String) {
++        if (groupId.isEmpty()) return
++        viewModelScope.launch(ioDispatcher) {
++            runCatching {
++                UralEndpointHosts.prefetchProfiles(
++                    getApplication(),
++                    dataSource.getServerGuidList(groupId),
++                )
++            }
++        }
++    }
++
+     private fun resolveSelectedGroup(groups: List<GroupMapItem>): String {
+         val current = uiState.value.selectedGroupId
+         val resolved = when {
+@@ -693,6 +706,7 @@ class MainViewModel(
+                     )
+                 }
+                 val selectedGroup = resolveSelectedGroup(groups)
++                if (selectedGroup.isNotEmpty()) prefetchGroupHosts(selectedGroup)
+                 val validIds = groups.mapTo(HashSet()) { it.id }
+                 groupUiFlows.keys.removeAll { it !in validIds }
+                 groupServerFlows.keys.removeAll { it !in validIds }
+@@ -1081,6 +1095,7 @@ class MainViewModel(
+ 
+     fun subscriptionIdChanged(id: String) {
+         if (_uiState.value.groups.none { it.id == id }) return
++        prefetchGroupHosts(id)
+         mutableServerGroupState(id)
+         if (uiState.value.selectedGroupId != id) {
+             dataSource.setSelectedSubscriptionId(id)
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsResolverTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsResolverTest.kt
+index de57a55..c50391b 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsResolverTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDnsResolverTest.kt
+@@ -2,6 +2,7 @@ package com.v2ray.ang.handler
+ 
+ import java.util.concurrent.CompletableFuture
+ import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
+ import org.junit.jupiter.api.Test
+ 
+ class UralDnsResolverTest {
+@@ -17,4 +18,28 @@ class UralDnsResolverTest {
+             UralDnsResolver.awaitDoh(listOf(emptyProvider, workingProvider), deadline, deadline),
+         )
+     }
++
++    @Test
++    fun systemAnswerWinsWhenDohIsSlow() {
++        val system = CompletableFuture.completedFuture(listOf("198.51.100.7"))
++        val slow = UralDnsResolver.Provider(CompletableFuture(), CompletableFuture())
++        val deadline = System.nanoTime() + 1_000_000_000L
++        assertEquals(listOf("198.51.100.7"), UralDnsResolver.awaitFirstAnswer(system, listOf(slow), deadline))
++    }
++
++    @Test
++    fun dohAnswerWinsWhenSystemIsSlow() {
++        fun answer(ips: List<String>) = CompletableFuture.completedFuture(UralDnsResolver.Answer(true, ips))
++        val system = CompletableFuture<List<String>>()
++        val provider = UralDnsResolver.Provider(answer(listOf("203.0.113.7")), answer(emptyList()))
++        val deadline = System.nanoTime() + 1_000_000_000L
++        assertEquals(listOf("203.0.113.7"), UralDnsResolver.awaitFirstAnswer(system, listOf(provider), deadline))
++    }
++
++    @Test
++    fun noAnswerBeforeDeadlineReturnsNull() {
++        val system = CompletableFuture<List<String>>()
++        val deadline = System.nanoTime() + 20_000_000L
++        assertNull(UralDnsResolver.awaitFirstAnswer(system, emptyList(), deadline))
++    }
+ }
