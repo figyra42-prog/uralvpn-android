@@ -1,0 +1,278 @@
+diff --git a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
+index ca259a3..2f12d69 100644
+--- a/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
++++ b/V2rayNG/app/src/androidTest/java/com/v2ray/ang/ui/server/ProxyChainEditorTest.kt
+@@ -119,7 +119,7 @@ class ProxyChainEditorTest {
+             compose.waitUntil(10000) { resumedActivity() is ServerProxyChainActivity }
+             compose.onNodeWithText(context.getString(R.string.routing_chain_help)).assertIsDisplayed()
+             androidx.test.espresso.Espresso.pressBack()
+-            compose.onNodeWithText(context.getString(R.string.routing_sites_title)).assertIsDisplayed()
++            compose.onNodeWithText(context.getString(R.string.routing_profiles_title)).assertIsDisplayed()
+         }
+     }
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRulePresets.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRulePresets.kt
+index 2ed1fd3..ca0139d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRulePresets.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralRulePresets.kt
+@@ -13,6 +13,8 @@ object UralRulePresets {
+     const val LAN_ID = "ural_lan"
+     const val RUSSIA_ID = "ural_russia"
+     const val GLOBAL_ID = "ural_global"
++    const val LEGACY_SITE_PROXY_ID = "ural_legacy_site_proxy"
++    const val LEGACY_SITE_DIRECT_ID = "ural_legacy_site_direct"
+ 
+     fun lan(): RulesetItem = RulesetItem(
+         id = LAN_ID,
+@@ -54,6 +56,42 @@ object UralRulePresets {
+ 
+     fun isBuiltIn(rule: RulesetItem): Boolean = presetFor(rule.id) != null
+ 
++    /**
++     * Moves the old two-list site rules (direct / only through VPN) into ordinary
++     * rules so the old section can be removed without losing configured sites.
++     * Returns true when old preference lists should be cleared after saving.
++     */
++    private fun migrateLegacySites(custom: MutableList<RulesetItem>): Boolean {
++        val directText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_DIRECT_DOMAINS).orEmpty()
++        val proxyText = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty()
++        if (directText.isBlank() && proxyText.isBlank()) return false
++        val proxy = UralUserRouting.splitDomains(proxyText)
++        val direct = UralUserRouting.splitDomains(directText)
++        var insertAt = 0
++        if (proxy.isNotEmpty() && custom.none { it.id == LEGACY_SITE_PROXY_ID }) {
++            custom.add(insertAt, RulesetItem(
++                id = LEGACY_SITE_PROXY_ID,
++                remarks = "Сайты только через VPN",
++                domain = proxy,
++                outboundTag = AppConfig.TAG_PROXY,
++                enabled = true,
++                locked = false,
++            ))
++            insertAt++
++        }
++        if (direct.isNotEmpty() && custom.none { it.id == LEGACY_SITE_DIRECT_ID }) {
++            custom.add(insertAt, RulesetItem(
++                id = LEGACY_SITE_DIRECT_ID,
++                remarks = "Сайты напрямую",
++                domain = direct,
++                outboundTag = AppConfig.TAG_DIRECT,
++                enabled = true,
++                locked = false,
++            ))
++        }
++        return true
++    }
++
+     /**
+      * Keeps the built-in rules in a stable position: LAN, Russia, custom rules, Global.
+      * Old preset rules without our ids are replaced by the built-in set.
+@@ -65,8 +103,9 @@ object UralRulePresets {
+         val result = mutableListOf<RulesetItem>()
+         result.add(base.firstOrNull { it.id == LAN_ID } ?: lan())
+         result.add(base.firstOrNull { it.id == RUSSIA_ID } ?: russia())
+-        base.filterNot { it.id == LAN_ID || it.id == RUSSIA_ID || it.id == GLOBAL_ID }
+-            .forEach { result.add(it) }
++        val custom = base.filterNot { it.id == LAN_ID || it.id == RUSSIA_ID || it.id == GLOBAL_ID }.toMutableList()
++        val clearLegacy = migrateLegacySites(custom)
++        result.addAll(custom)
+         result.add(base.firstOrNull { it.id == GLOBAL_ID } ?: global())
+         val changed = result.size != existing.size || result.indices.any { i ->
+             result[i].id != existing.getOrNull(i)?.id || result[i].enabled != existing.getOrNull(i)?.enabled
+@@ -74,5 +113,9 @@ object UralRulePresets {
+         if (changed) {
+             MmkvManager.encodeRoutingRulesets(result)
+         }
++        if (clearLegacy) {
++            MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_DIRECT_DOMAINS, "")
++            MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_PROXY_DOMAINS, "")
++        }
+     }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index e328efa..87beac8 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -12,13 +12,11 @@ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.consumeWindowInsets
+ import androidx.compose.foundation.layout.fillMaxSize
+-import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.imePadding
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
+-import androidx.compose.material3.Button
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.Text
+@@ -33,7 +31,6 @@ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+-import com.v2ray.ang.ui.compose.FormTextField
+ import com.v2ray.ang.ui.compose.SettingsSwitchItem
+ import com.v2ray.ang.ui.compose.NavigationBarsSpacer
+ import androidx.lifecycle.Lifecycle
+@@ -63,13 +60,8 @@ class UralRoutingActivity : BaseComponentActivity() {
+             uiState = uiState,
+             chainEntryName = chainEntryName,
+             showOrdinaryChain = hasOrdinaryProfiles,
+-            onDirectChange = viewModel::setDirectDomains,
+-            onProxyChange = viewModel::setProxyDomains,
+             onFakeDnsChange = viewModel::setFakeDnsEnabled,
+             onDirectProfileDnsChange = viewModel::setDirectProfileDns,
+-            onSave = {
+-                if (viewModel.save()) finish()
+-            },
+             onBackClick = { finish() },
+             onChainClick = {
+                 startActivity(
+@@ -94,10 +86,7 @@ class UralRoutingActivity : BaseComponentActivity() {
+ @Composable
+ fun UralRoutingScreen(
+     uiState: UralRoutingUiState,
+-    onDirectChange: (String) -> Unit,
+-    onProxyChange: (String) -> Unit,
+     onFakeDnsChange: (Boolean) -> Unit,
+-    onSave: () -> Unit,
+     onBackClick: () -> Unit,
+     onChainClick: () -> Unit = {},
+     chainEntryName: String? = null,
+@@ -186,45 +175,6 @@ fun UralRoutingScreen(
+                     onClick = onChainClick
+                 )
+             }
+-            Text(
+-                text = stringResource(R.string.routing_sites_title),
+-                style = MaterialTheme.typography.titleMedium,
+-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+-            )
+-            Text(
+-                text = stringResource(R.string.summary_ural_routing_domains),
+-                style = MaterialTheme.typography.bodySmall,
+-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+-            )
+-            FormTextField(
+-                label = stringResource(R.string.title_ural_routing_direct),
+-                value = uiState.directDomains,
+-                onValueChange = onDirectChange,
+-                minLines = 6,
+-                maxLines = 10
+-            )
+-            FormTextField(
+-                label = stringResource(R.string.title_ural_routing_proxy),
+-                value = uiState.proxyDomains,
+-                onValueChange = onProxyChange,
+-                minLines = 6,
+-                maxLines = 10
+-            )
+-            Text(
+-                text = stringResource(R.string.summary_ural_routing_priority),
+-                style = MaterialTheme.typography.bodySmall,
+-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+-            )
+-            Button(
+-                onClick = onSave,
+-                modifier = Modifier
+-                    .fillMaxWidth()
+-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+-            ) {
+-                Text(text = stringResource(R.string.acc_save))
+-            }
+             NavigationBarsSpacer()
+             Spacer(Modifier.height(8.dp))
+         }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+index ad3735f..a2a0ee1 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+@@ -8,7 +8,6 @@ import com.v2ray.ang.handler.MmkvManager
+ import com.v2ray.ang.extension.isComplexType
+ import com.v2ray.ang.handler.UralChain
+ import com.v2ray.ang.handler.UralDirectDns
+-import com.v2ray.ang.handler.SettingsChangeManager
+ import com.v2ray.ang.ui.base.BaseViewModel
+ import com.v2ray.ang.util.LogUtil
+ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -18,8 +17,6 @@ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+ 
+ data class UralRoutingUiState(
+-    val directDomains: String = "",
+-    val proxyDomains: String = "",
+     val fakeDnsEnabled: Boolean = true,
+     val directProfileDns: Boolean = false,
+ )
+@@ -27,8 +24,6 @@ data class UralRoutingUiState(
+ class UralRoutingViewModel(application: Application) : BaseViewModel(application) {
+     private val _uiState = MutableStateFlow(
+         UralRoutingUiState(
+-            directDomains = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_DIRECT_DOMAINS).orEmpty(),
+-            proxyDomains = MmkvManager.decodeSettingsString(AppConfig.PREF_URALVPN_PROXY_DOMAINS).orEmpty(),
+             fakeDnsEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, true),
+             directProfileDns = MmkvManager.decodeSettingsBool(UralDirectDns.KEY, false),
+         )
+@@ -58,15 +53,7 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+         }
+     }
+ 
+-    fun setDirectDomains(value: String) {
+-        _uiState.value = _uiState.value.copy(directDomains = value)
+-    }
+-
+-    fun setProxyDomains(value: String) {
+-        _uiState.value = _uiState.value.copy(proxyDomains = value)
+-    }
+-
+-    /** Applied at once (and to a running VPN) without waiting for the bottom Save button. */
++    /** Applied at once and to a running VPN. */
+     fun setDirectProfileDns(value: Boolean) {
+         if (value == _uiState.value.directProfileDns) return
+         if (!applySwitch(UralDirectDns.KEY, value)) return
+@@ -74,7 +61,7 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+         LauncherManager.restartService(app)
+     }
+ 
+-    /** Applied at once (and to a running VPN) without waiting for the bottom Save button. */
++    /** Applied at once and to a running VPN. */
+     fun setFakeDnsEnabled(value: Boolean) {
+         if (value == _uiState.value.fakeDnsEnabled) return
+         if (!applySwitch(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, value)) return
+@@ -99,33 +86,4 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+         }
+         return true
+     }
+-
+-    fun save(): Boolean {
+-        val state = _uiState.value
+-        val previousDirect = MmkvManager.decodeSettingsString(
+-            AppConfig.PREF_URALVPN_DIRECT_DOMAINS,
+-        ).orEmpty()
+-        val previousProxy = MmkvManager.decodeSettingsString(
+-            AppConfig.PREF_URALVPN_PROXY_DOMAINS,
+-        ).orEmpty()
+-        if (state.directDomains == previousDirect && state.proxyDomains == previousProxy) {
+-            return true
+-        }
+-        val directSaved = writeSetting(AppConfig.PREF_URALVPN_DIRECT_DOMAINS, state.directDomains)
+-        val proxySaved = writeSetting(AppConfig.PREF_URALVPN_PROXY_DOMAINS, state.proxyDomains)
+-        if (!directSaved || !proxySaved) {
+-            writeSetting(AppConfig.PREF_URALVPN_DIRECT_DOMAINS, previousDirect)
+-            writeSetting(AppConfig.PREF_URALVPN_PROXY_DOMAINS, previousProxy)
+-            toastError(R.string.toast_failure)
+-            return false
+-        }
+-        SettingsChangeManager.makeRestartService()
+-        toastSuccess(R.string.toast_success)
+-        return true
+-    }
+-
+-    private fun writeSetting(key: String, value: String): Boolean =
+-        runCatching { MmkvManager.encodeSettings(key, value) }
+-            .onFailure { LogUtil.e(AppConfig.TAG, "Failed to save UralVPN routing setting: $key", it) }
+-            .getOrDefault(false)
+ }
