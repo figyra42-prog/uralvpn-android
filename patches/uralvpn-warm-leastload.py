@@ -9,8 +9,10 @@ for the first observation of its candidates and then pick a real node.
 
 The wait is done once per core start: the first cold caller waits up to 1.2 s,
 other connections queue on the same lock and then use the fresh result or fall
-back without waiting again. Once any candidate observation exists (including a
-failed one), behaviour is unchanged and the fallback is used immediately.
+back without waiting again. A quick failed probe (for example, no route yet
+after the network changed) is not treated as a complete answer: the warm-up
+waits for a healthy candidate until every candidate has been probed or the
+deadline expires.
 """
 import pathlib
 import sys
@@ -117,6 +119,29 @@ func TestUralLeastLoadWarmUpFallsBackAfterObservation(t *testing.T) {
 	}
 }
 
+func TestUralLeastLoadWarmUpWaitsPastFailedCandidate(t *testing.T) {
+	obs := &uralWarmObserver{
+		started: time.Now(),
+		readyAt: 180 * time.Millisecond,
+		status: &observatory.ObservationResult{Status: []*observatory.OutboundStatus{
+			{OutboundTag: "auto", Alive: false},
+			{OutboundTag: "auto-2", Alive: true, Delay: 90,
+				HealthPing: &observatory.HealthPingMeasurementResult{
+					All: 1, Average: int64(90 * time.Millisecond), Deviation: int64(45 * time.Millisecond),
+				}},
+		}},
+	}
+	s := newUralWarmStrategy(obs)
+	begin := time.Now()
+	tag := s.PickOutbound([]string{"auto", "auto-2"})
+	if tag != "auto-2" {
+		t.Fatalf("expected warm-up to wait for healthy auto-2, got %q", tag)
+	}
+	if waited := time.Since(begin); waited < 100*time.Millisecond {
+		t.Fatalf("expected warm-up to ignore the failed candidate and wait, returned after %v", waited)
+	}
+}
+
 func TestUralLeastLoadWarmUpGivesUpOnce(t *testing.T) {
 	s := newUralWarmStrategy(&uralWarmObserver{started: time.Now()})
 	begin := time.Now()
@@ -191,8 +216,8 @@ def main() -> None:
 const leastLoadWarmUpWait = {WAIT_MS} * time.Millisecond
 const leastLoadWarmUpPoll = {POLL_MS} * time.Millisecond
 
-func (s *LeastLoadStrategy) hasCandidateObservation(candidates []string) bool {{
-\tif s.observer == nil {{
+func (s *LeastLoadStrategy) allCandidatesObserved(candidates []string) bool {{
+\tif s.observer == nil || len(candidates) == 0 {{
 \t\treturn true
 \t}}
 \tobserveResult, err := s.observer.GetObservation(s.ctx)
@@ -203,12 +228,13 @@ func (s *LeastLoadStrategy) hasCandidateObservation(candidates []string) bool {{
 \tif !ok {{
 \t\treturn true
 \t}}
+\tseen := make(map[string]bool, len(candidates))
 \tfor _, v := range results.Status {{
 \t\tif slices.Contains(candidates, v.OutboundTag) {{
-\t\t\treturn true
+\t\t\tseen[v.OutboundTag] = true
 \t\t}}
 \t}}
-\treturn false
+\treturn len(seen) >= len(candidates)
 }}
 
 func (s *LeastLoadStrategy) warmUpQualified(candidates []string) []*node {{
@@ -217,7 +243,7 @@ func (s *LeastLoadStrategy) warmUpQualified(candidates []string) []*node {{
 \tif qualified := s.getNodes(candidates); len(qualified) > 0 {{
 \t\treturn qualified
 \t}}
-\tif s.warmTried || s.hasCandidateObservation(candidates) {{
+\tif s.warmTried || s.allCandidatesObserved(candidates) {{
 \t\treturn nil
 \t}}
 \ts.warmTried = true
@@ -227,7 +253,7 @@ func (s *LeastLoadStrategy) warmUpQualified(candidates []string) []*node {{
 \t\tif qualified := s.getNodes(candidates); len(qualified) > 0 {{
 \t\t\treturn qualified
 \t\t}}
-\t\tif s.hasCandidateObservation(candidates) {{
+\t\tif s.allCandidatesObserved(candidates) {{
 \t\t\treturn nil
 \t\t}}
 \t}}
