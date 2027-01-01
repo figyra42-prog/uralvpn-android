@@ -568,6 +568,8 @@ jobs:
         if: steps.native-cache.outputs.cache-hit != 'true'
         working-directory: xray/AndroidLibXrayLite
         run: |
+          git fetch --depth 1 https://github.com/2dust/AndroidLibXrayLite.git 3cb2f5d29ed0d70e55749a41c2e5b4eedf4e8a75
+          git checkout --detach FETCH_HEAD
           go mod edit -require=github.com/xtls/xray-core@v1.260327.1-0.20261231044821-b1ed35bdafa1
           go mod edit -require=github.com/apernet/quic-go@v0.65.1-0.20261109005002-2895f039137a
           go mod edit -require=golang.org/x/mobile@v0.0.0-20261210021432-8278c22f72ca
