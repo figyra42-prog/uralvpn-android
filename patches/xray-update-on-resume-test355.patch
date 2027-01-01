@@ -1,0 +1,39 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+index ea2e2d9..58060fc 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainScreen.kt
+@@ -229,6 +229,7 @@ fun MainScreen(
+                     if (appWasBackgrounded) {
+                         appWasBackgrounded = false
+                         appReopenTick++
++                        mainViewModel.checkUpdateOnForeground()
+                     }
+                 }
+                 else -> Unit
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 2948155..94e3f39 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -516,6 +516,13 @@ class MainViewModel(
+         }
+     }
+ 
++    fun checkUpdateOnForeground() {
++        if (uiState.value.updateAvailable != null) return
++        viewModelScope.launch(ioDispatcher) {
++            checkForUpdateNotice()
++        }
++    }
++
+     private suspend fun checkForUpdateNotice() {
+         try {
+             val now = System.currentTimeMillis()
+@@ -1604,7 +1611,7 @@ class MainViewModel(
+ 
+     private companion object {
+         const val TEST_RESULT_FLUSH_INTERVAL_MS = 100L
+-        const val UPDATE_NOTICE_INTERVAL_MS = 12L * 60L * 60L * 1000L
++        const val UPDATE_NOTICE_INTERVAL_MS = 60L * 60L * 1000L
+         const val RENEW_ON_FAIL_COOLDOWN_MS = 10L * 60L * 1000L
+     }
+ }
