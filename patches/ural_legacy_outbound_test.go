@@ -22,6 +22,20 @@ func TestUralLegacyOutboundSettings(t *testing.T) {
 			check:    "xtls-rprx-vision",
 		},
 		{
+			name:     "vless-missing-encryption",
+			protocol: "vless",
+			input:    `{"vnext":[{"address":"192.0.2.1","port":443,"users":[{"id":"00000000-0000-4000-8000-000000000001"}]}]}`,
+			legacy:   "vnext",
+			check:    `"encryption":"none"`,
+		},
+		{
+			name:     "vless-flat-missing-encryption",
+			protocol: "vless",
+			input:    `{"address":"192.0.2.1","port":443,"id":"00000000-0000-4000-8000-000000000001"}`,
+			legacy:   "vnext",
+			check:    `"encryption":"none"`,
+		},
+		{
 			name:     "vmess",
 			protocol: "vmess",
 			input:    `{"vnext":[{"address":"192.0.2.1","port":443,"users":[{"id":"00000000-0000-4000-8000-000000000001","security":"auto"}]}]}`,
