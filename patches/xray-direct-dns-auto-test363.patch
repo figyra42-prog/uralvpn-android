@@ -1,0 +1,205 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 566c338..fe59c06 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -262,12 +262,13 @@ object CoreServiceManager {
+         if (dialerAddr.isNotNullEmpty()) {
+             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
+         }
+-        val dnsUpstreams = if (MmkvManager.decodeSettingsBool(UralDirectDns.KEY, false)) {
++        val directDnsMode = UralDirectDns.mode()
++        val dnsUpstreams = if (directDnsMode != UralDirectDns.MODE_SYSTEM) {
+             UralDirectDns.upstreams(result.content)
+         } else {
+             null
+         }
+-        Libv2ray.setUralProfileDns(dnsUpstreams != null, dnsUpstreams.orEmpty())
++        Libv2ray.setUralDirectDnsMode(directDnsMode, dnsUpstreams.orEmpty())
+         coreController.startLoop(result.content, tunFd)
+ 
+         if (!isRunning()) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDirectDns.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDirectDns.kt
+index 2bb76bb..75d802d 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDirectDns.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralDirectDns.kt
+@@ -1,11 +1,28 @@
+ package com.v2ray.ang.handler
+ 
+ import com.google.gson.JsonParser
++import com.v2ray.ang.AppConfig
+ import java.net.URI
+ import java.util.Locale
+ 
+ object UralDirectDns {
+     const val KEY = "ural_direct_profile_dns"
++    const val MODE_KEY = "ural_direct_dns_mode"
++    const val MODE_AUTO = "auto"
++    const val MODE_SYSTEM = "system"
++    const val MODE_PROFILE = "profile"
++
++    internal fun normalizeMode(value: String?): String {
++        val normalized = value?.trim()?.lowercase(Locale.ROOT)
++        return if (normalized == MODE_SYSTEM || normalized == MODE_PROFILE) normalized else MODE_AUTO
++    }
++
++    fun mode(): String = normalizeMode(MmkvManager.decodeSettingsString(MODE_KEY))
++
++    fun setMode(value: String): Boolean {
++        val normalized = normalizeMode(value)
++        return runCatching { MmkvManager.encodeSettings(MODE_KEY, normalized) }.getOrDefault(false)
++    }
+ 
+     // null: absent, malformed or no real upstream. An empty string permits literal-IP upstreams.
+     fun upstreams(json: String): String? = runCatching {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+index 87beac8..7469daf 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingActivity.kt
+@@ -29,9 +29,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.v2ray.ang.R
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.UralDirectDns
+ import com.v2ray.ang.ui.base.BaseComponentActivity
+ import com.v2ray.ang.ui.compose.AppTopBar
+ import com.v2ray.ang.ui.compose.SettingsSwitchItem
++import com.v2ray.ang.ui.compose.SettingsListItem
+ import com.v2ray.ang.ui.compose.NavigationBarsSpacer
+ import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.lifecycleScope
+@@ -61,7 +63,7 @@ class UralRoutingActivity : BaseComponentActivity() {
+             chainEntryName = chainEntryName,
+             showOrdinaryChain = hasOrdinaryProfiles,
+             onFakeDnsChange = viewModel::setFakeDnsEnabled,
+-            onDirectProfileDnsChange = viewModel::setDirectProfileDns,
++            onDirectDnsModeChange = viewModel::setDirectDnsMode,
+             onBackClick = { finish() },
+             onChainClick = {
+                 startActivity(
+@@ -94,7 +96,7 @@ fun UralRoutingScreen(
+     onChainEntryClick: () -> Unit = {},
+     onProfilesClick: () -> Unit = {},
+     onSubscriptionDnsClick: () -> Unit = {},
+-    onDirectProfileDnsChange: (Boolean) -> Unit = {},
++    onDirectDnsModeChange: (String) -> Unit = {},
+     onSmartSelectClick: () -> Unit = {},
+ ) {
+     Scaffold(
+@@ -138,14 +140,20 @@ fun UralRoutingScreen(
+                 subtitle = stringResource(R.string.routing_subscription_dns_summary),
+                 onClick = onSubscriptionDnsClick
+             )
+-            SettingsSwitchItem(
++            SettingsListItem(
+                 title = stringResource(R.string.routing_direct_dns_mode),
+-                summary = stringResource(
+-                    if (uiState.directProfileDns) R.string.routing_direct_dns_profile
+-                    else R.string.routing_direct_dns_system
++                entries = listOf(
++                    stringResource(R.string.routing_direct_dns_auto),
++                    stringResource(R.string.routing_direct_dns_system),
++                    stringResource(R.string.routing_direct_dns_profile),
++                ),
++                values = listOf(
++                    UralDirectDns.MODE_AUTO,
++                    UralDirectDns.MODE_SYSTEM,
++                    UralDirectDns.MODE_PROFILE,
+                 ),
+-                checked = uiState.directProfileDns,
+-                onCheckedChange = onDirectProfileDnsChange
++                selectedValue = uiState.directDnsMode,
++                onSelected = onDirectDnsModeChange
+             )
+             SettingsSwitchItem(
+                 title = stringResource(R.string.title_ural_fakedns),
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+index a2a0ee1..2426873 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/routing/UralRoutingViewModel.kt
+@@ -18,14 +18,14 @@ import kotlinx.coroutines.withContext
+ 
+ data class UralRoutingUiState(
+     val fakeDnsEnabled: Boolean = true,
+-    val directProfileDns: Boolean = false,
++    val directDnsMode: String = UralDirectDns.MODE_AUTO,
+ )
+ 
+ class UralRoutingViewModel(application: Application) : BaseViewModel(application) {
+     private val _uiState = MutableStateFlow(
+         UralRoutingUiState(
+             fakeDnsEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED, true),
+-            directProfileDns = MmkvManager.decodeSettingsBool(UralDirectDns.KEY, false),
++            directDnsMode = UralDirectDns.mode(),
+         )
+     )
+     val uiState: StateFlow<UralRoutingUiState> = _uiState.asStateFlow()
+@@ -54,10 +54,14 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+     }
+ 
+     /** Applied at once and to a running VPN. */
+-    fun setDirectProfileDns(value: Boolean) {
+-        if (value == _uiState.value.directProfileDns) return
+-        if (!applySwitch(UralDirectDns.KEY, value)) return
+-        _uiState.value = _uiState.value.copy(directProfileDns = value)
++    fun setDirectDnsMode(value: String) {
++        val mode = UralDirectDns.normalizeMode(value)
++        if (mode == _uiState.value.directDnsMode) return
++        if (!UralDirectDns.setMode(mode)) {
++            toastError(R.string.toast_failure)
++            return
++        }
++        _uiState.value = _uiState.value.copy(directDnsMode = mode)
+         LauncherManager.restartService(app)
+     }
+ 
+@@ -70,7 +74,7 @@ class UralRoutingViewModel(application: Application) : BaseViewModel(application
+     }
+ 
+     private fun applySwitch(key: String, value: Boolean): Boolean {
+-        // FakeDNS is enabled by default; direct web DNS defaults to system DNS.
++        // FakeDNS is enabled by default.
+         val previous = MmkvManager.decodeSettingsBool(
+             key,
+             key == AppConfig.PREF_URALVPN_FAKE_DNS_ENABLED,
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index d9b06fb..55a9634 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -904,6 +904,7 @@
+     <string name="toast_invalid_fallback_urls">Некорректный резервный URL или больше 5 адресов</string>
+     <string name="sub_info_open_email">Написать на почту</string>
+     <string name="routing_direct_dns_mode">DNS для прямых подключений к сайтам</string>
++    <string name="routing_direct_dns_auto">Авто · системный DNS и DNS профиля параллельно</string>
+     <string name="routing_direct_dns_system">Системный DNS</string>
+     <string name="routing_direct_dns_profile">DNS профиля · системный DNS как резерв</string>
+     <string name="support_send_report">Отправить в поддержку</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 296ffb8..e9b6ea9 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -898,6 +898,7 @@
+     <string name="toast_invalid_fallback_urls">Invalid fallback URL or more than 5 URLs</string>
+     <string name="sub_info_open_email">Email support</string>
+     <string name="routing_direct_dns_mode">DNS for direct web connections</string>
++    <string name="routing_direct_dns_auto">Auto · system DNS and profile DNS in parallel</string>
+     <string name="routing_direct_dns_system">System DNS</string>
+     <string name="routing_direct_dns_profile">Profile DNS · system DNS as fallback</string>
+     <string name="support_send_report">Send to support</string>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDirectDnsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDirectDnsTest.kt
+index 26f80a6..15f1cfd 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDirectDnsTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralDirectDnsTest.kt
+@@ -10,6 +10,13 @@ class UralDirectDnsTest {
+         assertNull(UralDirectDns.upstreams("""{"dns":{"servers":["fakedns","localhost"]}}"""))
+     }
+ 
++    @Test fun directDnsModeDefaultsToAuto() {
++        assertEquals(UralDirectDns.MODE_AUTO, UralDirectDns.normalizeMode(null))
++        assertEquals(UralDirectDns.MODE_AUTO, UralDirectDns.normalizeMode("unknown"))
++        assertEquals(UralDirectDns.MODE_SYSTEM, UralDirectDns.normalizeMode(" SYSTEM "))
++        assertEquals(UralDirectDns.MODE_PROFILE, UralDirectDns.normalizeMode("profile"))
++    }
++
+     @Test fun excludesDohHostFromExperiment() {
+         assertEquals("resolver.example.net", UralDirectDns.upstreams(
+             """{"dns":{"servers":["fakedns","1.1.1.1",{"address":"https://resolver.example.net/dns-query"}]}}"""

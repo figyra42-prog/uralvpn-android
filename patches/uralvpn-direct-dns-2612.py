@@ -26,8 +26,19 @@ import (
     "github.com/xtls/xray-core/common/net"
 )
 
+type Mode int
+
+const (
+    ModeOff Mode = iota
+    ModeProfile
+    ModeAuto
+)
+
 type routeKey struct{}
-type dnsPolicy struct { upstreams map[string]bool }
+type dnsPolicy struct {
+    mode      Mode
+    upstreams map[string]bool
+}
 var directDNS atomic.Pointer[dnsPolicy]
 
 func SetProfileDNS(enabled bool, upstreams string) {
@@ -35,7 +46,22 @@ func SetProfileDNS(enabled bool, upstreams string) {
         directDNS.Store(nil)
         return
     }
-    policy := &dnsPolicy{upstreams: make(map[string]bool)}
+    storePolicy(ModeProfile, upstreams)
+}
+
+func SetDirectDNSMode(mode string, upstreams string) {
+    switch strings.ToLower(strings.TrimSpace(mode)) {
+    case "auto":
+        storePolicy(ModeAuto, upstreams)
+    case "profile":
+        storePolicy(ModeProfile, upstreams)
+    default:
+        directDNS.Store(nil)
+    }
+}
+
+func storePolicy(mode Mode, upstreams string) {
+    policy := &dnsPolicy{mode: mode, upstreams: make(map[string]bool)}
     for _, host := range strings.Split(upstreams, ",") {
         if host != "" { policy.upstreams[normalizedHost(host)] = true }
     }
@@ -62,15 +88,26 @@ func publicName(host string) bool {
     return true
 }
 
-func ProfileMode(ctx context.Context, dest net.Destination) bool {
+func ModeFor(ctx context.Context, dest net.Destination) Mode {
     policy := directDNS.Load()
     direct, _ := ctx.Value(routeKey{}).(bool)
     if policy == nil || !direct || dest.Network != net.Network_TCP ||
         (dest.Port != 80 && dest.Port != 443) || !dest.Address.Family().IsDomain() {
-        return false
+        return ModeOff
     }
     host := normalizedHost(dest.Address.Domain())
-    return publicName(host) && !policy.upstreams[host]
+    if !publicName(host) || policy.upstreams[host] {
+        return ModeOff
+    }
+    return policy.mode
+}
+
+func ProfileMode(ctx context.Context, dest net.Destination) bool {
+    return ModeFor(ctx, dest) == ModeProfile
+}
+
+func AutoMode(ctx context.Context, dest net.Destination) bool {
+    return ModeFor(ctx, dest) == ModeAuto
 }
 
 func PublicAnswer(ip net.IP) bool {
@@ -82,7 +119,6 @@ func PublicAnswer(ip net.IP) bool {
     }
     return true
 }
-
 ''')
 (d / "policy_test.go").write_text(r'''package uraldirectdns
 
@@ -117,6 +153,22 @@ func TestProfilePolicy(t *testing.T) {
         t.Fatal("public answer rejected")
     }
 }
+
+func TestDirectAutoPolicy(t *testing.T) {
+    defer SetDirectDNSMode("system", "")
+    web := net.TCPDestination(net.DomainAddress("example.net"), 443)
+    SetDirectDNSMode("auto", "doh.example.net")
+    direct := WithOutbound(context.Background(), "direct")
+    if !AutoMode(direct, web) || ProfileMode(direct, web) { t.Fatal("auto direct policy not selected") }
+    if AutoMode(WithOutbound(direct, "proxy"), web) ||
+        AutoMode(direct, net.UDPDestination(net.DomainAddress("example.net"), 443)) ||
+        AutoMode(direct, net.TCPDestination(net.DomainAddress("printer.local"), 443)) ||
+        AutoMode(direct, net.TCPDestination(net.DomainAddress("DOH.EXAMPLE.NET."), 443)) {
+        t.Fatal("auto modified excluded traffic")
+    }
+    SetDirectDNSMode("system", "")
+    if AutoMode(direct, web) || ProfileMode(direct, web) { t.Fatal("system mode still resolves directly via profile") }
+}
 ''')
 
 imp = '\t"github.com/xtls/xray-core/common/session"\n'
@@ -129,29 +181,42 @@ edit(core / "proxy/freedom/freedom.go", [
     (imp, imp+'\t"github.com/xtls/xray-core/common/uraldirectdns"\n'),
     ('\tvar blockedRule *Firewall\n\terr := retry.ExponentialBackoff(5, 100).On(func() error {',
      '''\tvar blockedRule *Firewall
-\tprofile := uraldirectdns.ProfileMode(ctx, destination) && defaultRule == nil && len(h.firewall) == 0 && !h.usesDialerProxy && h.config.DestinationOverride == nil
+\tpolicyMode := uraldirectdns.ModeFor(ctx, destination)
+\tif defaultRule != nil || len(h.firewall) > 0 || h.usesDialerProxy || h.config.DestinationOverride != nil {
+\t\tpolicyMode = uraldirectdns.ModeOff
+\t}
 \terr := retry.ExponentialBackoff(5, 100).On(func() error {'''),
     ('\t\tvar rawConn stat.Connection\n\t\tvar err error\n\t\tif destination.Network == net.Network_UDP {\n',
-     '''\t\tif profile {
-\t\t\tprofile = false
-\t\t\tips, lookupErr := internet.LookupForIP(ctx, destination.Address.Domain(), internet.DomainStrategy_USE_IP, outGateway)
-\t\t\tif lookupErr == nil {
-\t\t\t\tfor _, ip := range ips {
-\t\t\t\t\tif !uraldirectdns.PublicAnswer(ip) { continue }
-\t\t\t\t\tresolved := destination
-\t\t\t\t\tresolved.Address = net.IPAddress(ip)
-\t\t\t\t\tvar pconn stat.Connection
-\t\t\t\t\tvar perr error
-\t\t\t\t\tif resolved.Network == net.Network_UDP {
-\t\t\t\t\t\tpconn, perr = h.parent.StreamSettings.FinalMask.DialUDP(ctx, resolved)
-\t\t\t\t\t} else {
-\t\t\t\t\t\tpconn, perr = h.parent.Transport.Dial(ctx, resolved)
+     '''\t\tif policyMode != uraldirectdns.ModeOff {
+\t\t\tmode := policyMode
+\t\t\tpolicyMode = uraldirectdns.ModeOff
+\t\t\tif mode == uraldirectdns.ModeAuto {
+\t\t\t\tautoConn, autoErr := h.uralDialAuto(ctx, destination, outGateway)
+\t\t\t\tif autoErr == nil {
+\t\t\t\t\tconn = autoConn
+\t\t\t\t\treturn nil
+\t\t\t\t}
+\t\t\t\terrors.LogInfoInner(ctx, autoErr, "auto direct DNS failed for ", destination)
+\t\t\t} else if mode == uraldirectdns.ModeProfile {
+\t\t\t\tips, lookupErr := internet.LookupForIP(ctx, destination.Address.Domain(), internet.DomainStrategy_USE_IP, outGateway)
+\t\t\t\tif lookupErr == nil {
+\t\t\t\t\tfor _, ip := range ips {
+\t\t\t\t\t\tif !uraldirectdns.PublicAnswer(ip) { continue }
+\t\t\t\t\t\tresolved := destination
+\t\t\t\t\t\tresolved.Address = net.IPAddress(ip)
+\t\t\t\t\t\tvar pconn stat.Connection
+\t\t\t\t\t\tvar perr error
+\t\t\t\t\t\tif resolved.Network == net.Network_UDP {
+\t\t\t\t\t\t\tpconn, perr = h.parent.StreamSettings.FinalMask.DialUDP(ctx, resolved)
+\t\t\t\t\t\t} else {
+\t\t\t\t\t\t\tpconn, perr = h.parent.Transport.Dial(ctx, resolved)
+\t\t\t\t\t\t}
+\t\t\t\t\t\tif perr == nil {
+\t\t\t\t\t\t\tconn = h.parent.WrapStatConn(pconn)
+\t\t\t\t\t\t\treturn nil
+\t\t\t\t\t\t}
+\t\t\t\t\t\tbreak
 \t\t\t\t\t}
-\t\t\t\t\tif perr == nil {
-\t\t\t\t\t\tconn = h.parent.WrapStatConn(pconn)
-\t\t\t\t\t\treturn nil
-\t\t\t\t\t}
-\t\t\t\t\tbreak
 \t\t\t\t}
 \t\t\t}
 \t\t}
@@ -159,7 +224,79 @@ edit(core / "proxy/freedom/freedom.go", [
 \t\tvar err error
 \t\tif destination.Network == net.Network_UDP {
 '''),
-])
+ ])
+ 
+freedom_path = core / "proxy/freedom/freedom.go"
+freedom_path.write_text(freedom_path.read_text() + r'''
+
+type uralAutoDialResult struct {
+    conn stat.Connection
+    err  error
+}
+
+// uralDialAuto races the system resolver/dialer against the instance profile DNS
+// for a direct HTTP/HTTPS destination and keeps the first working connection.
+func (h *Handler) uralDialAuto(ctx context.Context, destination net.Destination, outGateway net.Address) (stat.Connection, error) {
+    sysCtx, cancelSys := context.WithCancel(ctx)
+    profCtx, cancelProf := context.WithCancel(ctx)
+    defer cancelSys()
+    defer cancelProf()
+    results := make(chan uralAutoDialResult, 2)
+
+    go func() {
+        raw, err := h.parent.Transport.Dial(sysCtx, destination)
+        if err != nil {
+            results <- uralAutoDialResult{err: err}
+            return
+        }
+        results <- uralAutoDialResult{conn: h.parent.WrapStatConn(raw)}
+    }()
+
+    go func() {
+        ips, err := internet.LookupForIP(profCtx, destination.Address.Domain(), internet.DomainStrategy_USE_IP, outGateway)
+        if err != nil {
+            results <- uralAutoDialResult{err: err}
+            return
+        }
+        var lastErr error
+        for _, ip := range ips {
+            if !uraldirectdns.PublicAnswer(ip) { continue }
+            resolved := destination
+            resolved.Address = net.IPAddress(ip)
+            raw, dialErr := h.parent.Transport.Dial(profCtx, resolved)
+            if dialErr == nil {
+                results <- uralAutoDialResult{conn: h.parent.WrapStatConn(raw)}
+                return
+            }
+            lastErr = dialErr
+        }
+        if lastErr == nil { lastErr = errors.New("no public address from profile DNS") }
+        results <- uralAutoDialResult{err: lastErr}
+    }()
+
+    var winner stat.Connection
+    var firstErr error
+    for i := 0; i < 2; i++ {
+        result := <-results
+        if result.err == nil && result.conn != nil {
+            winner = result.conn
+            if i == 0 {
+                go func() {
+                    remaining := <-results
+                    if remaining.conn != nil { remaining.conn.Close() }
+                }()
+            }
+            cancelSys()
+            cancelProf()
+            break
+        }
+        if firstErr == nil { firstErr = result.err }
+    }
+    if winner != nil { return winner, nil }
+    if firstErr == nil { firstErr = errors.New("direct DNS race produced no connection") }
+    return nil, firstErr
+}
+''')
 
 binding = app.parent / "AndroidLibXrayLite" / "ural_dns_experiment.go"
 binding.write_text("""package libv2ray
@@ -167,6 +304,7 @@ binding.write_text("""package libv2ray
 import "github.com/xtls/xray-core/common/uraldirectdns"
 
 func SetUralProfileDns(enabled bool, upstreams string) { uraldirectdns.SetProfileDNS(enabled, upstreams) }
+func SetUralDirectDnsMode(mode string, upstreams string) { uraldirectdns.SetDirectDNSMode(mode, upstreams) }
 """)
 
 app_sources = app / "app/src/main/java/com/v2ray/ang"
