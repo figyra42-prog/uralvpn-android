@@ -18,9 +18,8 @@ func TestValidateProfileTransportSecurity(t *testing.T) {
 	} {
 		t.Run(tc.address+"/"+tc.security, func(t *testing.T) {
 			config := fmt.Sprintf(`{"outbounds":[{"protocol":"vless","tag":"proxy",
-				"settings":{"vnext":[{"address":%q,"port":443,"users":[
-					{"id":"00000000-0000-4000-8000-000000000001","encryption":"none"}
-				]}]},"streamSettings":{"security":%q}}]}`, tc.address, tc.security)
+				"settings":{"address":%q,"port":443,
+					"id":"00000000-0000-4000-8000-000000000001","encryption":"none"},"streamSettings":{"security":%q}}]}`, tc.address, tc.security)
 			err := ValidateProfileConfig(config)
 			if tc.rejected {
 				if err == nil || !strings.Contains(err.Error(), "vless without TLS or other encryption is prohibited") {

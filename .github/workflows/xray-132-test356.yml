@@ -604,6 +604,8 @@ jobs:
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-warm-leastload.py" "$xray_build"
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-instance-dns.py" "$xray_build"
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-dial-trace310.py" "$xray_build"
+          python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-legacy-outbound.py" "$xray_build"
+          go test -v github.com/xtls/xray-core/infra/conf -run TestUralLegacyOutboundSettings
           python3 "$GITHUB_WORKSPACE/build/scripts/test311/native311.py" "$xray_build" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
           python3 "$GITHUB_WORKSPACE/build/scripts/test315/native315.py" "$xray_build"
           gofmt -w "$xray_build/app/router/condition.go" "$xray_build/app/router/ural_android_process315.go" "$xray_build/app/router/ural_android_process315_test.go"
