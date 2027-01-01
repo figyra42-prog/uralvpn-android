@@ -1,0 +1,320 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+index 6860402..aaaad71 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/AppConfig.kt
+@@ -79,6 +79,7 @@ object AppConfig {
+     const val PREF_URALVPN_CHAIN_ENTRY_PREFIX = "pref_uralvpn_chain_entry_"
+     const val PREF_URALVPN_CHAIN_UNAVAILABLE = "pref_uralvpn_chain_unavailable"
+     const val PREF_URALVPN_RENEW_ON_FAIL = "pref_uralvpn_renew_on_fail"
++    const val PREF_URALVPN_CONNECT_PENDING_AT = "pref_uralvpn_connect_pending_at"
+     const val PREF_URALVPN_UPDATE_CHECK_AT = "pref_uralvpn_update_check_at"
+     const val PREF_URALVPN_UPDATE_DISMISSED = "pref_uralvpn_update_dismissed"
+     const val URALVPN_CABINET_URL = "https://servisbot.staryi.org/cabinet.html"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
+index aabb76b..fd7b677 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/LauncherManager.kt
+@@ -26,14 +26,13 @@ object LauncherManager {
+             context.toast(R.string.app_tile_first_use)
+             return false
+         }
+-        try {
++        return try {
+             startContextService(context)
+         } catch (e: Exception) {
+             LogUtil.e(AppConfig.TAG, "LauncherManager: ${e.message}", e)
+             context.toast(e.message ?: e.javaClass.simpleName)
+-            return false
++            false
+         }
+-        return true
+     }
+ 
+     fun startService(context: Context, guid: String? = null) {
+@@ -52,6 +51,7 @@ object LauncherManager {
+     }
+ 
+     fun stopService(context: Context) {
++        UralAutoConnect.clearPending()
+         //context.toast(R.string.toast_services_stop)
+         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_STOP, "")
+     }
+@@ -78,7 +78,7 @@ object LauncherManager {
+     }
+ 
+     @Throws(Exception::class)
+-    private fun startContextService(context: Context) {
++    private fun startContextService(context: Context): Boolean {
+         // Note: isRunning check is removed here to avoid loading Native libraries in the UI process.
+         // The check is performed in CoreServiceManager when the service starts in the daemon process.
+ 
+@@ -116,18 +116,25 @@ object LauncherManager {
+             Utils.setClipboard(context, context.getString(R.string.toast_allow_insecure_deprecated))
+         }
+ 
+-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING)) {
+-            context.toast(R.string.toast_warning_pref_proxysharing_short)
+-        } else {
+-            context.toast(R.string.toast_services_start)
+-        }
+-
+         val isRootMode = SettingsManager.isRootMode()
+         if (isRootMode && !RootManager.isRootAvailable()) {
+             LogUtil.e(AppConfig.TAG, "LauncherManager: root mode requires root but none available")
+             error(context.getString(R.string.toast_root_required))
+         }
+ 
++        if (!UralAutoConnect.hasInternet(context)) {
++            UralAutoConnect.waitForNetwork(context)
++            context.toast(R.string.toast_waiting_for_network)
++            return false
++        }
++        UralAutoConnect.clearPending()
++
++        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING)) {
++            context.toast(R.string.toast_warning_pref_proxysharing_short)
++        } else {
++            context.toast(R.string.toast_services_start)
++        }
++
+         val intent = if (isRootMode) {
+             LogUtil.i(AppConfig.TAG, "LauncherManager: Starting Root service")
+             Intent(context.applicationContext, CoreRootService::class.java)
+@@ -153,5 +160,6 @@ object LauncherManager {
+             }
+             throw e
+         }
++        return true
+     }
+ }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/UralAutoConnect.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/UralAutoConnect.kt
+new file mode 100644
+index 0000000..04e0936
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/UralAutoConnect.kt
+@@ -0,0 +1,145 @@
++package com.v2ray.ang.core
++
++import android.content.Context
++import android.net.ConnectivityManager
++import android.net.Network
++import android.net.NetworkCapabilities
++import android.net.NetworkRequest
++import android.os.Handler
++import android.os.Looper
++import com.v2ray.ang.AppConfig
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.util.LogUtil
++
++/**
++ * UralVPN: remembers a connect request made while the device has no network and
++ * starts the service automatically once a usable underlying network appears.
++ */
++object UralAutoConnect {
++    internal const val PENDING_TTL_MS = 10 * 60 * 1000L
++
++    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
++    private val lock = Any()
++    private var registeredManager: ConnectivityManager? = null
++    private var registeredCallback: ConnectivityManager.NetworkCallback? = null
++
++    private val request by lazy {
++        NetworkRequest.Builder()
++            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
++            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
++            .build()
++    }
++
++    internal fun isPending(at: Long, now: Long): Boolean {
++        if (at <= 0L) return false
++        if (now < at) return true
++        return now - at <= PENDING_TTL_MS
++    }
++
++    fun hasInternet(context: Context): Boolean {
++        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
++            ?: return true
++        return cm.allNetworks.any { network ->
++            val caps = cm.getNetworkCapabilities(network) ?: return@any false
++            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
++                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
++                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
++        }
++    }
++
++    /** Stores the user's connect request until the device gets a network. */
++    fun waitForNetwork(context: Context) {
++        val app = context.applicationContext
++        MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_CONNECT_PENDING_AT, System.currentTimeMillis())
++        LogUtil.i(AppConfig.TAG, "UralAutoConnect: no network, waiting for a connection")
++        register(app)
++    }
++
++    /** Clears a waiting request, e.g. when the service starts or the user stops it. */
++    fun clearPending() {
++        if (MmkvManager.decodeSettingsLong(AppConfig.PREF_URALVPN_CONNECT_PENDING_AT, 0L) != 0L) {
++            MmkvManager.encodeSettings(AppConfig.PREF_URALVPN_CONNECT_PENDING_AT, 0L)
++        }
++        unregister()
++    }
++
++    /** Called when the app returns to the foreground; handles a pending request after process restart. */
++    fun resume(context: Context) {
++        val app = context.applicationContext
++        if (!isPendingNow()) {
++            unregister()
++            return
++        }
++        if (!hasInternet(app)) {
++            register(app)
++            return
++        }
++        mainHandler.post {
++            if (!isPendingNow() || !hasInternet(app)) return@post
++            if (MmkvManager.getSelectServer().isNullOrEmpty()) {
++                clearPending()
++                return@post
++            }
++            LogUtil.i(AppConfig.TAG, "UralAutoConnect: network is back, starting service")
++            LauncherManager.startService(app)
++        }
++    }
++
++    private fun isPendingNow(): Boolean {
++        val at = MmkvManager.decodeSettingsLong(AppConfig.PREF_URALVPN_CONNECT_PENDING_AT, 0L)
++        if (isPending(at, System.currentTimeMillis())) return true
++        if (at != 0L) clearPending()
++        return false
++    }
++
++    private fun register(app: Context) {
++        synchronized(lock) {
++            if (registeredCallback != null) return
++            val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
++            val callback = object : ConnectivityManager.NetworkCallback() {
++                override fun onAvailable(network: Network) = checkAndStart(app)
++
++                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
++                    if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
++                        !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) &&
++                        !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
++                    ) checkAndStart(app)
++                }
++            }
++            registeredManager = cm
++            registeredCallback = callback
++            try {
++                cm.registerNetworkCallback(request, callback)
++            } catch (e: Exception) {
++                registeredManager = null
++                registeredCallback = null
++                LogUtil.w(AppConfig.TAG, "UralAutoConnect: failed to register network callback", e)
++            }
++        }
++    }
++
++    private fun checkAndStart(app: Context) {
++        mainHandler.post {
++            if (!isPendingNow() || !hasInternet(app)) return@post
++            if (MmkvManager.getSelectServer().isNullOrEmpty()) {
++                clearPending()
++                return@post
++            }
++            LogUtil.i(AppConfig.TAG, "UralAutoConnect: network appeared, starting service")
++            LauncherManager.startService(app)
++        }
++    }
++
++    private fun unregister() {
++        synchronized(lock) {
++            val cm = registeredManager
++            val cb = registeredCallback
++            registeredManager = null
++            registeredCallback = null
++            if (cm != null && cb != null) {
++                runCatching { cm.unregisterNetworkCallback(cb) }
++                    .onFailure { LogUtil.w(AppConfig.TAG, "UralAutoConnect: failed to unregister network callback", it) }
++            }
++        }
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 6514c97..5935de5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -15,6 +15,7 @@ import com.v2ray.ang.AngApplication
+ import com.v2ray.ang.AppConfig
+ import com.v2ray.ang.R
+ import com.v2ray.ang.core.LauncherManager
++import com.v2ray.ang.core.UralAutoConnect
+ import com.v2ray.ang.core.profileValidationMessage
+ import com.v2ray.ang.dto.entities.ProfileItem
+ import com.v2ray.ang.enums.EConfigType
+@@ -116,6 +117,11 @@ class MainActivity : HelperBaseComponentActivity() {
+         checkAndRequestPermission(PermissionType.POST_NOTIFICATIONS) {}
+     }
+ 
++    override fun onResume() {
++        super.onResume()
++        UralAutoConnect.resume(this)
++    }
++
+     override fun onNewIntent(intent: Intent) {
+         super.onNewIntent(intent)
+         setIntent(intent)
+diff --git a/V2rayNG/app/src/main/res/values-ru/strings.xml b/V2rayNG/app/src/main/res/values-ru/strings.xml
+index ae57ae0..d9b06fb 100644
+--- a/V2rayNG/app/src/main/res/values-ru/strings.xml
++++ b/V2rayNG/app/src/main/res/values-ru/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">Остановка служб</string>
+     <string name="toast_services_success">Службы успешно запущены</string>
+     <string name="toast_services_failure">Сбой при запуске служб</string>
++    <string name="toast_waiting_for_network">Нет сети. Подключимся автоматически, когда сеть появится.</string>
+     <string name="toast_local_proxy_port_busy">Порт %1$d занят. Выберите другой порт локального прокси в настройках VPN и подключитесь снова.</string>
+     <string name="toast_vless_encryption_required">Xray отклонил VLESS-профиль без шифрования. Запросите защищённый профиль у поставщика.</string>
+     <string name="toast_legacy_subscription_format">Подписка использует устаревший формат, который текущее ядро Xray больше не поддерживает. Обратитесь к поставщику подписки за обновлением или смените его.</string>
+diff --git a/V2rayNG/app/src/main/res/values/strings.xml b/V2rayNG/app/src/main/res/values/strings.xml
+index 170b05e..296ffb8 100644
+--- a/V2rayNG/app/src/main/res/values/strings.xml
++++ b/V2rayNG/app/src/main/res/values/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="toast_services_stop">Stopping service</string>
+     <string name="toast_services_success">Service started successfully</string>
+     <string name="toast_services_failure">Failed to start service</string>
++    <string name="toast_waiting_for_network">No network. UralVPN will connect automatically when the network appears.</string>
+     <string name="toast_local_proxy_port_busy">Port %1$d is in use. Choose another local proxy port in VPN settings and reconnect.</string>
+     <string name="toast_vless_encryption_required">Xray rejected this VLESS profile because it lacks encryption. Ask the provider for a secure profile.</string>
+     <string name="toast_legacy_subscription_format">Subscription uses an outdated format that the current Xray core no longer supports. Contact your subscription provider for an update or switch to another provider.</string>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/core/UralAutoConnectTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/core/UralAutoConnectTest.kt
+new file mode 100644
+index 0000000..a070a67
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/core/UralAutoConnectTest.kt
+@@ -0,0 +1,26 @@
++package com.v2ray.ang.core
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class UralAutoConnectTest {
++    @Test
++    fun pendingConnectExpiresAfterTenMinutes() {
++        val at = 1_000L
++        assertTrue(UralAutoConnect.isPending(at, at))
++        assertTrue(UralAutoConnect.isPending(at, at + UralAutoConnect.PENDING_TTL_MS))
++        assertFalse(UralAutoConnect.isPending(at, at + UralAutoConnect.PENDING_TTL_MS + 1L))
++    }
++
++    @Test
++    fun missingPendingTimestampIsNotPending() {
++        assertFalse(UralAutoConnect.isPending(0L, 5_000L))
++        assertFalse(UralAutoConnect.isPending(-1L, 5_000L))
++    }
++
++    @Test
++    fun clockRollbackKeepsPendingUntilItExpiresAgain() {
++        assertTrue(UralAutoConnect.isPending(10_000L, 5_000L))
++    }
++}
