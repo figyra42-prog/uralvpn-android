@@ -11,7 +11,7 @@ index ea2e2d9..58060fc 100644
                  }
                  else -> Unit
 diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
-index 2948155..94e3f39 100644
+index 2948155..7e5c40c 100644
 --- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
 +++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
 @@ -516,6 +516,13 @@ class MainViewModel(
@@ -33,7 +33,7 @@ index 2948155..94e3f39 100644
      private companion object {
          const val TEST_RESULT_FLUSH_INTERVAL_MS = 100L
 -        const val UPDATE_NOTICE_INTERVAL_MS = 12L * 60L * 60L * 1000L
-+        const val UPDATE_NOTICE_INTERVAL_MS = 60L * 60L * 1000L
++        const val UPDATE_NOTICE_INTERVAL_MS = 6L * 60L * 60L * 1000L
          const val RENEW_ON_FAIL_COOLDOWN_MS = 10L * 60L * 1000L
      }
  }
