@@ -13,12 +13,18 @@ with tempfile.TemporaryDirectory(prefix="probe-tests-", dir=root) as temporary:
     # Probe tests do not call those methods; keep only their two receiver fields.
     (target / "controller_test.go").write_text('''package libv2ray
 import (
+    "context"
+    "sync"
     core "github.com/xtls/xray-core/core"
-    corestats "github.com/xtls/xray-core/features/stats"
+    corestats "github.com/xtls/xray-core/app/stats"
 )
+var coreInitMu sync.Mutex
 type CoreController struct {
-    coreInstance *core.Instance
-    statsManager corestats.Manager
+    mu           sync.Mutex
+    instance     *core.Instance
+    stats        *corestats.Instance
+    probeContext context.Context
+    probes       sync.WaitGroup
 }
 ''')
     subprocess.run(["go", "test", "-race", "-ldflags=-checklinkname=0", "-count=1", "-timeout", "90s", "-v", "."],

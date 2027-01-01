@@ -57,21 +57,20 @@ func TestOnlyDeliveredPayloadCounts(t *testing.T) {
 }
 func TestAbsentContextDoesNotWrap(t *testing.T) { s:=sink{};if Track(context.Background(),s)!=s {t.Fatal("unexpected tracking")} }
 ''')
-change('core/xray.go','type Instance struct {','type Instance struct {\n uralHealth uralhealth.Counters')
-change('core/xray.go','"context"','"context"\n "github.com/xtls/xray-core/common/uralhealth"')
-p=r/'core/xray.go';p.write_text(p.read_text()+'''\n// UralProxyHealth reads per-instance counters without consuming traffic statistics.
-func (server *Instance) UralProxyHealth() (int64,int64,int64) { return server.uralHealth.Tried.Load(),server.uralHealth.Answered.Load(),server.uralHealth.Downlink.Load() }
+change('core/runtime/instance.go','\t"context"\n','\t"context"\n\t"github.com/xtls/xray-core/common/uralhealth"\n')
+change('core/runtime/instance.go','type Instance struct {','type Instance struct {\n\turalHealth uralhealth.Counters')
+change('core/runtime/instance.go','\t\tctx = internet.ContextWithSystemClients(ctx, func() (dnstypes.Client, appoutbound.Manager) {','\t\tctx = uralhealth.WithCounters(ctx, &instance.uralHealth)\n\t\tctx = internet.ContextWithSystemClients(ctx, func() (dnstypes.Client, appoutbound.Manager) {')
+p=r/'core/runtime/instance.go';p.write_text(p.read_text()+'''\n// UralProxyHealth reads per-instance counters without consuming traffic statistics.
+func (s *Instance) UralProxyHealth() (int64,int64,int64) { return s.uralHealth.Tried.Load(),s.uralHealth.Answered.Load(),s.uralHealth.Downlink.Load() }
 ''')
-change('core/context.go','"context"','"context"\n "github.com/xtls/xray-core/common/uralhealth"')
-change('core/context.go','\tif v != nil {\n\t\tctx = internet.ContextWithSystemClients', '\tif v != nil {\n        ctx = uralhealth.WithCounters(ctx, &v.uralHealth)\n\t\tctx = internet.ContextWithSystemClients')
 change('app/proxyman/outbound/handler.go','"context"','"context"\n "github.com/xtls/xray-core/common/uralhealth"')
-change('proxy/proxy.go','\t\t\tstatWriter, _ := writer.(*dispatcher.SizeStatWriter)', '''            statTarget := writer
-            if wrapped, ok := writer.(interface { OriginalWriter() buf.Writer }); ok {
-                statTarget = wrapped.OriginalWriter()
-            }
-\t\t\tstatWriter, _ := statTarget.(*dispatcher.SizeStatWriter)''')
-change('app/proxyman/outbound/handler.go','\toutbounds := session.OutboundsFromContext(ctx)\n\tob := outbounds[len(outbounds)-1]\n\tcontent := session.ContentFromContext(ctx)', '''\toutbounds := session.OutboundsFromContext(ctx)
-\tob := outbounds[len(outbounds)-1]
+change('proxy/proxy.go','\t\t\tstatWriter, _ := writer.(*buf.SizeStatWriter)', '''\t\t\tstatTarget := writer
+\t\t\tif wrapped, ok := writer.(interface { OriginalWriter() buf.Writer }); ok {
+\t\t\t\tstatTarget = wrapped.OriginalWriter()
+\t\t\t}
+\t\t\tstatWriter, _ := statTarget.(*buf.SizeStatWriter)''')
+change('app/proxyman/outbound/handler.go','\tob := session.OutboundFromContext(ctx)\n\tob.Name = h.Proxy.Name()\n', '''\tob := session.OutboundFromContext(ctx)
+\tob.Name = h.Proxy.Name()
     // Count returned application payload, excluding direct traffic, internal DNS
     // and observatory probes. Temporary cores own independent counters.
     if inbound:=session.InboundFromContext(ctx); inbound!=nil && h.proxyConfig!=nil &&
@@ -81,14 +80,14 @@ change('app/proxyman/outbound/handler.go','\toutbounds := session.OutboundsFromC
         default: link.Writer=uralhealth.Track(ctx,link.Writer)
         }
     }
-\tcontent := session.ContentFromContext(ctx)''')
+''')
 (binding/'ural_health311.go').write_text('''package libv2ray
 import "fmt"
 func (x *CoreController) QueryUralProxyHealth() string {
- x.coreMutex.Lock();defer x.coreMutex.Unlock()
- if x.coreInstance==nil {return ""}
- a,b,c:=x.coreInstance.UralProxyHealth()
- return fmt.Sprintf("%p,%d,%d,%d",x.coreInstance,a,b,c)
+ x.mu.Lock();defer x.mu.Unlock()
+ if x.instance==nil {return ""}
+ a,b,c:=x.instance.UralProxyHealth()
+ return fmt.Sprintf("%p,%d,%d,%d",x.instance,a,b,c)
 }
 ''')
 # Only reserved rule-location candidates use ordered failover; ordinary leastPing is unchanged.

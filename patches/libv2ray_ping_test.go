@@ -16,7 +16,7 @@ import (
 
 	corenet "github.com/xtls/xray-core/common/net"
 	core "github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/dns"
+	dns "github.com/xtls/xray-core/app/dns/types"
 	"github.com/xtls/xray-core/transport/internet"
 	_ "github.com/xtls/xray-core/main/distro/all"
 )
@@ -41,11 +41,11 @@ func newProbeTestCore(t *testing.T, ip string) *core.Instance {
 
 func TestProbeKeepsConfiguredDNS(t *testing.T) {
 	inst := newProbeTestCore(t, "203.0.113.7")
-	client, ok := inst.GetFeature(dns.ClientType()).(dns.Client)
-	if !ok {
+	client := inst.DNS
+	if client == nil {
 		t.Fatal("probe lost its DNS client")
 	}
-	ips, _, err := client.LookupIP("probe.ural.test", dns.IPOption{IPv4Enable: true})
+	ips, _, err := client.LookupIP(context.Background(), "probe.ural.test", dns.IPOption{IPv4Enable: true})
 	if err != nil || len(ips) != 1 || !ips[0].Equal(net.ParseIP("203.0.113.7")) {
 		t.Fatalf("configured endpoint host was lost: %v, %v", ips, err)
 	}

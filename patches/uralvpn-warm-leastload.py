@@ -35,7 +35,6 @@ import (
 	"time"
 
 	"github.com/xtls/xray-core/app/observatory"
-	"github.com/xtls/xray-core/features/extension"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -47,7 +46,6 @@ type uralWarmObserver struct {
 
 func (o *uralWarmObserver) Start() error      { return nil }
 func (o *uralWarmObserver) Close() error      { return nil }
-func (o *uralWarmObserver) Type() interface{} { return extension.ObservatoryType() }
 
 func (o *uralWarmObserver) GetObservation(ctx context.Context) (proto.Message, error) {
 	if o.status != nil && time.Since(o.started) >= o.readyAt {
@@ -56,7 +54,7 @@ func (o *uralWarmObserver) GetObservation(ctx context.Context) (proto.Message, e
 	return &observatory.ObservationResult{}, nil
 }
 
-func newUralWarmStrategy(o extension.Observatory) *LeastLoadStrategy {
+func newUralWarmStrategy(o observatory.Observatory) *LeastLoadStrategy {
 	s := NewLeastLoadStrategy(&StrategyLeastLoadConfig{
 		Expected:  1,
 		MaxRTT:    int64(5 * time.Second),

@@ -19,7 +19,6 @@ import (
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/common/session"
 	core "github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
 	coreserial "github.com/xtls/xray-core/infra/conf/serial"
 )
 
@@ -510,9 +509,8 @@ func buildCore(configJSON string) (*core.Instance, error) {
 // outbound. Otherwise a direct/bypass rule for the test URL can report a dead VPN
 // as healthy. DNS dispatches use their own instance context and normal routes.
 func probeOutboundContext(ctx context.Context, inst *core.Instance) context.Context {
-	manager, ok := inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
-	if ok {
-		if handler := manager.GetDefaultHandler(); handler != nil && handler.Tag() != "" {
+	if inst != nil && inst.Outbound != nil {
+		if handler := inst.Outbound.GetDefaultHandler(); handler != nil && handler.Tag() != "" {
 			return session.SetForcedOutboundTagToContext(ctx, handler.Tag())
 		}
 	}

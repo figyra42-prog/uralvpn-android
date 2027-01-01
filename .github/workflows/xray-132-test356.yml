@@ -599,7 +599,7 @@ jobs:
           cp -a "$xray_mod" "$xray_build"
           chmod -R u+w "$xray_build"
           go mod edit -replace "github.com/xtls/xray-core=$xray_build"
-          python3 "$GITHUB_WORKSPACE/xray/release/uralvpn-direct-dns.py" "$xray_build" "$GITHUB_WORKSPACE/xray/V2rayNG"
+          python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-direct-dns-2612.py" "$xray_build" "$GITHUB_WORKSPACE/xray/V2rayNG"
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-sticky-leastload.py" "$xray_build"
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-warm-leastload.py" "$xray_build"
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-instance-dns.py" "$xray_build"
@@ -607,9 +607,6 @@ jobs:
           python3 "$GITHUB_WORKSPACE/build/patches/uralvpn-legacy-outbound.py" "$xray_build"
           go test -v github.com/xtls/xray-core/infra/conf -run TestUralLegacyOutboundSettings
           python3 "$GITHUB_WORKSPACE/build/scripts/test311/native311.py" "$xray_build" "$GITHUB_WORKSPACE/xray/AndroidLibXrayLite"
-          python3 "$GITHUB_WORKSPACE/build/scripts/test315/native315.py" "$xray_build"
-          gofmt -w "$xray_build/app/router/condition.go" "$xray_build/app/router/ural_android_process315.go" "$xray_build/app/router/ural_android_process315_test.go"
-          go test -race -ldflags=-checklinkname=0 -count=1 -v github.com/xtls/xray-core/app/router -run "TestUralAndroid"
           gofmt -w "$xray_build/common/uralhealth" "$xray_build/core/xray.go" "$xray_build/core/context.go" "$xray_build/app/proxyman/outbound/handler.go" "$xray_build/proxy/proxy.go" "$xray_build/app/router/strategy_leastping.go" "$xray_build/app/router/ural_priority311.go" "$xray_build/app/router/ural_priority311_test.go" ural_health311.go
           go test -race -ldflags=-checklinkname=0 -count=1 -v github.com/xtls/xray-core/common/uralhealth github.com/xtls/xray-core/app/router -run 'TestUralPriorityFailover|TestOnlyDeliveredPayloadCounts|TestAbsentContextDoesNotWrap'
           gofmt -w "$xray_build/transport/internet/system_dialer.go"

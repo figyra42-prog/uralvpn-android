@@ -38,7 +38,7 @@ def main() -> None:
 \tsettings *StrategyLeastLoadConfig
 \tcosts    *WeightManager
 
-\tobserver extension.Observatory
+\tobserver observatory.Observatory
 
 \tctx context.Context
 }""",
@@ -46,7 +46,7 @@ def main() -> None:
 \tsettings *StrategyLeastLoadConfig
 \tcosts    *WeightManager
 
-\tobserver extension.Observatory
+\tobserver observatory.Observatory
 
 \tctx context.Context
 
