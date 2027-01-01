@@ -1,0 +1,236 @@
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+index 18dd12a..566c338 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt
+@@ -316,7 +316,11 @@ object CoreServiceManager {
+             UralWatchdog.start(
+                 isRunning = { isRunning() },
+                 probe = { probeTunnel() },
+-                onReload = { reloadCore() },
++                onReload = {
++                    // Retry DNS resolution before rebuilding the config after a dead tunnel.
++                    com.v2ray.ang.handler.UralEndpointHosts.invalidate()
++                    reloadCore()
++                },
+                 health = { publishProxyHealth() },
+                 ready = {
+                     val power = service.getSystemService(PowerManager::class.java)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+index fb9a2b6..2453d9a 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/UralEndpointHosts.kt
+@@ -22,7 +22,9 @@ object UralEndpointHosts {
+     private var generation = 0L
+     private var networkKey: String? = null
+     private var cacheAt = 0L
++    private var cacheLoaded = false
+     private val cache = mutableMapOf<String, List<String>>()
++    private val lastKnown = mutableMapOf<String, List<String>>()
+ 
+     fun observeNetwork(context: android.content.Context) {
+         val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+@@ -52,6 +54,7 @@ object UralEndpointHosts {
+      * same batch.
+      */
+     fun invalidateHosts(hosts: Collection<String>) = synchronized(lock) {
++        loadCacheLocked()
+         val removed = removeHostsFromCache(cache, hosts)
+         if (removed) {
+             if (cache.isEmpty()) cacheAt = 0L
+@@ -118,10 +121,13 @@ object UralEndpointHosts {
+     }
+ 
+     private fun invalidateLocked() {
++        loadCacheLocked()
+         generation++
+         cache.clear()
+         cacheAt = 0L
+         UralDnsResolver.resetNetwork()
++        // Keep lastKnown: the next lookup is always fresh, but when the network has
++        // silent DNS the last reachable address still lets the tunnel connect.
+         saveCacheLocked()
+     }
+ 
+@@ -237,39 +243,66 @@ object UralEndpointHosts {
+         }
+         if (missing.isEmpty()) return result
+         val fresh = resolveFresh(missing, preferIpv6)
+-        if (fresh.isNotEmpty()) {
+-            synchronized(lock) {
+-                if (generation != startedGeneration) return emptyMap()
++        val resolved = synchronized(lock) {
++            if (generation != startedGeneration) return emptyMap()
++            if (fresh.isNotEmpty()) {
+                 cache.putAll(fresh)
++                rememberLastKnown(lastKnown, fresh)
+                 cacheAt = System.currentTimeMillis()
+                 saveCacheLocked()
+             }
+-            result.putAll(fresh)
++            fallbackAddresses(missing, fresh, lastKnown, preferIpv6)
+         }
++        result.putAll(resolved)
+         return synchronized(lock) { if (generation == startedGeneration) result else emptyMap() }
+     }
+ 
++    /** Remember the latest successful answer for each host; stale entries stay for fallback. */
++    internal fun rememberLastKnown(
++        lastKnown: MutableMap<String, List<String>>,
++        fresh: Map<String, List<String>>,
++    ) {
++        for ((host, ips) in fresh) {
++            if (ips.isNotEmpty()) lastKnown[host] = ips.toList()
++        }
++    }
++
++    /**
++     * Fill hosts that DNS could not resolve now from the last known addresses.
++     * Fresh answers win; a fallback never enters the fresh cache, so DNS is asked again next time.
++     */
++    internal fun fallbackAddresses(
++        hosts: Collection<String>,
++        resolved: Map<String, List<String>>,
++        lastKnown: Map<String, List<String>>,
++        preferIpv6: Boolean,
++    ): Map<String, List<String>> {
++        val result = resolved.toMutableMap()
++        for (host in hosts) {
++            if (!result[host].isNullOrEmpty()) continue
++            val known = lastKnown[host]?.takeIf { it.isNotEmpty() } ?: continue
++            result[host] = UralDnsResolver.sortIps(known, preferIpv6)
++        }
++        return result
++    }
++
+     private fun resolveFresh(hosts: List<String>, preferIpv6: Boolean): Map<String, List<String>> =
+         UralDnsResolver.resolveFresh(hosts, preferIpv6)
+ 
+     private fun loadCacheLocked() {
+-        if (cacheAt > 0L) return
++        if (cacheLoaded) return
++        cacheLoaded = true
+         val raw = MmkvManager.decodeSettingsString(CACHE_KEY).orEmpty()
+         if (raw.isBlank()) return
+         runCatching {
+             val root = JsonParser.parseString(raw).asJsonObject
+             cacheAt = root.get("at")?.takeIf { it.isJsonPrimitive }?.asLong ?: 0L
+-            val hosts = root.get("hosts")?.takeIf { it.isJsonObject }?.asJsonObject ?: return
+-            for ((host, value) in hosts.entrySet()) {
+-                val ips = when {
+-                    value.isJsonArray -> value.asJsonArray.mapNotNull {
+-                        it.takeIf { p -> p.isJsonPrimitive }?.asString
+-                    }
+-                    value.isJsonPrimitive -> listOf(value.asString)
+-                    else -> emptyList()
+-                }
+-                if (ips.isNotEmpty()) cache[host] = ips
+-            }
++            cache.clear()
++            cache.putAll(readAddressMap(root.get("hosts")?.takeIf { it.isJsonObject }?.asJsonObject))
++            lastKnown.clear()
++            lastKnown.putAll(readAddressMap(root.get("last")?.takeIf { it.isJsonObject }?.asJsonObject))
++            // A cache written by an older version becomes the initial fallback.
++            if (lastKnown.isEmpty() && cache.isNotEmpty()) lastKnown.putAll(cache)
+         }.onFailure { LogUtil.w(AppConfig.TAG, "Failed to load endpoint hosts cache", it) }
+     }
+ 
+@@ -277,12 +310,33 @@ object UralEndpointHosts {
+         runCatching {
+             val root = JsonObject()
+             root.addProperty("at", cacheAt)
+-            val hosts = JsonObject()
+-            for ((host, ips) in cache) {
+-                hosts.add(host, JsonArray().apply { ips.forEach { add(it) } })
+-            }
+-            root.add("hosts", hosts)
++            root.add("hosts", addressMapToJson(cache))
++            root.add("last", addressMapToJson(lastKnown))
+             MmkvManager.encodeSettings(CACHE_KEY, root.toString())
+         }.onFailure { LogUtil.w(AppConfig.TAG, "Failed to save endpoint hosts cache", it) }
+     }
++
++    internal fun readAddressMap(node: JsonObject?): MutableMap<String, List<String>> {
++        val result = mutableMapOf<String, List<String>>()
++        if (node == null) return result
++        for ((host, value) in node.entrySet()) {
++            val ips = when {
++                value.isJsonArray -> value.asJsonArray.mapNotNull {
++                    it.takeIf { p -> p.isJsonPrimitive }?.asString
++                }
++                value.isJsonPrimitive -> listOf(value.asString)
++                else -> emptyList()
++            }.map { it.trim() }.filter { it.isNotEmpty() }
++            if (host.isNotBlank() && ips.isNotEmpty()) result[host] = ips
++        }
++        return result
++    }
++
++    internal fun addressMapToJson(addresses: Map<String, List<String>>): JsonObject {
++        val result = JsonObject()
++        for ((host, ips) in addresses) {
++            result.add(host, JsonArray().apply { ips.forEach { add(it) } })
++        }
++        return result
++    }
+ }
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+index 9fedc7f..e7af07c 100644
+--- a/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/handler/UralEndpointHostsTest.kt
+@@ -1,5 +1,6 @@
+ package com.v2ray.ang.handler
+ 
++import com.google.gson.JsonObject
+ import com.google.gson.JsonParser
+ import org.junit.jupiter.api.Assertions.assertEquals
+ import org.junit.jupiter.api.Assertions.assertFalse
+@@ -92,4 +93,49 @@ class UralEndpointHostsTest {
+             UralDnsResolver.sortIps(listOf("203.0.113.7", "2001:db8::7"), preferIpv6 = true),
+         )
+     }
++
++    @Test
++    fun keepsLastKnownAddressWhenDnsIsSilent() {
++        val lastKnown = mutableMapOf("node.example.net" to listOf("203.0.113.7", "2001:db8::7"))
++        val fallback = UralEndpointHosts.fallbackAddresses(
++            hosts = listOf("node.example.net", "new.example.net"),
++            resolved = emptyMap(),
++            lastKnown = lastKnown,
++            preferIpv6 = false,
++        )
++        assertEquals(listOf("203.0.113.7", "2001:db8::7"), fallback["node.example.net"])
++        assertFalse(fallback.containsKey("new.example.net"))
++    }
++
++    @Test
++    fun freshAnswerWinsAndReplacesLastKnown() {
++        val lastKnown = mutableMapOf("node.example.net" to listOf("203.0.113.7"))
++        val fresh = mapOf("node.example.net" to listOf("198.51.100.7"))
++        val result = UralEndpointHosts.fallbackAddresses(
++            hosts = listOf("node.example.net"),
++            resolved = fresh,
++            lastKnown = lastKnown,
++            preferIpv6 = false,
++        )
++        assertEquals(listOf("198.51.100.7"), result["node.example.net"])
++        UralEndpointHosts.rememberLastKnown(lastKnown, fresh)
++        assertEquals(listOf("198.51.100.7"), lastKnown["node.example.net"])
++    }
++
++    @Test
++    fun lastKnownSurvivesClearingFreshCache() {
++        val last = UralEndpointHosts.addressMapToJson(mapOf("node.example.net" to listOf("203.0.113.7")))
++        val cleared = UralEndpointHosts.addressMapToJson(emptyMap())
++        val root = JsonObject().apply {
++            addProperty("at", 0L)
++            add("hosts", cleared)
++            add("last", last)
++        }
++        val json = JsonParser.parseString(root.toString()).asJsonObject
++        assertTrue(UralEndpointHosts.readAddressMap(json.getAsJsonObject("hosts")).isEmpty())
++        assertEquals(
++            listOf("203.0.113.7"),
++            UralEndpointHosts.readAddressMap(json.getAsJsonObject("last"))["node.example.net"],
++        )
++    }
+ }
